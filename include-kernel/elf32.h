@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -148,11 +148,11 @@ typedef struct
     uint32_t type;     //Тип сегмента (например, PT_LOAD = 1)
     uint32_t offset;   //Смещение сегмента в файле на диске
     uint32_t vaddr;    //Виртуальный адрес сегмента в памяти процесса
-    uint32_t paddr;    //Физический адрес (обычно игнорируетсЯ в x86)
+    uint32_t paddr;    //Физический адрес (обычно игнорируется в x86)
     uint32_t filesz;   //Размер сегмента внутри дискового файла
-    uint32_t memsz;    //Точный размер сегмента в Ћ‡“ (включая .bss)
+    uint32_t memsz;    //Точный размер сегмента в байтах (включая .bss)
     uint32_t flags;    //Флаги доступа (X | W | R)
-    uint32_t align;    //Выравнивание сегмента в памЯти (например, 4096)
+    uint32_t align;    //Выравнивание сегмента в памяти (например, 4096)
 } Elf32_Phdr;
 
 

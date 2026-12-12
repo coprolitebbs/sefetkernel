@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -910,7 +910,7 @@ int ext2_stat(void *vol_ptr, const char *path, fs_stat_t *st)
     ext2_inode_t inode;
     uint32_t inode_no = 0;
 
-    //Ищем целевой элемент строго ВНУТРИ найденного родительского каталога
+    //Ищем целевой элемент строго внутри найденного родительского каталога
     r = ext2_lookup_in_dir(vol, parent_inode_no, child_name, &inode, &inode_no);
     if (r != FS_OK) return r;
 

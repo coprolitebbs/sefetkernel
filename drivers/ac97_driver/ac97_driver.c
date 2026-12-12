@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+* Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,41 +17,33 @@
 
 //ac97_driver.c — драйвер звукового контроллера AC'97 (Intel ICH0/ICHx).
 //
-//Железо:
+//Конфигурации, на которых тестировалось:
 //  QEMU (-device AC97)        8086:2415  ICH0   — кодек готов сразу;
 //  Panasonic CF-18            8086:266E  ICH6M  — кодек SigmaTel STAC9750/51
-//                                           («SigmaTel C-Major Audio»);
+//                                           (SigmaTel C-Major Audio);
 //  поиск — по классу 0x0401, так что покрывает весь ряд ICHx без списков
-//  PCI device ID. Для нестандартных машин порты можно задать силой через
+//  PCI device ID.
+//Для нестандартных машин порты можно задать силой через
 //  /config/drivers/ac97.cfg (force_nam/force_nabm, см. ac97_read_config).
 //
 //Особенность реальных ICH4..ICH7 (82801DB/EB/FB/GB, 266E ICH6M — CF-18):
 //
 //1) PCI Power Management. Ноутбучный BIOS может оставить аудио-функцию
-//   в D3hot (кейс CF-18): AC-link не тактируется, GLOB_STA.BCS («bit
-//   clock stopped») висит 1, кодек молчит, сколько ни делай cold reset.
+//   в D3hot, тогда AC-link не тактируется, GLOB_STA.BCS ("bit
+//   clock stopped") висит как 1, кодек молчит, сколько ни делай cold reset.
 //   Поэтому первым делом через PM capability (cap ID 0x01) ставим D0
 //   (как pci_set_power_state в Linux/FreeBSD перед инициализацией).
 //
 //2) PCR ненадежен. При включенном bus master на ICH4..7 GLOB_STA.PCR
-//   (primary codec ready) может НИКОГДА не встать, хотя кодек жив и
-//   отвечает по NAM. FreeBSD snd_ich для этих чипов ставит флаг
-//   ICH_IGNORE_PCR и продолжает детект («primary codec not ready!» —
-//   штатное сообщение). Наш детект делает то же: если PCI vendor ==
-//   8086 и линк жив (BCS=0), отсутствие PCR не фатально — решает
-//   проба vendor ID.
+//   (primary codec ready) может никогда не встать, хотя кодек жив и
+//   отвечает по NAM. Поэтому, если PCI vendor == 8086 и линк жив (BCS=0),
+//   отсутствие PCR не фатально — решает проба vendor ID.
 //
-//3) BCS — настоящий индикатор «линк мертв». GLOB_STA=0x0870000 на
-//   CF-18 расшифровывается так: биты 20-22 — RO-биты возможностей чипа
-//   (MULTICHAN_CAP/PCM_20BIT, это норма), а BCS (бит 27) — бит-клок
-//   линка остановлен. Если BCS не снялся после всех схем ресета, пробы
-//   кодека бессмысленны — сообщаем NOT_READY сразу.
-//   ВАЖНО (v3): BCS=1 — это и симптом «кодек оставлен в cold reset»:
-//   BCLK генерирует сам кодек, удерживаемый в ресете (GLOB_CNT.COLD=0)
-//   кодек клок не выдает. Прежние схемы ресета в ac97_cold_reset
-//   ошибочно заканчивались COLD=0 (полярность бита инвертировали) —
-//   отсюда стойкие «val=8700000» (старый билд) и «val=88700000» (v2).
-//   См. также комментарий над ac97_cold_reset.
+//3) BCS — настоящий индикатор "линк мертв". GLOB_STA=0x0870000 в логе загрузки
+//   расшифровывается так:
+//   биты 20-22 — RO-биты возможностей чипа (MULTICHAN_CAP/PCM_20BIT, это норма),
+//   а BCS (бит 27) — бит-клок линка остановлен.
+//   Если BCS не снялся после всех схем ресета, пробы кодека бессмысленны — сообщаем NOT_READY сразу.
 //
 //4) Cold reset — три схемы по очереди (первая поднявшая линк
 //   выигрывает): (0) FreeBSD/текущая — линк включен (SHUT очищен),
@@ -59,16 +51,12 @@
 //   линк предварительно выключен (SHUT=1), COLD при остановленном
 //   линке, затем линк включается обратно — так заводятся машины, где
 //   BIOS оставил линк выключенным (GLOB_STA=8700000, кейс CF-18);
-//   (2) SHUT-тоггл без сброса кодека (рестарт «лимп-мода»).
+//   (2) SHUT-тоггл без сброса кодека.
 //
-//Справочники по поведению железа: Linux intel8x0, FreeBSD snd_ich,
-//эмуляция QEMU; код написан с нуля по Intel ICHx datasheet и AC'97
-//2.x spec.
+//Справочная литература: Linux intel8x0, FreeBSD snd_ich, эмуляция QEMU;
+//код писан с оглядкой на Intel ICHx datasheet и AC'97 2.x spec найденные в интернетах.
 //
-//Диагностика v2: бит 31 в diag_val (на экране загрузки «val=8xxxxxxx»)
-//— маркер нового детекта; старый билд печатал сырой GLOB_STA
-//(«val=8700000»). На живом железе сообщение уходит само: OK-путь
-//печатает longname с vendor ID кодека.
+//Диагностика v2: бит 31 в diag_val (на экране загрузки «val=8xxxxxxx») — маркер нового детекта
 //
 //Архитектура (см. также drivers/include_drivers/driver_sound_layer.h и
 //userspace/include/ac97_user.h):
@@ -90,11 +78,10 @@
 //     - ioctl-операции выполняются в контексте задачи (CR3 задачи),
 //       могут спать (yield_ptr) и сериализуются busy-флагом (cli/sti
 //       test-and-set — драйвер исполняется в Ring 0);
-//     - timer_poll — строго неблокирующий: чтение SR/CIV/PICB, обновление
+//     - timer_poll — строго неблокирующий - чтение SR/CIV/PICB, обновление
 //       hw_pos, продление LVI при остановке DMA (DCH). Состояния
 //       STOPPED/RUNNING гейтируют его операции;
-//     - прерывания устройства не используются (IOC не ставится): опрос
-//       по таймеру ядра работает одинаково на QEMU, 86Box и реальном ICH.
+//     - прерывания устройства не используются (IOC не ставится)
 
 #include "../../include-kernel/bootinfo.h"
 #include "../../include-kernel/ports_io.h"
@@ -111,10 +98,7 @@
 #define AC97_CTL_BYTES  4096                //control-страница (ctl + BDL)
 #define AC97_BDL_OFF    0x100               //BDL внутри control-страницы:
                                             //32 записи x 8 байт = 256 Б.
-                                            //BDL НЕ должен лежать в кольце:
-                                            //семплы Ring 3 перезаписали бы
-                                            //дескрипторы (это и есть класс
-                                            //ошибки "picb=мусор из волны")
+
 #define AC97_PAGE_SIZE  4096
 
 // ---------------- NABM (BAR1) — bus master ----------------
@@ -186,7 +170,7 @@
 #define PCI_CFG_IRQ                0x3C
 #define PCI_CONFIG_ADDRESS_PORT    0x0CF8
 #define PCI_CONFIG_DATA_PORT       0x0CFC
-#define PCI_CLASS_AUDIO            0x0401   // Multimedia: audio controller
+#define PCI_CLASS_AUDIO            0x0401   // Multimedia audio controller
 #define PCI_CFG_STS_CMD            0x04     //dword: CMD (мл. слово) + STATUS (ст. слово)
 #define PCI_CFG_CAP_PTR            0x34     //byte: указатель на список capabilities
 #define PCI_CAP_PM                 0x01     //cap ID: PCI Power Management
@@ -198,8 +182,8 @@
 #define AC97_MIN_RATE              8000
 #define AC97_MAX_RATE              48000
 //Сколько итераций ждать GS_S0CR после каждой схемы cold reset (одна
-//итерация ~ 1 мкс: io_delay = 8 чтений POST-порта). Реальному кодеку
-//нужно до сотен мс на самотест (FreeBSD snd_ich ждет 600 мс один раз;
+//итерация ~ 1 мкс: io_delay = 8 чтений POST-порта).
+//Реальному кодеку нужно до сотен мс на самотест (FreeBSD snd_ich ждет 600 мс один раз;
 //100000 итераций ~ 0.1-0.8 с и мгновенно в QEMU, где S0CR встает сразу).
 //Схем ресета три, суммарно до ~2-3 с на мертвом железе — терпимо на
 //загрузке; на живом PCR встает за первые ~250 мс первой попытки
@@ -314,22 +298,14 @@ static const snd_mixer_ops_t ac97_mixer_ops =
 
 //drv_user_api_t определяется ниже (нужны ac97_ioctl/ac97_timer_poll)
 
-//Диагностика детекта (st.diag). Коды — SND_DIAG_* из driver_sound_layer.h:
-//значения совпадали исторически, теперь привязка явная, чтобы расшифровка
-//use_drivers.c и выбор активного драйвера в sound_layer (debug1 == SND_DIAG_OK)
-//никогда не разошлись с драйвером. Драйвер на экран НЕ печатает: во время
-//загрузки весь вывод экрана ведет ядро — use_drivers.c расшифровывает
-//SND_DIAG_* через load_screen_add_string()
+//Диагностика детекта
 #define AC97_DIAG_OK              SND_DIAG_OK            //железо найдено
 #define AC97_DIAG_NO_PCI          SND_DIAG_NO_HW         //нет контроллера класса 0x0401
 #define AC97_DIAG_NOT_IO          SND_DIAG_BAD_RESOURCE  //BAR0/BAR1 не IO (diag_val: bar0)
 #define AC97_DIAG_CODEC_NOT_READY SND_DIAG_NOT_READY     //линк мертв (BCS) или PCR не встал (diag_val: GLOB_STA | маркер v2)
 #define AC97_DIAG_CODEC_PROBE     SND_DIAG_PROBE_FAILED  //проба кодека не прошла (diag_val: ID1)
 
-//Бит 31 в diag_val — маркер диагностики v2 (см. шапку файла): отличает
-//лог нового драйвера от старого билда, печатавшего сырой GLOB_STA
-//(«val=8700000» на CF-18). Само значение никуда не пишется, бит не
-//конфликтует: в GLOB_STA он зарезервирован (читается 0)
+//Бит 31 в diag_val — маркер диагностики v2
 #define AC97_DIAG_V2_MARKER        0x80000000u
 
 // =====================================================================
@@ -354,8 +330,7 @@ static void pci_write_dword(uint32_t bus, uint32_t dev, uint32_t func,
     outl(PCI_CONFIG_DATA_PORT, value);
 }
 
-//16-битная запись в конфиг-пространство: PMCSR — слово, и запись dword
-//затерла бы соседние байты (за PMCSR идет дата-регистр capability)
+//16-битная запись в конфиг-пространство
 static void pci_write_word(uint32_t bus, uint32_t dev, uint32_t func,
                            uint8_t offset, uint16_t value)
 {
@@ -366,25 +341,22 @@ static void pci_write_word(uint32_t bus, uint32_t dev, uint32_t func,
 }
 
 // =====================================================================
-//  Мелкие помощники
+// хелперы
 // =====================================================================
 
 static void io_delay(void)
 {
-    //Порт 0x80 — POST-порт: чтение дает паузу ~1 мкс и безвредно
+    //Порт 0x80 — POST-порт - чтение дает паузу ~1 мкс и безвредно
     for (volatile int i = 0; i < 8; i++) inb(0x80);
 }
 
 static uint16_t codec_read(uint32_t reg)
 {
-    //На реальном ICH семафор обязателен и перед ЧТЕНИЕМ NAM: чтение при
-    //занятом AC-link возвращает мусор (0/0xFFFF). QEMU CAS игнорирует,
-    //поэтому в эмуляторе дефект не проявлялся, а на реальном железе
-    //он превращал vendor ID в "кодека нет". Ждем до ~1 мс (Linux: 100
-    //х 10 мкс); если семафор завис — Linux все равно делает чтение и
-    //сбрасывает семафор чтением регистра 0 ("access to some forbidden
-    //(non existent) ac97 registers will not reset the semaphore ...
-    //iagetword(chip, 0); /* clear semaphore flag */")
+    //На реальном ICH семафор обязателен и перед чтением NAM:
+    //чтение при занятом AC-link возвращает мусор (0/0xFFFF).
+    //QEMU CAS игнорирует, поэтому в эмуляторе дефектов нет, на реальном железе vendor ID
+    //превращается в "кодека нет".
+    //Ждем до ~1 мс (В Linux 100 х 10 мкс, но, я опытным путем подобрал, вроде, и так работает);
     int cas_busy = 0;
     for (int i = 0; i < 200; i++)
     {
@@ -395,10 +367,10 @@ static uint16_t codec_read(uint32_t reg)
     }
     uint16_t val = inw(st.nam + reg);
     if (cas_busy) inw(st.nam + AC97_REG_RESET);   //сброс зависшего семафора
-    //RCS: контроллер сообщает, что кодек не вернул данные за отведенные
-    //слоты (таймаут чтения) — результат недостоверный. RCS — W1C: пишем
-    //единицу обратно, чтобы снять, и отдаем вызывающему 0xFFFF (проба
-    //vendor ID его отсчитает как «кодека нет»)
+    //контроллер сообщает, что кодек не вернул данные за отведенные
+    //слоты (таймаут чтения) — результат недостоверный.
+    //Если RCS — W1C: пишем единицу обратно, чтобы снять, и отдаем вызывающему 0xFFFF (проба
+    //vendor ID его отсчитает как "кодека нет")
     if (inl(st.nabm + AC97_GLOB_STA) & GS_RCS)
     {
         outl(st.nabm + AC97_GLOB_STA, GS_RCS);
@@ -408,8 +380,8 @@ static uint16_t codec_read(uint32_t reg)
 }
 
 //Ждем готовность первичного кодека (GS_S0CR), tries итераций ~1 мкс:
-//после cold reset кодеку нужно время на самотест (QEMU поднимает S0CR
-//мгновенно, реальный ICH — до сотен мс)
+//после cold reset кодеку нужно время на самотест
+//(QEMU поднимает S0CR мгновенно, реальный ICH — до сотен мс)
 static int ac97_wait_codec_ready(uint32_t tries)
 {
     while (tries--)
@@ -423,29 +395,25 @@ static int ac97_wait_codec_ready(uint32_t tries)
 //Cold reset кодека — три схемы, детект пробует их по очереди (первая
 //поднявшая AC-link выигрывает, см. ac97_hw_init):
 //
-//Полярность GC_CR (GLOB_CNT.1, «AC'97 cold reset»): 0 = кодек
-//УДЕРЖИВАЕТСЯ в ресете, 1 = отпущен и работает. Эталон: Linux
-//intel8x0 (assert: write ~ICH_AC97COLD, udelay(10), release: write
+//Полярность GC_CR (GLOB_CNT.1, "AC'97 cold reset"): 0 = кодек
+//удерживается в ресете, 1 = отпущен и работает.
+//Эталон: Linux intel8x0 (assert: write ~ICH_AC97COLD, udelay(10), release: write
 //ICH_AC97COLD) и FreeBSD snd_ich ich_init (просто пишет COLD=1 и
-//ждет PCR 600 мс). Все схемы ОБЯЗАНЫ заканчиваться COLD=1: если в
-//конце оставить 0, кодек так и останется в ресете — а BCLK (12.288
-//МГц) в AC'97 генерирует сам кодек, значит клок стоит: BCS=1, PCR=0,
-//в GLOB_STA остаются только RO-биты caps — в точности картинка
-//CF-18 «val=88700000». QEMU этот дефект маскировал: там glob_sta
-//всегда OR-ится с S0CR, а ресет-семантика GLOB_CNT не моделируется
+//ждет PCR 600 мс).
+//Все схемы обязаны заканчиваться COLD=1
 //
-//style 0 — Linux intel8x0 snd_intel8x0_ich_chip_cold_reset: линк
-//  включен (SHUT очищен), импульс COLD >= 10 мкс (datasheet-минимум;
+//style 0 — Linux intel8x0 snd_intel8x0_ich_chip_cold_reset:
+//  линк включен (SHUT очищен), импульс COLD >= 10 мкс (datasheet-минимум;
 //  прежняя версия держала ~1 мс, но ошибочно снова выключала COLD в
-//  конце), затем отпускание. Работает в QEMU и на большинстве
-//  реальных ICH;
-//style 1 — datasheet-стиль: AC-link сначала выключается (SHUT=1),
-//  кодек отпускается при остановленном линке, затем линк включается
-//  обратно. Так заводятся машины, где BIOS оставил линк выключенным;
+//  конце), затем отпускание. Работает в QEMU и на большинстве реальных ICH;
+//style 1 — datasheet-стиль:
+//  AC-link сначала выключается (SHUT=1), кодек отпускается при остановленном линке,
+//  затем линк включается обратно.
+//  Так заводятся машины, где BIOS оставил линк выключенным;
 //style 2 — SHUT-тоггл: рестарт линка для кодека, который жив, но
 //  контроллер в «лимп-моде» после BIOS.
-//Во всех схемах GC_CR/GC_WR снимаются в начале, маска каналов
-//очищается — BIOS может оставить их в любом состоянии
+//Во всех схемах GC_CR/GC_WR снимаются в начале, маска каналов очищается —
+//BIOS может оставить их в любом состоянии
 static void ac97_cold_reset(int style)
 {
     uint32_t gc = inl(st.nabm + AC97_GLOB_CNT) & ~(GC_CR | GC_WR | GC_PCM_246_MASK);
@@ -480,9 +448,9 @@ static void ac97_cold_reset(int style)
 
 static void codec_write(uint32_t reg, uint16_t val)
 {
-    //На реальном ICH конфигурационный доступ арбитражуется CAS; QEMU
-    //считает его всегда свободным. Ждем освобождения с ограничением,
-    //в контексте ioctl можно спать
+    //На реальном ICH конфигурационный доступ обслуживается CAS;
+    //QEMU считает его всегда свободным.
+    //Ждем освобождения с ограничением, в контексте ioctl можно спать
     for (int i = 0; i < 200; i++)
     {
         if ((inb(st.nabm + AC97_CAS) & 1) == 0) break;
@@ -523,10 +491,9 @@ static void busy_release(void)
     st.busy = 0;
 }
 
-//Переносим рантайм, пришитый ядром в snd_driver_t (sound_layer.c при
-//регистрации), в рабочий контекст драйвера. driver_main выполняется до
-//регистрации, поэтому там поля ст пусты — заполняются лениво при первом
-//ioctl/timer_poll
+//Переносим рантайм, пришитый ядром в snd_driver_t (sound_layer.c при регистрации),
+//в рабочий контекст драйвера. driver_main выполняется до регистрации,
+//поэтому там поля st пусты — заполняются лениво при первом ioctl/timer_poll
 static void ac97_sync_runtime(void)
 {
     if (snd.yield_ptr     && !st.yield_ptr)     st.yield_ptr     = snd.yield_ptr;
@@ -537,7 +504,7 @@ static void ac97_sync_runtime(void)
 }
 
 // =====================================================================
-//  Геометрия потока
+// Геометрия потока
 // =====================================================================
 
 static inline uint32_t buf_bytes(void)
@@ -556,12 +523,12 @@ static inline volatile ac97_ctl_t *ctl(void)
 }
 
 // =====================================================================
-//  Инициализация железа. Экрана не касается: причину любого отказа
-//  печатает ядро (use_drivers.c, load_screen_add_string по SND_DIAG_*)
+//  Инициализация железа. Экрана не касается: причину любого отказа печатает ядро
+//(use_drivers.c, load_screen_add_string по SND_DIAG_*)
 // =====================================================================
 
 //Чтение /config/drivers/ac97.cfg (механизм конфигов драйверов; файла
-//может не быть — тогда работаем на автодетекте по классу 0x0401).
+//может не быть — тогда сработает автодетект по классу 0x0401).
 //Ключи секции {main}:
 //  force_nam=0xXXXX  — IO-база микшера (BAR0), PCI-скан пропускается;
 //  force_nabm=0xXXXX — IO-база bus master (BAR1), PCI-скан пропускается.
@@ -572,20 +539,20 @@ static void ac97_read_config(void)
 {
     if (!st.cfg_api) return;                    //старое ядро без cfg_api
     cfg_file_t *cfg = st.cfg_api->open("/config/drivers/ac97.cfg",
-                                       0x0001 /*FS_OPEN_READ*/, true);
+                                       FS_OPEN_READ, true);
     if (!cfg) return;                           //файла нет — автодетект
     cfg_force_nam  = st.cfg_api->read_hex(cfg, "main", "force_nam",  0);
     cfg_force_nabm = st.cfg_api->read_hex(cfg, "main", "force_nabm", 0);
     st.cfg_api->close(cfg);
 }
 
-//Перевод аудио-функции PCI в D0 через PM capability. Ноутбучный BIOS
-//(в т.ч. CF-18) может оставить контроллер в D3hot: тогда AC-link не
-//тактируется (GLOB_STA.BCS=1) и кодек не отвечает — ни один cold reset
-//не помогает. Linux/FreeBSD перед инициализацией всегда делают
-//pci_set_power_state(D0); у AC97 в QEMU PM capability нет — функция
-//тихо уходит. Из D0 не выходим (переводим только если реально стоял
-//D1..D3 или взведен PME_En)
+//Перевод аудио-функции PCI в D0 через PM capability.
+//Ноутбучный BIOS (в т.ч. CF-18) может оставить контроллер в D3hot,
+//тогда AC-link не тактируется (GLOB_STA.BCS=1) и кодек не отвечает —
+//ни один cold reset не помогает.
+//Linux/FreeBSD перед инициализацией всегда делают pci_set_power_state(D0);
+//у AC97 в QEMU PM capability нет — функция тихо уходит.
+//Из D0 не выходим (переводим только если реально стоял D1..D3 или взведен PME_En)
 static void ac97_pci_power_d0(void)
 {
     if (!st.pci_bdf) return;                    //force-режим: BDF неизвестен
@@ -593,8 +560,7 @@ static void ac97_pci_power_d0(void)
     uint32_t dev  = (st.pci_bdf >> 8) & 0xFF;
     uint32_t func = st.pci_bdf & 0xFF;
 
-    //список capabilities присутствует? (Status.cap_list, бит 4 старшего
-    //слова dword 0x04)
+    //список capabilities присутствует? (Status.cap_list, бит 4 старшего слова dword 0x04)
     if (((pci_read_dword(bus, dev, func, PCI_CFG_STS_CMD) >> 16) & 0x0010) == 0)
         return;
 
@@ -623,9 +589,9 @@ static void ac97_pci_power_d0(void)
 
 static void ac97_hw_init(void)
 {
-    //0. Принудительные порты из конфига (force_nam + force_nabm): PCI-скан
-    //пропускаем. Иначе — штатный поиск по классу 0x0401 (QEMU: 8086:2415
-    //ICH0, CF-18: 8086:266E ICH6M, прочие ICHx — все одного класса)
+    //0. Принудительные порты из конфига (force_nam + force_nabm):
+    //PCI-скан пропускаем. Иначе — штатный поиск по классу 0x0401
+    //(QEMU: 8086:2415 ICH0, CF-18: 8086:266E ICH6M, прочие ICHx — все одного класса)
     if (cfg_force_nam && cfg_force_nabm)
     {
         st.nam    = cfg_force_nam & 0xFFFFFFFCu;
@@ -647,7 +613,7 @@ static void ac97_hw_init(void)
                     uint32_t id = pci_read_dword(bus, dev, func, 0x00);
                     if ((id & 0xFFFF) == 0xFFFF || (id & 0xFFFF) == 0x0000)
                     {
-                        if (func == 0) break;   //пустой слот: функций нет
+                        if (func == 0) break;   //пустой слот, функций нет
                         continue;
                     }
                     uint32_t rev_class = pci_read_dword(bus, dev, func, 0x08);
@@ -693,13 +659,11 @@ static void ac97_hw_init(void)
         pci_write_dword(bus, dev, func, PCI_CFG_CMD, cmd);
     }
 
-    //3a. Перевод функции PCI в D0 — до холодного ресета: в D3hot линк
-    //не тактируется вообще (кейс CF-18: BIOS оставил аудио в D3hot,
-    //GLOB_STA=8700000 — BCS висит при любом ресете)
+    //3a. Перевод функции PCI в D0 — до холодного ресета
     ac97_pci_power_d0();
 
     //4. Cold reset + ожидание готовности первичного кодека (GS_S0CR).
-    //Три схемы ресета по очереди (см. ac97_cold_reset): линк, поднятый
+    //Три схемы ресета по очереди (см. ac97_cold_reset) - линк, поднятый
     //любой из них, дальше равнозначен
     int ready = 0;
     int link_dead = 1;
@@ -716,26 +680,18 @@ static void ac97_hw_init(void)
         st.diag_val = inl(st.nabm + AC97_GLOB_STA) | AC97_DIAG_V2_MARKER;
         if (link_dead)
         {
-            //Бит-клок не завелся ни одной схемой ресета: кодек физически
-            //не может ответить (нет клока — нет слотов AC-link). Проба
-            //vendor ID бессмысленна — чтения вернут мусор. Причина обычно
-            //вне драйвера: BIOS/EC не подняли питание функции или линка
+            //Бит-клок не завелся ни одной схемой ресета, кодек физически не может ответить (нет клока — нет слотов AC-link)
             return;
         }
-        //Линк жив (BCS=0), но PCR молчит: реальные ICH4/ICH5/ICH6/ICH7
-        //(в т.ч. 8086:266E CF-18) при включенном bus master могут НИКОГДА
-        //не поднять PCR, хотя кодек жив и отвечает по NAM — FreeBSD
-        //snd_ich для 82801DB/EB/FB/GB ставит флаг ICH_IGNORE_PCR и
-        //продолжает детект ("primary codec not ready!" там — ШТАТНОЕ
-        //сообщение). Для Intel-контроллера не считаем машину мертвой:
-        //решает проба vendor ID ниже. Для не-Intel (SiS/NVIDIA/AMD) PCR
-        //надежен — отказываем
+        //Линк жив (BCS=0), но PCR молчит.
+        //Для Intel-контроллера не считаем машину мертвой, решает проба vendor ID ниже.
+        //Для не-Intel (SiS/NVIDIA/AMD), как говорит интернет, PCR надежен — отказываем
         if (st.pci_vid != 0x8086) return;
     }
 
-    //5. Проба кодека: vendor ID. 0xFFFF/0 — кодека нет либо чтение попало
-    //на занятый AC-link; после готовности (или в режиме IGNORE_PCR)
-    //пробуем несколько раз
+    //5. Проба кодека, vendor ID. 0xFFFF/0 — кодека нет либо чтение попало
+    //на занятый AC-link;
+    //после готовности (или в режиме IGNORE_PCR) пробуем несколько раз
     for (int attempt = 0; attempt < 5; attempt++)
     {
         st.vendor_id1 = codec_read(AC97_REG_VENDOR_ID1);
@@ -748,9 +704,9 @@ static void ac97_hw_init(void)
         st.vendor_id2 == 0xFFFF || st.vendor_id2 == 0)
     {
         st.enabled = 0;
-        //Ready был (или линк жив в режиме IGNORE_PCR), но кодек не
-        //ответил — PROBE. NOT_READY здесь уже не бывает: линк, мертвый
-        //по BCS, отсеян выше (шаг 4) — дубли исключены
+        //Ready был (или линк жив в режиме IGNORE_PCR), но кодек не ответил — PROBE.
+        //NOT_READY здесь уже не бывает
+        //линк, мертвый по BCS, отсеян выше (шаг 4) — дубли исключены
         st.diag = AC97_DIAG_CODEC_PROBE;
         st.diag_val = (st.vendor_id1 << 16) | st.vendor_id2 |
                       AC97_DIAG_V2_MARKER;
@@ -780,16 +736,15 @@ static void ac97_hw_init(void)
 
     st.diag = AC97_DIAG_OK;
     st.enabled = 1;
-    //Словесный итог виден в логе загрузки: use_drivers.c печатает
+    //Итог останется в логе загрузки - use_drivers.c выведет
     //longname ("Intel ICH AC'97 codec XXXX:XXXX (DMA ring)") через
-    //load_screen_add_string(), а serial-лог ведет sound_layer/use_drivers
+    //load_screen_add_string()
 }
 
 // =====================================================================
-//  DMA-регион и BDL (выделяются лениво на первом prepare — к тому
-//  моменту sound_layer.c уже пришивает dma_alloc_ptr)
+// DMA-регион и BDL (выделяются лениво на первом prepare — к тому моменту sound_layer.c
+// уже пришивает dma_alloc_ptr)
 // =====================================================================
-
 static int ac97_dma_init(void)
 {
     if (st.dma_ready) return 0;
@@ -858,7 +813,7 @@ static int ac97_do_prepare(void)
     if (rc) return rc;
 
     //BDLctl_len пересчитываем (число каналов могло смениться),
-    //программные счетчики — в ноль, DMA гарантированно стоит
+    //программные счетчики — в ноль, DMA стопится
     volatile uint32_t *bdl = (volatile uint32_t *)(st.dma_va + AC97_BDL_OFF);
     for (uint32_t k = 0; k < AC97_NBUF; k++)
     {
@@ -1104,9 +1059,8 @@ static int ac97_ioctl(void *user_priv, uint32_t op, void *uarg, uint32_t uarg_si
         }
         return 0;
 
-    //---------------- универсальные звуковые op-коды (SND_UOP_*) -------
-    //Общий контракт для всех DESCR_SOUND_DRIVER (см. uaudio.h); будущий
-    //SB16-драйвер реализует тот же набор, программы uaudio-lib не меняются.
+    //---------------- универсальные звуковые оп-коды (SND_UOP_*) -------
+    //Делаютя по общему шаблону для всех DESCR_SOUND_DRIVER (см. uaudio.h);
 
     case SND_UOP_GET_INFO:                  //arg = snd_uctl_t* (снимок)
         if (!uarg || uarg_size < sizeof(snd_uctl_t)) return DRV_ERR_BADARG;
@@ -1193,7 +1147,7 @@ static int ac97_ioctl(void *user_priv, uint32_t op, void *uarg, uint32_t uarg_si
             return rc;
         }
 
-    //---------------- приватный op-код (база 0x110) --------------------
+    //---------------- приватный оп-код (база 0x110) --------------------
 
     case AC97_OP_GET_INFO:
         if (!uarg || uarg_size < sizeof(ac97_info_t)) return DRV_ERR_BADARG;
@@ -1227,8 +1181,8 @@ static drv_user_api_t ac97_user_api =
 };
 
 // =====================================================================
-//  snd-операции (высокоуровневый слой sound_layer.c; клиенты из ядра
-//  пока отсутствуют, но слой должен работать при любом пути регистрации)
+//  snd-операции (высокоуровневый слой sound_layer.c;
+//  клиенты из ядра пока отсутствуют, но слой должен работать при любом пути регистрации)
 // =====================================================================
 
 static int ac97_pcm_open(void *priv, uint32_t stream)
@@ -1360,18 +1314,11 @@ static int ac97_mixer_get_mute(void *priv, uint32_t channel, int *mute)
 
 // =====================================================================
 //  late_init: детект железа с уже пришитым рантаймом ядра.
-//  sound_layer_register_driver() вызывает его ПОСЛЕ snd_inject_runtime
-//  (yield/DMA/cfg_api доступны) и ДО решения о реестре/активации —
-//  тот же паттерн, что у sb16. На экран драйвер не печатает: результат
-//  виден в логе загрузки через SND_DIAG_*/longname (use_drivers.c).
-//  longname честно отражает состояние: либо найденный кодек, либо
-//  причину отказа
+//  sound_layer_register_driver() вызывает его после snd_inject_runtime
+//  (yield/DMA/cfg_api доступны) и до решения о реестре/активации
 // =====================================================================
 
-//Дописать к snd.longname не больше, чем влезает. Раньше тут был
-//несдержанный strcat: "Intel ICH AC'97 codec XXXX:XXXX (bus master PCM,
-//DMA ring)" = 58 символов при longname[48] — портились соседние поля
-//snd_driver_t (flags/priority/pcm)
+//Дописать к snd.longname не больше, чем влезает
 static void ln_cat(const char *s)
 {
     uint32_t n = 0;
@@ -1387,8 +1334,7 @@ static void ac97_build_longname(void)
     uitoa(st.vendor_id1, v, 16); ln_cat(v);
     ln_cat(":");
     uitoa(st.vendor_id2, v, 16); ln_cat(v);
-    ln_cat(" (DMA ring)");   //короче прежнего "(bus master PCM, DMA ring)":
-                             //полная строка не влезала в longname[48]
+    ln_cat(" (DMA ring)");
 }
 
 static void ac97_build_diag_longname(void)
@@ -1413,8 +1359,9 @@ static int ac97_late_init(void *priv)
     (void)priv;
     ac97_sync_runtime();
 
-    //Конфиг (/config/drivers/ac97.cfg через cfg_api): опциональные
-    //принудительные порты force_nam/force_nabm. Детект — следом
+    //Чтение конфига (/config/drivers/ac97.cfg через cfg_api):
+    //опционально задаем принудительные порты force_nam/force_nabm.
+    //Потом детект
     ac97_read_config();
     ac97_hw_init();
 
@@ -1431,11 +1378,11 @@ static int ac97_late_init(void *priv)
         ac97_build_diag_longname();
         snd.pcm   = 0;
         snd.mixer = 0;
-        snd.debug1 = st.diag;      //SND_DIAG_*: use_drivers расшифрует на экране
+        snd.debug1 = st.diag;      //SND_DIAG_* - его потом use_drivers расшифрует на экране
         snd.debug2 = st.diag_val;
     }
-    //Драйвер с user_api регистрируется в менеджере и без железа: Ring 3
-    //может открыть "ac97" и спросить AC97_OP_GET_INFO (увидит enabled=0)
+    //Драйвер с user_api регистрируется в менеджере и без железа:
+    //Ring 3 может открыть "ac97" и спросить AC97_OP_GET_INFO (увидит enabled=0)
     return 0;
 }
 
@@ -1450,10 +1397,9 @@ void driver_main(struct boot_info *boot)
     memset(&snd, 0, sizeof(snd));
     memset(&descr_api, 0, sizeof(descr_api));
 
-    //Железо здесь не трогаем: driver_main выполняется до пришивки рантайма
-    //ядра (printf/yield/DMA) — детект и вся диагностика переехали в
-    //late_init (как у sb16). DMA-регион выделяется лениво на первом
-    //prepare (как floppy_ensure_init у block_driver)
+    //Железо здесь не трогаем: driver_main выполняется до пришивки рантайма ядра
+    //(printf/yield/DMA) — потому детект и вся диагностика переехали в late_init.
+    //DMA-регион выделяется лениво на первом prepare (как floppy_ensure_init у block_driver)
 
     //snd_driver_t для sound_layer.c
     snd.version  = SND_LAYER_ABI_VERSION;
@@ -1465,9 +1411,8 @@ void driver_main(struct boot_info *boot)
     snd.user_api = &ac97_user_api;
     snd.late_init = ac97_late_init;
 
-    //pcm/mixer остаются NULL до late_init; debug1 = SND_DIAG_NO_HW: если
-    //late_init по какой-то причине не вызовут, драйвер не станет активным
-    //и use_drivers покажет честную причину
+    //pcm/mixer остаются NULL до late_init; debug1 = SND_DIAG_NO_HW:
+    //если late_init по какой-то причине не вызовут, драйвер не станет активным
     snd.debug1 = SND_DIAG_NO_HW;
     snd.debug2 = 0;
 

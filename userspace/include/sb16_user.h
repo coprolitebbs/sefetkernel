@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,11 +20,11 @@
 
 //sb16_user.h — приватный пользовательский ABI драйвера Sound Blaster 16.
 //
-//Подключается и драйвером (drivers/sb16_driver/sb16_driver.c), и Ring 3
-//утилитой sbconfig. Универсальные звуковые операции описаны в uaudio.h
-//(SND_UOP_*, база 0x100) — они обязательны для любого DESCR_SOUND_DRIVER
-//и здесь не повторяются. Приватные op-коды SB16 начинаются с 0x110,
-//как договорились в uaudio.h (0x110+ — приватная зона драйвера).
+//Подключается и драйвером (drivers/sb16_driver/sb16_driver.c), и Ring 3 утилитой sbconfig.
+//Универсальные звуковые операции описаны в uaudio.h (SND_UOP_*, база 0x100) —
+//они обязательны для любого DESCR_SOUND_DRIVER и здесь не повторяются.
+//Приватные op-коды SB16 начинаются с 0x110, как договорились в uaudio.h (0x110+ —
+//приватная зона драйвера).
 
 #include <stdint.h>
 #include "uaudio.h"    //snd_uctl_t, SND_UOP_*, SND_UST_* (единый звуковой ABI)
@@ -33,15 +33,16 @@
 
 #define SB16_CTL_ABI        1
 
-//---------------- приватные op-коды (база 0x110) -------------------------
+//---------------- приватные оп-коды (база 0x110) -------------------------
 
 //Карточка драйвера: arg = sb16_info_t* (out)
 #define SB16_OP_GET_INFO      0x110
 
 //Перечитать /config/drivers/sb16.cfg и переинициализировать драйвер
-//(детект DSP на новом io, перепривязка каналов DMA). Только при
-//STOPPED; возвращает DRV_ERR_STATE, если поток играет.
-//arg = NULL. Утилита sbconfig вызывает после правки конфига.
+//(детект DSP на новом io, перепривязка каналов DMA).
+//Только при STOPPED; возвращает DRV_ERR_STATE, если поток играет.
+//arg = NULL.
+//Утилита sbconfig вызывает после правки конфига.
 #define SB16_OP_APPLY_CONFIG  0x111
 
 //---------------- карточка драйвера --------------------------------------

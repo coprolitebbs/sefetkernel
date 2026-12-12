@@ -42,7 +42,7 @@
  *   |             |  [=====>     ]            |                     |
  *   |             +---------------------------+                     |
  *   |                                                               |
- *   |          SEFETOS (c) 2026 - Навеяно старыми ОС                |
+ *   |          SEFETOS (c) 2012 - 2026 - Навеяно старыми ОС         |
  *   |              Загрузка, ожидайте...                            |
  *   +---------------------------------------------------------------+
  */
@@ -314,7 +314,7 @@ static void draw_static(void)
     //Футер
     {
         uint32_t fy = panel_y + ph + 18 + 400;
-        color_string_centered(fy,"SEFET (c) 2026  -  \x8D\xA0\xA2\xA5\xEF\xAD\xAE \xE1\xE2\xA0\xE0\xEB\xAC\xA8 \x8E\x91", C_TEXT_DIM);
+        color_string_centered(fy,"SEFET OS 2012 - 2026  -  \x8D\xA0\xA2\xA5\xEF\xAD\xAE \xE1\xE2\xA0\xE0\xEB\xAC\xA8 \x8E\x91", C_TEXT_DIM);
         color_string_centered(fy + 14, "\x87\xA0\xA3\xE0\xE3\xA7\xAA\xA0, \xAE\xA6\xA8\xA4\xA0\xA9\xE2\xA5...", C_TEXT_DIM);
     }
 

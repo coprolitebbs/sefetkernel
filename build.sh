@@ -310,7 +310,7 @@ $CC $USER_CCFLAGS -c "userspace/system procs/rmdir/rmdir.c" -o bin/u_rmdir.o
 $CC $USER_CCFLAGS -c "userspace/system procs/setbg/setbg.c" -o bin/u_setbg.o
 #thoth — исходники удалены из репозитория, блок выключен до возвращения файлов
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/thoth.c" -o bin/u_thoth.o
-$CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/platform_sefetos.c" -o bin/u_thoth_platform.o
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/platform_arheos.c" -o bin/u_thoth_platform.o
 #lsusb
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/lsusb/lsusb.c" -o bin/u_lsusb.o
 #lspci
@@ -328,7 +328,8 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/fm_sefetos.c" -o bi
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/main_sefetos.c" -o bin/u_arcom_am.o
 #sbconfig — настройка SB16 из Ring 3: карточка драйвера + /config/drivers/sb16.cfg
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/sbconfig/sbconfig.c" -o bin/u_sbconfig.o
-
+#modplay — проигрыватель трекерной музыки (ProTracker MOD)
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/modplay.c" -o bin/u_modplay.o
 
 # Линк flat-бинарника без ELF-заголовков
 # Базовый адрес 0x48000000 - USER_VA_BASE из task.h: выше identity-окна видео
@@ -373,6 +374,8 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_sine_elf.o -o bin/sine.elf
 #Sound blaster config
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_sbconfig.o -o bin/sbconfig.elf
+#modplay
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o -o bin/modplay.elf
 
 #clear
 #Чистим объектники после линковки
@@ -579,7 +582,7 @@ e2cp bin/df.elf tmp_ext2.img:/bin/df.elf
 e2cp bin/arcom.elf tmp_ext2.img:/bin/arcom.elf
 e2cp bin/graphinfo.elf tmp_ext2.img:/bin/grinfo.elf
 e2cp bin/sbconfig.elf tmp_ext2.img:/bin/sbconfig.elf
-
+e2cp bin/modplay.elf tmp_ext2.img:/bin/modplay.elf
 
 
 e2mkdir tmp_ext2.img:/config
@@ -600,6 +603,8 @@ e2mkdir tmp_ext2.img:/config/drivers
 e2cp userspace/filesystem/config/drivers/sb16.cfg tmp_ext2.img:/config/drivers/sb16.cfg
 e2cp userspace/filesystem/config/drivers/ac97.cfg tmp_ext2.img:/config/drivers/ac97.cfg
 
+e2cp userspace/filesystem/demo.mod tmp_ext2.img:/demo.mod
+e2cp userspace/filesystem/fx-poly1.mod tmp_ext2.img:/fx-poly1.mod
 
 # ---- Запись загрузчиков в HDD ----
 dd if=bin/boot_hdd.bin of="$HDD_IMG" conv=notrunc

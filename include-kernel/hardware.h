@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -55,7 +55,7 @@
 //Конфигурационное пространство: механизм #1 умеет только 0..255
 #define PCI_CFG_OFF_MAX 255
 
-//‘труктуры ACPI
+//Структуры ACPI
 
 struct RSDPtr
 {
@@ -100,7 +100,7 @@ uint16_t pci_cfg_read_word(uint32_t bus, uint32_t dev, uint32_t func, uint8_t of
 uint8_t  pci_cfg_read_byte(uint32_t bus, uint32_t dev, uint32_t func, uint8_t offset);
 
 //Сканирование шин (лениво, при первом системном вызове от userspace)
-//Заполняет внутренний реестр; повторные вызовы — no-op
+//Заполняет внутренний реестр; повторные вызовы не срабатывают
 int  pci_scan_all(void);
 
 //Реестр найденных устройств

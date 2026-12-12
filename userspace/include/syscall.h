@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -69,7 +69,6 @@
 #define SYS_CLEAR_SCREEN          58
 #define SYS_CLIPBOARD             59
 
-
 //реестр USB устройств
 #define SYS_USB_COUNT             60   //-> eax = число устройств
 #define SYS_USB_GET_DEV           61   //ebx = idx, ecx = usb_dev_info_t*
@@ -81,9 +80,9 @@
 //Управление курсором редактора строки из Ring-3 (см. systemcall_tty_line_edit)
 #define SYS_TTY_LINE_EDIT         65
 
-//Графическая подсистема: карточка активного видеодрайвера, его текущий
-//режим, fix-информация и список доступных разрешений (источник — реестр
-//graphic_layer.c: fbdrv-fallback или загруженный vesa_fb и т.п.)
+//Графическая подсистема: карточка активного видеодрайвера, его текущий режим,
+//fix-информация и список доступных разрешений (источник — реестр graphic_layer.c:
+//fbdrv-fallback или загруженный vesa_fb и т.п.)
 #define SYS_GRAPH_INFO            66
 
 //реестр PCI устройств
@@ -91,16 +90,18 @@
 #define SYS_PCI_GET_DEV           68   //ebx = idx, ecx = pci_dev_record_t*
 #define SYS_PCI_READ_CFG          69   //ebx = PCI_BDF(bus,dev,func), ecx = offset; -> eax = dword или -1
 
-//Ручной USB-hotplug: пересмотреть порты активных USB-контроллеров (вставлено/вынуто),
+//Ручной USB-hotplug:
+//Пересмотреть порты активных USB-контроллеров (вставлено/вынуто),
 //перестроить реестр устройств и блок-слой.
 //eax = число устройств после обновления или отрицательный код ошибки
 #define SYS_USB_RESCAN            70
 
 //Примитивы графического слоя из Ring-3: заливка/линия/копирование/блит.
 //eax = SYS_GR_PRIM, ebx = op (GR_PRIM_*), ecx = указатель задачи на массив int32[6] с
-//параметрами операции (раскладка по op). Возврат — код GR_ERR_* ядра (0 = успех).
-//Примитивы идут через активный драйвер графического слоя: на Geode это аппаратные
-//fill/copy/вектор GP, на остальных — программные реализации поверх LFB
+//параметрами операции (раскладка по op).
+//Возврат — код GR_ERR_* ядра (0 = успех).
+//Примитивы идут через активный драйвер графического слоя:
+//На Geode это аппаратные fill/copy/вектор GP, на остальных — программные реализации поверх LFB
 #define SYS_GR_PRIM               71
 
 //Мышь
@@ -108,24 +109,23 @@
 #define SYS_MOUSE_POLL            73
 #define SYS_MOUSE_SET_POS         74
 
-//Драйверный ioctl-интерфейс (менеджер drv_user.c): вместо собственного
-//SYS_XXX_* под каждую операцию каждого драйвера — реестр именованных
-//драйверов и три универсальных вызова. ABI в drv_format.h (drv_user_api_t),
-//пользовательские обертки в userspace/lib/udrv.c.
+//Драйверный ioctl-интерфейс (менеджер drv_user.c):
+//Вместо собственного SYS_XXX_* под каждую операцию каждого драйвера — реестр именованных
+//драйверов и три универсальных вызова.
+//ABI в drv_format.h (drv_user_api_t), пользовательские обертки в userspace/lib/udrv.c.
 #define SYS_DRV_OPEN              75  //ebx = const char *name -> eax = handle
 #define SYS_DRV_IOCTL             76  //ebx = handle, ecx = op, edx = void *uarg,
                                       //esi = uarg_size -> eax = код драйвера
 #define SYS_DRV_CLOSE             77  //ebx = handle
 
-//op-коды SYS_GR_PRIM (ebx) и раскладка int32[6] (ecx -> params[]):
+//оп-коды SYS_GR_PRIM (ebx) и раскладка int32[6] (ecx -> params[]):
 #define GR_PRIM_FILL_RECT   1   //params: x, y, w, h, color(0x00RRGGBB)
 #define GR_PRIM_DRAW_LINE   2   //params: x0, y0, x1, y1, color(0x00RRGGBB)
 #define GR_PRIM_COPY_AREA   3   //params: sx, sy, w, h, dx, dy
 #define GR_PRIM_BLIT        4   //params: x, y, w, h, (int32)указатель на буфер
-//буфер: пиксели формата текущего режима, без
-//padding: строка = w*(bpp/8) байт, h строк
+//Буфер: пиксели формата текущего режима, без padding: строка = w*(bpp/8) байт, h строк
 
-//op-коды для SYS_GRAPH_INFO (ebx = op)
+//оп-коды для SYS_GRAPH_INFO (ebx = op)
 #define GRAPH_INFO_DRIVER   0   //ecx = u_gr_driver_info_t*
 #define GRAPH_INFO_MODE     1   //ecx = индекс режима, edx = u_gr_mode_info_t*
 #define GRAPH_INFO_CURRENT  2   //ecx = u_gr_mode_info_t* — текущий режим
@@ -146,7 +146,7 @@
 
 #define TTY_DEFAULT    (TTY_ECHO)
 
-//op-коды для SYS_CLIPBOARD (ebx = op, ecx = buf, edx = size)
+//оп-коды для SYS_CLIPBOARD (ebx = op, ecx = buf, edx = size)
 #define CLIP_OP_GET_SIZE   0   //ecx=edx=0 ; -> eax = размер буфера обмена
 #define CLIP_OP_GET        1   //ecx=buf, edx=max; -> eax = скопировано, буфер обрезан
 #define CLIP_OP_SET        2   //ecx=buf, edx=size; -> eax = 0

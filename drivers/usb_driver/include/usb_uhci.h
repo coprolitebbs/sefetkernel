@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,10 +20,10 @@
 
 #include <stdint.h>
 
-//Критическая секция: запрещает вытеснение задачи на время BOT-последовательности / транзакции
+//Критическая секция:
+//запрещает вытеснение задачи на время BOT-последовательности / транзакции
 //Ядро передаёт драйверу указатель на kernel_schedule_lock через api->schedule_lock_ptr;
-//если его нет (драйвер крутится до multitasking) — no-op. cli/sti не используются,
-//т.к. прерывания в ядре разворачиваются в yield (см. syscalls.c)
+//если его нет (драйвер крутится до multitasking) — операций не будет.
 #ifdef __cplusplus
 #define USB_SCHED_LOCK(p)
 #define USB_SCHED_UNLOCK(p)
@@ -205,7 +205,8 @@ int  uhci_reset_port(uhci_hc_t *hc, int port);
 uint16_t uhci_port_status(uhci_hc_t *hc, int port);
 int  uhci_hc_index(uhci_hc_t *hc);
 
-//Инкрементальное планирование: все root-порты всех контроллеров постоянно висят в Frame List,
+//Инкрементальное планирование:
+//Все root-порты всех контроллеров постоянно висят в Frame List,
 //HC сам опрашивает их каждый кадр (~1 мс). Устройства (control/bulk очереди)
 //добавляются/снимаются динамически через schedule_* / deschedule_*
 void uhci_ports_schedule_all(void);

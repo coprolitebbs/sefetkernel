@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,7 +20,7 @@
 
 #include <stdint.h>
 
-//Один глиф. Бимонарный образ лежит как height строк по ceil(width/8) байт,
+//Один глиф. Образ лежит как height строк по ceil(width/8) байт,
 //MSB — левый пиксель. Для моноширинных шрифтов 8x8 это ровно 8 байт
 typedef struct
 {

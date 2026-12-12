@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -121,9 +121,9 @@ typedef struct
 
 //Путь к порту устройства: либо корневой порт HC, либо порт вниз по хабу
 //(один уровень вложенности — QEMU втыкает авто-хаб, когда устройств больше,
-//чем корневых портов; реальный хаб — так же)
-//Транзакции control/bulk до устройства за хабом идут прозрачно — хаб их
-//повторяет; через хаб делаются только port-reset/status/speed
+//чем корневых портов, реальный хаб — так же)
+//Транзакции control/bulk до устройства за хабом идут прозрачно — хаб их повторяет
+//Через хаб делаются только port-reset/status/speed
 typedef struct
 {
     usb_hc_t hc;          //контроллер (по значению)
@@ -142,7 +142,7 @@ int     usb_hub_port_reset(usb_hc_t *hc, uint8_t hub_addr, uint8_t port,
 int     usb_path_port_connected(usb_port_path_t *path);
 
 
-//Обёртки: диспетчеризуют на uhci_* или ehci_* по полю type
+//Обёртки: Диспетчеризуют на uhci_* или ehci_* по полю type
 int usb_hc_control_transfer(usb_hc_t *hc, uint8_t addr,
                             const uint8_t *setup,
                             void *buf, uint16_t len, int in, uint16_t maxpkt);

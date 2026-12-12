@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -37,8 +37,8 @@ extern volatile uint8_t stdin_cancel_flag;
 //extern volatile uint32_t tty_foreground_pid;
 
 //Забрать AUX-байт мыши из ядерного кольца (заполняется обработчиками
-//IRQ1/IRQ12 в isr.c). 0 — байт в *out, -1 — пусто. Пришивается драйверу
-//мыши как read_byte в use_drivers.c: с ABI v2 драйвер не читает 0x60 сам,
+//IRQ1/IRQ12 в isr.c). 0 — байт в *out, -1 — пусто.
+//Пришивается драйверу мыши как read_byte в use_drivers.c: драйвер не читает 0x60 сам,
 //иначе глотает скан-коды клавиатуры
 int kernel_mouse_read_byte(uint8_t *out);
 

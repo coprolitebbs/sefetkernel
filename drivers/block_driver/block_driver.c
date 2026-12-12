@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -421,7 +421,7 @@ int block_resolve_boot_drive(uint32_t bios_drive, uint32_t *out_id)
 
     //Жёсткие диски/флешки: BIOS 0x80+N — N-е устройство НЕ-дискета.
     //Без этой поправки регистрация fd0 сдвинула бы ATA/USB-индексы:
-    //загрузка с флешки на машине с дискетой указывала бы на fd0
+    //Загрузка с флешки на машине с дискетой указывала бы на fd0
     int nth = 0;
     int first_non_floppy = -1;
     for (int i = 0; i < devices_count; i++)
@@ -437,9 +437,8 @@ int block_resolve_boot_drive(uint32_t bios_drive, uint32_t *out_id)
         nth++;
     }
 
-    //BIOS-порядок разошёлся с порядком реестра (типично при boot с USB,
-    //когда ATA-дисков меньше, чем BIOS-дисков): возвращаем первое
-    //не-дискетное устройство — vfs всё равно валидирует ФС при mount
+    //BIOS-порядок разошёлся с порядком реестра (типично при boot с USB, когда ATA-дисков меньше,
+    //чем BIOS-дисков): возвращаем первое не-дискетное устройство — vfs всё равно валидирует ФС при mount
     if (first_non_floppy >= 0)
     {
         *out_id = (uint32_t)first_non_floppy;
@@ -505,8 +504,8 @@ void block_init(struct boot_info *boot)
     ata_probe(0x170, 1); //secondary slave
 
     //Блочное устройство "Дискета" (fd0/fd1) регистрируется лениво —
-    //floppy_ensure_init() из внешних API-методов: driver_main выполняется
-    //до пришивки ядром floppy_irq_fired_ptr/schedule_lock_ptr.
+    //floppy_ensure_init() из внешних API-методов:
+    //driver_main выполняется до пришивки ядром floppy_irq_fired_ptr/schedule_lock_ptr.
     //Регистрация fd идёт после ATA, чтобы не сдвинуть sda-индексы;
     //resolve_boot_drive для дискет ищет устройства по имени fd*,
     //для дисков — пропускает их

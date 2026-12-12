@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -28,7 +28,7 @@ int u_usb_count(void);
 //Возвращает 0 при успехе, -1 при неверном idx
 int u_usb_get_dev(int idx, u_usb_dev_t *out);
 
-//Ручной hotplug (SYS_USB_RESCAN): ядро пересматривает порты USB-контроллеров
+//Ручной hotplug (SYS_USB_RESCAN): Ядро пересматривает порты USB-контроллеров
 //(добавляет вставленное, снимает вынутое) и пересобирает реестр
 //Вызов долгий (до нескольких секунд)
 //Возвращает число устройств после обновления или отрицательный код ошибки

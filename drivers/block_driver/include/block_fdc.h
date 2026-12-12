@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,10 +23,10 @@
 
 // ============================================================
 //  Блочное устройство "Дискета" (fd0/fd1) на базе контроллера
-//  NEC765/Intel 82077AA. Транспорт повторяет отлаженный
-//  FDC-путь fat12_driver (IRQ6 + DMA ch2), но работает
-//  поверх реестра block_driver: fat12_driver и ext2_driver
-//  видят её как обычное блочное устройство через block->read/write.
+//  NEC765/Intel 82077AA.
+//  Транспорт повторяет отлаженный FDC-путь fat12_driver (IRQ6 + DMA ch2), но работает
+//  поверх реестра block_driver:
+//  fat12_driver и ext2_driver видят её как обычное блочное устройство через block->read/write.
 // ============================================================
 
 //Floppy Disk Controller ports
@@ -81,7 +81,7 @@
 //Data rate (CCR 0x3F7 / DSR 0x3F4, биты 1:0).
 //Кодировка по datasheet NEC765/Intel 82077AA (та же в QEMU):
 //  00 = 500 kbps, 01 = 300 kbps, 10 = 250 kbps, 11 = 1 Mbps.
-//НЕ инвертировать: 0x02 — это 250K (DD), 0x00 — 500K (HD)
+//не инвертировать: 0x02 — это 250K (DD), 0x00 — 500K (HD)
 #define FDC_RATE_500K       0x00    //1.2M/1.44M (HD)
 #define FDC_RATE_300K       0x01    //PC-8800 (редкость, не используется)
 #define FDC_RATE_250K       0x02    //720K/360K/820K (DD)

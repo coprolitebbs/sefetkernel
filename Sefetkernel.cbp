@@ -14,8 +14,19 @@
 				<Option compiler="null" />
 			</Target>
 		</Build>
+		<Unit filename="DOCS/README.md" />
+		<Unit filename="DOCS/block_driver/README.md" />
+		<Unit filename="DOCS/ext2_driver/README.md" />
+		<Unit filename="DOCS/fat12_driver/README.md" />
+		<Unit filename="DOCS/framebuffer/README.md" />
+		<Unit filename="DOCS/kbd_driver/README.md" />
+		<Unit filename="DOCS/loader/README.md" />
+		<Unit filename="DOCS/mouse/README.md" />
+		<Unit filename="DOCS/sb16_driver/README.md" />
+		<Unit filename="DOCS/usb_driver/README.md" />
+		<Unit filename="MEMORY_MAP.md" />
 		<Unit filename="Makefile" />
-		<Unit filename="bochsrc.txt" />
+		<Unit filename="README.md" />
 		<Unit filename="boot_1440.asm" />
 		<Unit filename="boot_720.asm" />
 		<Unit filename="boot_hdd.asm" />
@@ -109,6 +120,10 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="drivers/mouse/mouse_start.asm" />
+		<Unit filename="drivers/sb16_driver/sb16_driver.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="drivers/sb16_driver/sb16_start.asm" />
 		<Unit filename="drivers/usb_driver/include/usb_core.h" />
 		<Unit filename="drivers/usb_driver/include/usb_driver.h" />
 		<Unit filename="drivers/usb_driver/include/usb_ehci.h" />
@@ -349,6 +364,7 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/arcom/Makefile" />
+		<Unit filename="userspace/system procs/arcom/README.md" />
 		<Unit filename="userspace/system procs/arcom/fm_core.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -403,6 +419,9 @@
 		<Unit filename="userspace/system procs/mkdir/mkdir.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="userspace/system procs/modplay/modplay.c">
+			<Option compilerVar="CC" />
+		</Unit>
 		<Unit filename="userspace/system procs/rm/rm.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -420,9 +439,10 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/thoth/Makefile" />
+		<Unit filename="userspace/system procs/thoth/README.md" />
 		<Unit filename="userspace/system procs/thoth/include/thoth.h" />
 		<Unit filename="userspace/system procs/thoth/include/thoth_platform.h" />
-		<Unit filename="userspace/system procs/thoth/platform_sefetos.c">
+		<Unit filename="userspace/system procs/thoth/platform_arheos.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/thoth/platform_posix.c">

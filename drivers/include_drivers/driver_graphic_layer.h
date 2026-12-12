@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,7 +21,7 @@
 //driver_graphic_layer.h — высокоуровневый слой абстракции графики
 //
 //Схема (по образцу Linux framebuffer API: fb_var_screeninfo / fb_fix_screeninfo / fb_ops / fb_info,
-//в упрощённом виде):
+//но, в упрощённом виде):
 //     ядро / GUI / системные процессы
 //                 |
 //        gr_* функции слоя        (graphic_layer.c, Ring 0)
@@ -200,8 +200,8 @@ typedef struct gr_driver
     uint32_t flags;         //зарезервировано, 0
     uint32_t priority;      //чем больше, тем вероятнее станет активным; fbdrv = 0
 
-    //статический список режимов; если modes == NULL, драйвер обязан
-    //реализовать get_mode_count/get_mode в ops
+    //Статический список режимов
+    //Если modes == NULL, драйвер обязан реализовать get_mode_count/get_mode в основных функциях
     const gr_mode_info_t *modes;
     uint32_t mode_count;
 

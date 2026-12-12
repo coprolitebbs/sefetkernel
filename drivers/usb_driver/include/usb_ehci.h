@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -64,7 +64,7 @@
 #define PSC_PSPD_SHIFT     26           //PSPD bits 27:26: 0=FS,1=LS,2=HS
 #define PSC_W1C            (PSC_CSC | PSC_PEDC)   // change-биты W1C
 
-//qTD Token — раскладка по Linux ehci.h / EHCI spec Table 3-5
+//qTD Token — раскладка похожая на Linux ehci.h / EHCI spec Table 3-5
 #define QTD_TOGGLE         (1u << 31)   //DCR: при D=1 в QH — DATA1 если 1
 #define QTD_BYTES(t)       (((t) >> 16) & 0x7FFFu)  // остаток байт к передаче
 #define QTD_IOC            (1u << 15)
@@ -114,8 +114,9 @@
 
 
 //Развёртка qTD — 32-битная раскладка EHCI spec 3.5 (Linux struct ehci_qtd,
-//QEMU EHCIqtd). Hi-слова НЕ вперемешку с указателями, а одним блоком
-//в конце. В 32-битном режиме HC читает ровно 32 байта:
+//QEMU EHCIqtd).
+//Hi-слова не вперемешку с указателями, а одним блоком в конце.
+//В 32-битном режиме HC читает ровно 32 байта:
 //next(0x00), alt(0x04), token(0x08), buf[0..4](0x0C..0x1B).
 typedef struct {
     volatile uint32_t next;    //0x00 Next qTD Pointer (bit0 = Terminate)
@@ -125,8 +126,8 @@ typedef struct {
     uint32_t buf_hi[5];        //0x20..0x2F — только 64-bit HC, всегда 0
 } __attribute__((packed, aligned(32))) ehci_qtd_t;          //52 bytes
 
-//Развёртка QH — 32-битная раскладка EHCI spec 3.6 (Linux struct ehci_qh_hw,
-//QEMU EHCIqh). В 32-битном режиме HC читает ровно 48 байт:
+//Развёртка QH — 32-битная раскладка EHCI spec 3.6 (Linux struct ehci_qh_hw, QEMU EHCIqh).
+//В 32-битном режиме HC читает ровно 48 байт:
 //horiz(0x00), ep_char(0x04), ep_cap(0x08), cur_qtd(0x0C),
 //next_qtd(0x10), alt_qtd(0x14), token(0x18), buf[0..4](0x1C..0x2C).
 typedef struct {

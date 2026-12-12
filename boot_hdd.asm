@@ -1,5 +1,17 @@
-; Copyright (C) 2026 SEFETOS by Dmitry H
-; Licensed under GNU GPL v3
+ ; Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ ;
+ ; This program is free software: you can redistribute it and/or modify
+ ; it under the terms of the GNU General Public License as published by
+ ; the Free Software Foundation, either version 3 of the License, or
+ ; (at your option) any later version.
+ ;
+ ; This program is distributed in the hope that it will be useful,
+ ; but WITHOUT ANY WARRANTY; without even the implied warranty of
+ ; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ ; GNU General Public License for more details.
+ ;
+ ; You should have received a copy of the GNU General Public License
+ ; along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 BITS 16
 ORG 0x7C00
@@ -67,7 +79,7 @@ start:
     loop .read_loop     ; Цикл по всем 63 секторам
 
     ; =================================================================
-    ; УСПЕХ: Передаем управление Stage 2
+    ; Передаем управление Stage 2
     ; =================================================================
     mov dl, [cs:boot_drive]
     jmp 0x0000:0x7E00       ; Прыгаем на выполнение Stage 2
@@ -75,7 +87,7 @@ start:
 .read_failed:
     pop ax
     pop cx
-    mov al, 'F'         ; Выведем 'F', если все попытки чтения провалились
+    mov al, 'F'         ;если все попытки чтения провалились
     call debug_char
 
 .boot_error:
@@ -84,7 +96,7 @@ start:
     hlt
     jmp .halt_loop
 
-; Функция чтения одного сектора (Отремонтированная и изолированная)
+; Функция чтения одного сектора
 read_sectors:
     push ax
     push bx
@@ -104,7 +116,7 @@ read_sectors:
     mov dl, [cs:boot_drive]
     mov si, dap_packet
     int 0x13
-    jnc .done               ; Если прочиталось — уходим на выход
+    jnc .done               ;Если прочиталось — уходим на выход
 
     ; Сброс дискового контроллера при ошибке LBA
     xor ax, ax
@@ -118,7 +130,7 @@ read_sectors:
     mov byte [cs:lba_supported], 0
 
 .try_chs_mode:
-    ; --- Исправленный CHS Режим под спецификацию IBM PC ---
+    ; --- CHS Режим под спецификацию IBM PC ---
     mov si, ax              ; SI = Текущий LBA сектор
     xor dx, dx
     movzx cx, byte [cs:sectors]
@@ -144,7 +156,7 @@ read_sectors:
     int 0x13
     jnc .done
 
-    ; Безопасный сброс контроллера (БЕЗ затирания регистров CX/DX)
+    ; Безопасный сброс контроллера
     push ax
     push dx
     xor ax, ax
@@ -155,7 +167,7 @@ read_sectors:
 
     dec byte [cs:retry_count]
     jnz .chs_retry_loop
-    stc                     ; Если и CHS не помог — взводим флаг ошибки Carry Flag
+    stc                     ; Если и CHS не помог — взводим флаг ошибки CF
 
 .done:
     pop dx
@@ -196,7 +208,7 @@ dap_lba_mid       dw 0x0000
 dap_lba_high      dd 0x00000000
 
 ; =====================================================================
-; ТОЧНАЯ РАЗМЕТКА СЕКТОРОВ И ТАБЛИЦЫ РАЗДЕЛОВ MBR (РОВНО 512 БАЙТ)
+; Точная разметка секторов и таблицы разделов MBR (ровно 512 БАЙТ)
 ; =====================================================================
 times 446-($-$$) db 0
 

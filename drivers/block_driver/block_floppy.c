@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,8 +17,15 @@
 
 //Блочное устройство "Дискета" для block_driver.
 //
-//Детект привода — по CMOS (порт 0x70/0x71, байт 0x10): ниббла на привод,
-//1=360K 5.25", 2=1.2M 5.25", 3=720K 3.5", 4=1.44M 3.5", 5/6=2.88M 3.5".
+//Детект привода — по CMOS (порт 0x70/0x71, байт 0x10):
+
+//ниббла на привод:
+// 1=360K 5.25",
+// 2=1.2M 5.25",
+// 3=720K 3.5",
+// 4=1.44M 3.5",
+// 5/6=2.88M 3.5".
+
 //CMOS описывает привод, а не носитель:
 //В приводе 1.44M может лежать дискета 720K. Поэтому при первом доступе к диску контроллер
 //инициализируется, сектор 0 читается и геометрия уточняется по BPB
@@ -53,12 +60,12 @@ extern int block_register_device(const char *name, uint32_t sector_count, uint32
 
 static floppy_priv_t floppy_privs[FLOPPY_MAX_DRIVES];
 
-//Ленивая регистрация: driver_main() block-драйвера выполняется внутри
-//load_driver_elf_mem, ДО того как ядро пришьёт floppy_irq_fired_ptr /
-//schedule_lock_ptr (use_drivers.c делает это сразу после загрузки модуля
-//и первым делом зовёт get_info(0)). Поэтому детект дискет выполняется
-//при первом обращении к любому внешнему методу block API — к этому моменту
-//указатели уже пришиты
+//Ленивая регистрация:
+//driver_main() block-драйвера выполняется внутри
+//load_driver_elf_mem, до того как ядро пришьёт floppy_irq_fired_ptr /
+//schedule_lock_ptr (use_drivers.c делает это сразу после загрузки модуля и первым делом
+//зовёт get_info(0)). Поэтому детект дискет выполняется при первом обращении к любому
+//внешнему методу block API — к этому моменту указатели уже пришиты
 static int floppy_init_done = 0;
 
 static int floppy_register_drivers(void);
@@ -79,22 +86,37 @@ static void floppy_preset_from_cmos(floppy_priv_t *p, uint8_t cmos_type)
     switch (cmos_type)
     {
     case CMOS_FLOPPY_360K_525:
-        p->cylinders = 40;  p->heads = 2;  p->sectors_per_track = 9;   p->data_rate = FDC_RATE_250K;
+        p->cylinders = 40;
+        p->heads = 2;
+        p->sectors_per_track = 9;
+        p->data_rate = FDC_RATE_250K;
         break;
     case CMOS_FLOPPY_1200K_525:
-        p->cylinders = 80;  p->heads = 2;  p->sectors_per_track = 15;  p->data_rate = FDC_RATE_500K;
+        p->cylinders = 80;
+        p->heads = 2;
+        p->sectors_per_track = 15;
+        p->data_rate = FDC_RATE_500K;
         break;
     case CMOS_FLOPPY_720K_35:
-        p->cylinders = 80;  p->heads = 2;  p->sectors_per_track = 9;   p->data_rate = FDC_RATE_250K;
+        p->cylinders = 80;
+        p->heads = 2;
+        p->sectors_per_track = 9;
+        p->data_rate = FDC_RATE_250K;
         break;
     case CMOS_FLOPPY_2880K_35:
     case CMOS_FLOPPY_2880K_35_2:
-        p->cylinders = 80;  p->heads = 2;  p->sectors_per_track = 36;  p->data_rate = FDC_RATE_1M;
+        p->cylinders = 80;
+        p->heads = 2;
+        p->sectors_per_track = 36;
+        p->data_rate = FDC_RATE_1M;
         break;
     case CMOS_FLOPPY_1440K_35:
     default:
         //Ноль сюда не доходит (отсекается раньше), 1.44M — самый частый случай
-        p->cylinders = 80;  p->heads = 2;  p->sectors_per_track = 18;  p->data_rate = FDC_RATE_500K;
+        p->cylinders = 80;
+        p->heads = 2;
+        p->sectors_per_track = 18;
+        p->data_rate = FDC_RATE_500K;
         break;
     }
     p->sector_count = p->cylinders * p->heads * p->sectors_per_track;
@@ -109,7 +131,8 @@ static uint32_t floppy_rate_for_spt(uint32_t spt)
 }
 
 //Чтение сектора 0 при заданном data rate. Возвращает FS_OK при успехе,
-//buf заполняется 512 байтами. Геометрия на результат не влияет:
+//buf заполняется 512 байтами.
+//Геометрия на результат не влияет:
 //LBA 0 всегда C0/H0/S1
 static int floppy_probe_sector0(floppy_priv_t *p, uint32_t rate, void *buf)
 {
@@ -126,8 +149,8 @@ static bool floppy_refine_geometry(floppy_priv_t *p, const uint8_t *buf)
     uint16_t heads = (uint16_t)(buf[0x1A] | ((uint16_t)buf[0x1B] << 8));
     uint16_t total16 = (uint16_t)(buf[0x13] | ((uint16_t)buf[0x14] << 8));
     uint32_t total32 = total16 ? total16
-                               : (uint32_t)buf[0x20] | ((uint32_t)buf[0x21] << 8) |
-                                 ((uint32_t)buf[0x22] << 16) | ((uint32_t)buf[0x23] << 24);
+                       : (uint32_t)buf[0x20] | ((uint32_t)buf[0x21] << 8) |
+                       ((uint32_t)buf[0x22] << 16) | ((uint32_t)buf[0x23] << 24);
 
     if (bps != 512) return false;
     if (spt < 8 || spt > 36) return false;
@@ -161,14 +184,14 @@ static void floppy_update_entry_sector_count(floppy_priv_t *p)
     }
 }
 
-//Тяжёлая инициализация при первом доступе к диску:
-//сброс контроллера (один раз на шину), recalibrate привода,
+//Инициализация при первом доступе к диску:
+//сброс контроллера (один раз на шину), рекалибровка привода,
 //детект носителя и уточнение геометрии по BPB
 static int floppy_ensure_media(floppy_priv_t *p)
 {
     if (p->fdc_ready) return FS_OK;
 
-    //Захлопка мёртвого контроллера: не дёргаем сброс на каждый запрос,
+    //Установка флага мёртвого контроллера: Чтобы не дёргать сброс на каждый запрос,
     //иначе читатель дискеты будет вешать систему на секунды
     static int controller_ready = 0;    //0=не пробовали, 1=ок, 2=мёртв
     if (controller_ready == 0)
@@ -221,9 +244,8 @@ static int floppy_ensure_media(floppy_priv_t *p)
         floppy_update_entry_sector_count(p);
     }
 
-    //fdc_ready ставим даже без носителя: привод жив, ошибки чтения
-    //носителя дальше отдаёт сам транспорт (чтобы не гонять сброс FDC
-    //на каждый запрос при отсутствующей дискете)
+    //fdc_ready ставим даже без носителя: Привод жив, ошибки чтения носителя дальше отдаёт
+    //сам транспорт (чтобы не гонять сброс FDC на каждый запрос при отсутствующей дискете)
     p->fdc_ready = 1;
     return FS_OK;
 }
@@ -322,7 +344,7 @@ static int floppy_register_drivers(void)
     //Без ядрового флага IRQ6 FDC-транспорт неработоспособен — не регистрируем
     if (!api_ptr->floppy_irq_fired_ptr) return 0;
 
-    //CMOS-байт 0x10: старшая ниббла — привод A (fdc drive 0), младшая — B (fdc drive 1)
+    //CMOS-байт 0x10: старший ниббл — привод A (fdc drive 0), младший — B (fdc drive 1)
     uint8_t type_byte = cmos_read_byte(0x10);
     uint8_t type_a = (type_byte >> 4) & 0x0F;
     uint8_t type_b = type_byte & 0x0F;

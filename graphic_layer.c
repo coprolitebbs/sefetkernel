@@ -462,7 +462,7 @@ static void fb_compat_setup(void)
 
     fb_compat_driver.version = GR_LAYER_ABI_VERSION;
     strcpy(fb_compat_driver.name, "fbdrv");
-    strcpy(fb_compat_driver.longname, "SEFETOS legacy fb_driver (boot LFB)");
+    strcpy(fb_compat_driver.longname, "ARHeOS legacy fb_driver (boot LFB)");
     fb_compat_driver.priority = 0;
     fb_compat_driver.modes = &fb_compat_ctx.mode;
     fb_compat_driver.mode_count = 1;

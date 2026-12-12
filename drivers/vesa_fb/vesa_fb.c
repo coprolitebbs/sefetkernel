@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 ARHeOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -26,8 +26,8 @@
 //graphic_layer.c подставляет свои программные реализации поверх LFB
 //текущего режима. Поэтому драйверу безразличны bpp и pitch конкретного
 //режима: слой сам переупаковывает цвета и учитывает длину строки.
-//смена режима делается цепочкой 4F02 -> 4F03 -> 4F01: после успешного 4F02
-//железо уже в новом режиме, поэтому дальше ошибок не бывает — геометрия
+//Cмена режима делается цепочкой 4F02 -> 4F03 -> 4F01:
+//после успешного 4F02 железо уже в новом режиме, поэтому дальше ошибок не бывает — геометрия
 //берется либо из железа (реальный режим по 4F03 и ModeInfoBlock по 4F01),
 //либо из записи stage2-таблицы, проверенной этим же BIOS на буте.
 //Загружается как обычный ELF-модуль из /adrv (load_additional_drivers,
@@ -43,17 +43,17 @@ static vbe_table_hdr_t *vbe_hdr = 0;
 static vbe_mode_rec_t  *vbe_recs = 0;
 static uint32_t         vbe_count = 0;
 
-//карта drawable-режимов: слой рисует программно поверх LFB и не умеет
-//программировать DAC-палитру, поэтому 8bpp-режимы из списка выбрасываются.
+//Rарта режимов разрешенных к рисованию:
+//Слой рисует программно поверх LFB и не умеет программировать DAC-палитру,
+//поэтому 8bpp-режимы из списка выбрасываются.
 //иначе "-set 800x600" на qemu попадает в первый же 800x600x8 (mode 0x103)
-//и экран превращается в цветной мусор: драйвер пишет сырые индексы палитры
+//и экран превращается в цветной мусор
 static uint32_t vbe_idx_map[VBE_MODES_MAX];
 static uint32_t vbe_drawable = 0;
 
 //bitfields режимов, прочитанные из ModeInfoBlock после 4F01 (смещения
-//0x1F..0x24). нулевые длины означают "не прочитано — возьми канонический дефолт":
-//некоторые BIOS (cirrus/trident в 86box) отдают раскладку,
-//отличающуюся от захардкоженной, и пересчет цвета едет
+//0x1F..0x24). Нулевые длины означают "не прочитано — возьми канонический дефолт":
+//некоторые BIOS (cirrus/trident в 86box) отдают раскладку, отличающуюся от захардкоженной, и пересчет цвета едет
 static struct vbe_bitfields
 {
     uint8_t bf_r_len, bf_r_off;
@@ -69,33 +69,6 @@ static description_driver_api_t descr_api;
 static gr_ops_t       vesa_ops;
 static gr_driver_t    vesa_driver;
 
-
-//локальный COM1-вывод: загрузчик модулей (driver_elf.c) не резолвит
-//внешние символы ядра, звать com_puts/com_puthex из драйвера нельзя —
-//неразрешенная релокация ушла бы в мусорный адрес. обвязка прямыми
-//записями в порт 0x3F8 с ожиданием готовности THR (LSR.5), как в блобе
-static void vcom_putc(char c)
-{
-    for (;;)
-    {
-        uint8_t lsr;
-        __asm__ __volatile__("inb %1, %0" : "=a"(lsr) : "Nd"((uint16_t)0x3FD));
-        if (lsr & 0x20) break;
-    }
-    __asm__ __volatile__("outb %0, %1" :: "a"(c), "Nd"((uint16_t)0x3F8));
-}
-
-static void vcom_puts(const char *s)
-{
-    while (*s) vcom_putc(*s++);
-}
-
-static void vcom_puthex(uint32_t v)
-{
-    static const char hx[] = "0123456789ABCDEF";
-    for (int i = 7; i >= 0; i--)
-        vcom_putc(hx[(v >> (i * 4)) & 0xF]);
-}
 
 static uint8_t *vbe_rm_info_buf(void)
 {
@@ -203,7 +176,7 @@ static int vs_get_fix(void *priv, gr_fix_info_t *out)
 
 //Смена режима на ходу через real-mode трамплин
 
-//ключевой принцип: после успешного 4F02 железо уже в новом режиме, и возвращать ошибку нельзя —
+//Ключевой принцип: После успешного 4F02 железо уже в новом режиме, и возвращать ошибку нельзя —
 //слой остался бы на старой геометрии и рисовал бы мусор в чужой LFB, поэтому после 4F02
 //любой сбор геометрии завершается либо фактическими данными железа, либо записью stage2-таблицы,
 //которую тот же биос проверил при перечислении на буте
@@ -217,37 +190,28 @@ static int vs_set_mode(void *priv, uint32_t index)
     vbe_mode_rec_t *rec = &vbe_recs[vbe_idx_map[index]];
     uint16_t clean = (uint16_t)(rec->mode_number & 0x3FFF);
 
-    vcom_puts("[VESA] set idx=");
-    vcom_puthex(index);
-    vcom_puts(" mode=");
-    vcom_puthex(clean);
-    vcom_puts("\n");
-
-    //4F02: установка режима с флагом LFB. номер режима обязан быть чистым:
-    //биты 14-15 некоторые BIOS считают за неизвестный режим (тот же грабель,
-    //что в stage2, см. vbe.inc). бит 15 ("не чистить экран") тоже сбрасываем:
-    //случайно выставленный, он оставляет в LFB мусор предыдущего режима
+    //4F02: установка режима с флагом LFB.
+    //Номер режима обязан быть чистым:
+    //биты 14-15 некоторые BIOS считают за неизвестный режим
     vbe_rm_regs_t regs;
     memset(&regs, 0, sizeof(regs));
     regs.ax = 0x4F02;
     regs.bx = (uint16_t)(clean | 0x4000);
     if (vesa_driver.vbe_rm_exec_ptr(&regs) != 0)
     {
-        //разовый сбой окна RM (железо в окне, саморемонт трамплина в vbe_rm_exec) не обязан означать отказ BIOS: 4F02 идемпотентен,
+        //Разовый сбой окна RM (железо в окне, саморемонт трамплина в vbe_rm_exec) не обязан означать отказ BIOS: 4F02 идемпотентен,
         //повтор безопасен — железо либо уже в запрошенном режиме, либо не тронуто
-        vcom_puts("[VESA] 4F02 exec failed, retry once\n");
         memset(&regs, 0, sizeof(regs));
         regs.ax = 0x4F02;
         regs.bx = (uint16_t)(clean | 0x4000);
         if (vesa_driver.vbe_rm_exec_ptr(&regs) != 0)
         {
-            //отказ BIOS на точную запись — не спешим возвращать ошибку: часть BIOS (seavgabios qemu)
-            // перечисляет в 4F00/4F01 режимы, которые сам же отказывается ставить
-            //(24bpp на stdvga и т.п.). пробуем прочие drawable-записи той же геометрии WxH;
+            //отказ BIOS на точную запись — не спешим возвращать ошибку:
+            //Часть BIOS (seavgabios qemu) перечисляет в 4F00/4F01 режимы,
+            //которые сам же отказывается ставить (24bpp на stdvga и т.п.).
+            //Пробуем прочие drawable-записи той же геометрии WxH;
             //успех переписывает номер режима в исходную запись, дальше 4F03/4F01 читают железо по нему,
-            //и get_mode(index) описывает то, что реально на экране.
-            //до смены железа экран и кэш слоя остаются согласованными в любом случае
-            vcom_puts("[VESA] 4F02 refused, trying alternates\n");
+            //и get_mode(index) описывает то, что реально на экране
             uint32_t self_raw = vbe_idx_map[index];
             int alt_ok = 0;
             for (uint32_t a = 0; a < vbe_drawable && !alt_ok; a++)
@@ -261,60 +225,42 @@ static int vs_set_mode(void *priv, uint32_t index)
                 regs.ax = 0x4F02;
                 regs.bx = (uint16_t)(aclean | 0x4000);
                 if (vesa_driver.vbe_rm_exec_ptr(&regs) != 0) continue;
-                vcom_puts("[VESA] alternate mode ");
-                vcom_puthex(aclean);
-                vcom_puts(" accepted\n");
                 rec->mode_number = ar->mode_number;
                 clean = aclean;
                 alt_ok = 1;
             }
             if (!alt_ok)
             {
-                //все альтернативы тоже отвергнуты: железо не тронуто, слой
+                //Все альтернативы тоже отвергнуты, железо не тронуто, слой
                 //отрисует старый режим как ни в чем не бывало
-                vcom_puts("[VESA] 4F02 refused, no alternate accepted\n");
                 return GR_ERR_IO;
             }
         }
     }
 
-    //4F03: какой режим BIOS выставил реально. ряд BIOS (S3/Trident) молча
-    //подменяет запрошенный режим ближайшим поддержанным — без этой проверки
-    //успешный 4F01 мог бы описывать совсем не тот режим, что на экране
+    //4F03: Какой режим BIOS выставил реально
     memset(&regs, 0, sizeof(regs));
     regs.ax = 0x4F03;
     uint32_t actual = clean;
     if (vesa_driver.vbe_rm_exec_ptr(&regs) == 0)
     {
         actual = (uint32_t)(regs.bx & 0x3FFF);
-        if (actual != clean)
-        {
-            vcom_puts("[VESA] 4F03 substituted ");
-            vcom_puthex(clean);
-            vcom_puts(" -> ");
-            vcom_puthex(actual);
-            vcom_puts("\n");
-        }
-    }
-    else
-    {
-        vcom_puts("[VESA] 4F03 failed, assume requested\n");
     }
 
-    //подмена режима фиксируется в записи: следующая смена этого индекса
-    //пойдет сразу на рабочий номер BIOS, без повторной подмены
+    //Подмена режима фиксируется в записи:
+    //Следующая смена этого индекса пойдет сразу на рабочий номер BIOS, без повторной подмены
     if (actual != clean)
         rec->mode_number = (uint16_t)(actual | 0x4000);
 
-    //4F01: ModeInfoBlock активного режима. три попытки: сначала чистый CX (как читает stage2),
+    //4F01: ModeInfoBlock активного режима.
+    //Три попытки: сначала чистый CX (как читает stage2),
     //затем CX с битом 14 — по спеке VBE он запрашивает параметры именно LFB-версии режима
     //(PhysBasePtr отдают не все BIOS на чистый номер);
     //третья — после повторного 4F02 в тот же режим:
-    //S3 Trio64 сразу после смены отчитывается в 4F01 геометрией чужого
-    //режима (вдвое-вчетверо меньшей или соседней из списка) — его
-    //внутреннее состояние описания режима рассинхронизировано сменой;
-    //идемпотентный повторный 4F02 пересинхронизирует VBIOS, и следующий
-    //4F01 читает уже активный скан-аут
+    //S3 Trio64 сразу после смены отчитывается в 4F01 геометрией чужого режима
+    //(вдвое-вчетверо меньшей или соседней из списка) — его внутреннее состояние описания
+    //режима рассинхронизировано сменой;
+    //Повторный 4F02 пересинхронизирует VBIOS, и следующий 4F01 читает уже активный скан-аут
     uint32_t attr = 0, xres = 0, yres = 0, bpp = 0, pitch = 0, phys = 0;
     uint32_t bf_r_len = 0, bf_r_off = 0;
     uint32_t bf_g_len = 0, bf_g_off = 0;
@@ -324,9 +270,9 @@ static int vs_set_mode(void *priv, uint32_t index)
     {
         if (attempt == 2)
         {
-            //повторная установка того же режима идемпотентна:
-            //железо либо уже в нем, либо вернется в него же;
-            //ошибки окна RM (саморемонт трамплина в vbe_rm_exec) не означают отказ BIOS —
+            //Повторная установка того же режима пройдет поверх:
+            //Железо либо уже в нем, либо вернется в него же;
+            //Ошибки окна RM (саморемонт трамплина в vbe_rm_exec) не означают отказ BIOS —
             //прерываем цикл и остаемся на записи stage2
             memset(&regs, 0, sizeof(regs));
             regs.ax = 0x4F02;
@@ -339,13 +285,8 @@ static int vs_set_mode(void *priv, uint32_t index)
                 uint32_t recheck = (uint32_t)(regs.bx & 0x3FFF);
                 if (recheck != actual)
                 {
-                    //после пересета BIOS назвал другой активный режим:
+                    //После пересета BIOS назвал другой активный режим:
                     //обновляем точку опоры, иначе и третий 4F01 ляжет мимо
-                    vcom_puts("[VESA] 4F03 changed after re-set ");
-                    vcom_puthex(actual);
-                    vcom_puts(" -> ");
-                    vcom_puthex(recheck);
-                    vcom_puts("\n");
                     actual = recheck;
                     rec->mode_number = (uint16_t)(actual | 0x4000);
                 }
@@ -373,39 +314,23 @@ static int vs_set_mode(void *priv, uint32_t index)
         bf_b_len = mi[0x23];
         bf_b_off = mi[0x24];
 
-        vcom_puts("[VESA] 4F01 try");
-        vcom_putc((char)('0' + attempt));
-        vcom_puts(" attr=");
-        vcom_puthex(attr);
-        vcom_puts(" mi=");
-        vcom_puthex(xres);
-        vcom_putc('x');
-        vcom_puthex(yres);
-        vcom_putc('x');
-        vcom_puthex(bpp);
-        vcom_puts(" pitch=");
-        vcom_puthex(pitch);
-        vcom_puts(" phys=");
-        vcom_puthex(phys);
-        vcom_puts("\n");
 
-        //sanity: нули и неадекватные значения — не доверять, пробуем
-        //следующую попытку, затем откат на запись таблицы
+        //Проверочка: Нулям и неадекватным значениям не доверять, пробуем следующую попытку,
+        //затем откат на запись таблицы
         if (pitch == 0 || xres == 0 || yres == 0 || phys == 0) continue;
         if (bpp != 16 && bpp != 24 && bpp != 32) continue;
         //pitch меньше xres*bpp/8 у линейного режима физически невозможен:
         //такой ответ не описывает активный скан-аут, не верить
         if (pitch < xres * ((bpp + 7) / 8)) continue;
 
-        //bitfields валидны, только если поля укладываются в bpp: часть BIOS
-        //отдает мусор в MaskSize/FieldPosition для нестандартных режимов
+        //bitfields валидны, только если поля укладываются в bpp:
+        //Часть BIOS отдает мусор в MaskSize/FieldPosition для нестандартных режимов
         if (bf_r_len && bf_g_len && bf_b_len)
         {
             if (bf_r_off + bf_r_len > bpp ||
                     bf_g_off + bf_g_len > bpp ||
                     bf_b_off + bf_b_len > bpp)
             {
-                vcom_puts("[VESA] bitfields insane, drop\n");
                 bf_r_len = bf_g_len = bf_b_len = 0;
                 bf_r_off = bf_g_off = bf_b_off = 0;
             }
@@ -413,16 +338,17 @@ static int vs_set_mode(void *priv, uint32_t index)
         mi_ok = 1;
     }
 
-    //опорная запись для сверки ответа 4F01: режим, который BIOS назвал
-    //активным (4F03). заполняется после 4F01, здесь только заготовка
+    //Опорная запись для сверки ответа 4F01:
+    //Режим, который BIOS назвал активным (4F03), заполняется после 4F01, здесь только заготовка
     vbe_mode_rec_t *ref = rec;
 
     if (mi_ok)
     {
-        //режим, который BIOS назвал активным (4F03), ищется в таблице
-        //по номеру; если таких записей несколько (после перезаписи номеров
-        //альтернативами), приоритет у записи с тем же bpp, что в ответе
-        //4F01. нет такой записи — опора на запрошенную запись
+        //Режим, который BIOS назвал активным (4F03), ищется в таблице
+        //по номеру
+        //Если таких записей несколько (после перезаписи номеров альтернативами),
+        //приоритет у записи с тем же bpp, что в ответе 4F01.
+        //Нет такой записи — возьмем исходную запись
         for (uint32_t pass = 0; pass < 2 && ref == rec; pass++)
         {
             for (uint32_t k = 0; k < vbe_drawable; k++)
@@ -435,36 +361,12 @@ static int vs_set_mode(void *priv, uint32_t index)
                 break;
             }
         }
-        //расхождение с опорной записью — важный след:
-        //либо BIOS подменил режим (выше уже напечатана подмена по 4F03), либо его 4F01
-        //описывает не то, что реально едет по шине
-        //(известная болезнь части S3: сообщаемый pitch не равен фактическому скан-ауту)
-        if (pitch != ref->pitch || xres != ref->xres || yres != ref->yres)
-        {
-            vcom_puts("[VESA] geometry drift: tbl ");
-            vcom_puthex(ref->xres);
-            vcom_putc('x');
-            vcom_puthex(ref->yres);
-            vcom_putc('x');
-            vcom_puthex(ref->bpp);
-            vcom_puts(" pitch ");
-            vcom_puthex(ref->pitch);
-            vcom_puts(" -> hw ");
-            vcom_puthex(xres);
-            vcom_putc('x');
-            vcom_puthex(yres);
-            vcom_putc('x');
-            vcom_puthex(bpp);
-            vcom_puts(" pitch ");
-            vcom_puthex(pitch);
-            vcom_puts("\n");
-        }
+
         //ответ 4F01 принимается только при точном совпадении xres/yres/bpp
         //с опорной записью — той геометрией, что этот же BIOS отдал при
         //перечислении на буте для этого же номера режима
         if (xres != ref->xres || yres != ref->yres || bpp != ref->bpp)
         {
-            vcom_puts("[VESA] 4F01 mismatches reference mode, keep stage2 record\n");
             mi_ok = 0;
         }
     }
@@ -476,20 +378,12 @@ static int vs_set_mode(void *priv, uint32_t index)
         //но не более чем вдвое.
         //значения вне диапазона и ровно двукратный дрейф от опорной записи
         //(тот же режим, тот же BIOS на буте дал другое) — ложь про активный скан-аут;
-        //такой pitch сводится к опорному, иначе слой рисует по уехавшей длине строки
+        //такой pitch сводится к опорному, иначе слой будет рисовать по уехавшей длине строки
         uint32_t bytes = xres * ((bpp + 7) / 8);
         uint32_t pitch_ref = (ref->pitch >= bytes) ? ref->pitch : bytes;
         if (pitch < bytes || pitch > bytes * 2 ||
                 pitch == pitch_ref * 2 || pitch_ref == pitch * 2)
         {
-            if (pitch != pitch_ref)
-            {
-                vcom_puts("[VESA] pitch implausible or 2x drifted, clamp ");
-                vcom_puthex(pitch);
-                vcom_puts(" -> ");
-                vcom_puthex(pitch_ref);
-                vcom_puts("\n");
-            }
             pitch = pitch_ref;
         }
     }
@@ -523,25 +417,11 @@ static int vs_set_mode(void *priv, uint32_t index)
     else
     {
         //4F01 сорвался или разошелся с опорной записью — остаемся на записи
-        //stage2-таблицы: ее параметры тот же биос проверил при перечислении
-        //на буте, а раз мы дошли сюда, запрошенный (или альтернативный)
-        //номер режима успешно выставился и сейчас. рассинхрона нет,
-        //в отличие от возврата ошибки
-        vcom_puts("[VESA] 4F01 failed, fallback to stage2 record\n");
+        //stage2-таблицы - ее параметры тот же биос проверил при перечислении на буте,
+        //а раз мы дошли сюда, запрошенный (или альтернативный) номер режима успешно выставился
+        //и сейчас рассинхрона нет
         memset(&vbe_bits[index], 0, sizeof(vbe_bits[index]));
     }
-
-    vcom_puts("[VESA] active ");
-    vcom_puthex(rec->xres);
-    vcom_putc('x');
-    vcom_puthex(rec->yres);
-    vcom_putc('x');
-    vcom_puthex(rec->bpp);
-    vcom_puts(" pitch=");
-    vcom_puthex(rec->pitch);
-    vcom_puts(" phys=");
-    vcom_puthex(rec->phys_base);
-    vcom_puts("\n");
 
     //новый LFB в identity-пространство ядра (старые отображения не мешают)
     if (vesa_driver.vmm_map_pages_ptr)
@@ -559,7 +439,7 @@ static int vs_set_mode(void *priv, uint32_t index)
                       : GR_VISUAL_TRUECOLOR;
     vesa_fix.line_length = vesa_cur_mode.pitch;
 
-    //дескриптор маяков под новую геометрию: следующий вызов блоба рисует
+    //дескриптор установок под новую геометрию: Следующий вызов блоба трамплина рисует
     //стадии уже в актуальный фреймбуфер
     if (vesa_driver.vbe_rm_screen_trace_ptr)
         vesa_driver.vbe_rm_screen_trace_ptr(vesa_cur_mode.lfb,
@@ -595,12 +475,14 @@ void driver_main(struct boot_info *boot)
     if (vbe_hdr->count < vbe_count) vbe_count = vbe_hdr->count;
     if (vbe_count == 0) return;
 
-    //Карта drawable-режимов: 8bpp выпадает, у слоя нет программирования палитры;
+    //Карта доступных к рисованию режимов:
+    //8bpp выпадает, у слоя нет программирования палитры;
     //yres < 400 выпадает тоже — это режимы двойной развертки (320x240 и родня):
-    //На части BIOS (Voodoo Banshee) смена в них виснет внутри int 10h, а программный слой поверх LFB двойную развертку
-    //все равно не отрисовывает. записи с нулевой/некорректной геометрией
-    //(S3 Trio64 при перечислении отдает и такие) выпадают тоже: рисовать
-    //по ним нельзя, а 4F01 после смены на них не спасает — BIOS сам
+    //Да и не нужны они пока, мне нечего и не начем это запускать.
+    //На части BIOS (Voodoo Banshee) смена в них виснет внутри int 10h,
+    //а программный слой поверх LFB двойную развертку все равно не отрисовывает.
+    //Записи с нулевой/некорректной геометрией (S3 Trio64 при перечислении отдает и такие)
+    //выпадают тоже: рисовать по ним нельзя, а 4F01 после смены на них не спасает — BIOS сам
     //подменяет режим и геометрия все равно уезжает
     vbe_drawable = 0;
     for (uint32_t i = 0; i < vbe_count; i++)
@@ -612,26 +494,17 @@ void driver_main(struct boot_info *boot)
                 vbe_recs[i].phys_base == 0) continue;
         if (vbe_recs[i].yres < 400)
         {
-            vcom_puts("[VESA] skip doublescan-suspect mode ");
-            vcom_puthex(vbe_recs[i].mode_number & 0x3FFF);
-            vcom_puts("\n");
             continue;
         }
-        //санитизация длины строки: pitch меньше xres*байт_на_пиксель у
-        //линейного режима физически невозможен — это ложь BIOS при
-        //перечислении (известная болезнь S3: сообщаемый pitch не равен
-        //фактическому скан-ауту). рисунок по такой записи разваливается
-        //на мусорные пикселы и повторы строк;
+        //Обработка: pitch меньше xres*байт_на_пиксель у линейного режима физически невозможен —
+        //это ложь BIOS при перечислении (выявленная на 86box болезнь S3: сообщаемый pitch не равен
+        //фактическому скан-ауту).
+        //Рисунок по такой записи разваливается на мусорные пикселы и повторы строк;
         //канонический минимум — единственная безопасная оценка
         uint32_t min_pitch = (uint32_t)vbe_recs[i].xres *
                              ((vbe_recs[i].bpp + 7) / 8);
         if (vbe_recs[i].pitch < min_pitch)
         {
-            vcom_puts("[VESA] stage2 pitch implausible, clamp ");
-            vcom_puthex(vbe_recs[i].pitch);
-            vcom_puts(" -> ");
-            vcom_puthex(min_pitch);
-            vcom_puts("\n");
             vbe_recs[i].pitch = (uint16_t)min_pitch;
         }
         if (vbe_drawable >= VBE_MODES_MAX) break;
@@ -639,33 +512,13 @@ void driver_main(struct boot_info *boot)
     }
     if (vbe_drawable == 0) return;
 
-    //дамп drawable-таблицы в COM: сверка имен режимов в grinfo с реальными
-    //номерами BIOS делается по этому логу — расхождение видно сразу
-    //(в seavgabios, например, 0x115 — это 800x600x24, а не то, что ждёт
-    //выбравший его под другое разрешение)
-    vcom_puts("[VESA] modes table:\n");
     for (uint32_t i = 0; i < vbe_drawable; i++)
     {
         const vbe_mode_rec_t *t = &vbe_recs[vbe_idx_map[i]];
-        vcom_puts("tbl[");
-        vcom_puthex(i);
-        vcom_puts("] mode ");
-        vcom_puthex(t->mode_number & 0x3FFF);
-        vcom_puts(" ");
-        vcom_puthex(t->xres);
-        vcom_putc('x');
-        vcom_puthex(t->yres);
-        vcom_putc('x');
-        vcom_puthex(t->bpp);
-        vcom_puts(" pitch ");
-        vcom_puthex(t->pitch);
-        vcom_puts(" phys ");
-        vcom_puthex(t->phys_base);
-        vcom_puts("\n");
     }
 
-    //формы bitfields сбрасываем: модуль мог грузиться повторно, старые
-    //значения от прошлого режима недействительны
+    //Формы bitfields сбрасываем:
+    //модуль мог грузиться повторно, старые значения от прошлого режима недействительны
     for (uint32_t i = 0; i < vbe_drawable; i++)
     {
         vbe_bits[i].bf_r_len = 0;
@@ -676,8 +529,9 @@ void driver_main(struct boot_info *boot)
         vbe_bits[i].bf_b_off = 0;
     }
 
-    //текущий режим: сначала индекс из bootinfo (он в индексах сырой таблицы,
-    //переводим в drawable), иначе ищем по параметрам
+    //Текущий режим:
+    //Сначала индекс из bootinfo (он в индексах сырой таблицы, переводим в drawable),
+    //иначе ищем по параметрам
     uint32_t cur = 0xFFFFFFFF;
     if (boot->vbe_current < vbe_count)
     {
@@ -706,7 +560,7 @@ void driver_main(struct boot_info *boot)
             }
         }
     }
-    //boot-режим не попал в drawable-список (например, он был 8bpp) —
+    //boot-режим не попал в список разрешенных разрешений (например, он был 8bpp) —
     //берем первый drawable-режим, лишь бы у него был настоящий LFB
     if (cur == 0xFFFFFFFF && vbe_drawable > 0) cur = 0;
     if (cur == 0xFFFFFFFF || vbe_recs[vbe_idx_map[cur]].phys_base == 0) return;
@@ -729,7 +583,7 @@ void driver_main(struct boot_info *boot)
     vesa_ops.get_var = vs_get_var;
     vesa_ops.get_fix = vs_get_fix;
     vesa_ops.set_mode = vs_set_mode;
-    //примитивы рисования сознательно NULL: их делает слой поверх LFB
+    //примитивы рисования сознательно зануляются, их задаст потом слой поверх LFB
 
     memset(&vesa_driver, 0, sizeof(vesa_driver));
     vesa_driver.version = GR_LAYER_ABI_VERSION;

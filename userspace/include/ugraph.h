@@ -1,4 +1,4 @@
-//Copyright (C) 2026 SEFETOS by Dmitry H
+//Copyright (C) 2012-2026 SEFETOS by Dmitry H
 //
 //This program is free software: you can redistribute it and/or modify
 //it under the terms of the GNU General Public License as published by
@@ -19,8 +19,10 @@
 #include <stdint.h>
 
 //Пользовательские зеркала структур графического слоя (drivers/include_drivers/driver_graphic_layer.h).
-//Используются одновременно ядром (systemcall_graph_info — побайтовый маршалинг через SYS_GRAPH_INFO) и userspace (программа graphinfo).
-//Все стороны договариваются об одном layout: при расхождении полей сработают _Static_assert в syscalls.c
+//Используются одновременно ядром (systemcall_graph_info —
+//побайтовый проброс через SYS_GRAPH_INFO) и userspace (программа graphinfo).
+//Все стороны договариваются об одном layout:
+//При расхождении полей сработают _Static_assert в syscalls.c
 
 //флаги режима (зеркало GR_MODE_*)
 #define U_GR_MODE_LFB      0x01

@@ -1,4 +1,4 @@
- ; Copyright (C) 2026 SEFETOS by Dmitry H
+ ; Copyright (C) 2012-2026 SEFETOS by Dmitry H
  ;
  ; This program is free software: you can redistribute it and/or modify
  ; it under the terms of the GNU General Public License as published by
@@ -12,15 +12,6 @@
  ;
  ; You should have received a copy of the GNU General Public License
  ; along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-;РЕД. 33 (2026-12-07): как в boot_1440.asm — явное вытеснение кэша GX1
-;(evict_cache: 16 КБ чтения 0000:1000..4FFF) после DMA-чтений: перед
-;поиском F12.LD и перед jmp 0x7E00. Без вытеснения поиск может
-;читать stale-строки POST-времени вместо DMA-данных (подробно —
-;в шапке boot_1440.asm). Загрузка stage2 сокращена до точного
-;размера f12ld: 32 сектора = 16384 байта (times 16384 в f12ld.asm).
-;Маркер DEBUG 'I' удален ради 11 байт (boot-сектор жестко ограничен
-;510 байтами); сам сброс контроллера (int 13h AH=00) оставлен.
 
 BITS 16
 ORG 0x7C00
@@ -70,7 +61,7 @@ start:
     mov ss, ax
     mov sp, 0x7C00
     ;Номер диска сохраняем ДО sti: после sti обработчик IRQ (BIOS)
-    ;может испортить DL (на SeaBIOS/QEMU — DL=0xFC)
+    ;может испортить DL (на QEMU — DL=0xFC)
     mov [drive], dl
     sti
     cld
@@ -78,7 +69,7 @@ start:
     DEBUG 'S'
 
     ; --- Форсированный motor-on + spin-up ---
-    ; DOR пишем КОНСТАНТОЙ: на части чипсетов (в т.ч. CS5530) порт 0x3F2
+    ; DOR константа: на части чипсетов (в т.ч. CS5530) порт 0x3F2
     ; не читается, и read-modify-write записывает мусор
     mov dx, 0x3F2           ; DOR
     mov al, 0x1C            ; drive 0, RESET# снят, DMA+IRQ разрешены, мотор0
@@ -175,26 +166,22 @@ found:
     add ax, 21              ; data_start = 1 + 2*3 + 14
     mov [sector], ax
 
-    ; ---- Загрузка F12.LD (63 сектора = 32256 байт) в 0x7E00 ----
-    ;РЕД. 24: stage2 размечен на 63 сектора (times 32256-($-$$) в
-    ;f12ld.asm). Старые 16 секторов (8 КБ) оставляли всё выше 0x9E00
-    ;нулями — выполнение проваливалось в нули после первых 8 КБ.
-    ;Ровно поэтому boot_1440.asm уже грузит 63 сектора.
+    ; ---- Загрузка F12.LD (32 сектора) в 0x7E00 ----
     xor ax, ax
     mov es, ax
     mov bx, 0x7E00
     mov ax, [sector]
-    mov cx, 32              ;РЕД. 33: точный размер f12ld (16384 байта)
+    mov cx, 32              ;точный размер f12ld (16384 байта)
     call disk_read_sectors
     jc disk_error
     DEBUG 'L'
-    call evict_cache        ;РЕД. 33: свежий fetch stage2 (см. шапку)
+    call evict_cache        ;свежий fetch stage2 (см. шапку)
     DEBUG 'S'
 
     mov dl, [drive]
     jmp 0x0000:0x7E00
 
-; ---- РЕД. 33: вытеснение кэша GX1 (см. шапку boot_1440.asm) ----
+; ---- Подтирание кэша GX1 ----
 evict_cache:
     push ax
     push cx

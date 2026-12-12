@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -122,8 +122,6 @@ int ext2_free_block_tree(ext2_volume_t *vol, uint32_t block_no, int depth)
     if (fr < 0) return fr;
     return total_freed + fr;
 }
-
-
 
 //Полностью освобождает все данные инода и зануляет i_size / i_blocks / i_block[]
 //Инод in-memory обновляется, затем записывается на диск

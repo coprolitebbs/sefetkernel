@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 ARHeOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -219,7 +219,7 @@ static void fdc_motor_on(uint8_t drive)
 {
     uint8_t dor = FDC_DOR_RESET | FDC_DOR_DMA_IRQ;
     dor |= (drive == 1) ? (FDC_DOR_MOTOR1 | FDC_DOR_DRIVE1)
-                        : (FDC_DOR_MOTOR0 | FDC_DOR_DRIVE0);
+           : (FDC_DOR_MOTOR0 | FDC_DOR_DRIVE0);
     outb(FDC_DOR, dor);
 }
 
