@@ -344,7 +344,7 @@ static int pattern_sane(const uint8_t *cells, uint32_t rows, uint32_t nch,
     {
         const uint8_t *c = cells + i * 4;
         uint32_t period = (((uint32_t)c[0] & 0x0Fu) << 8) | c[1];
-        uint32_t smp    = ((uint32_t)c[0] & 0xF0u) | (c[2] & 0x0Fu);
+        uint32_t smp    = ((uint32_t)c[0] & 0xF0u) | (c[2] >> 4);
         if (smp > max_smp) return 0;
         if (period != 0 && (period < PT_PERIOD_MIN || period > 856u)) return 0;
     }
@@ -593,9 +593,14 @@ static void process_cell(uint32_t ch)
 {
     const uint8_t *cc = cell_ptr(ch);
     mod_chan_t *c = &chan[ch];
-    uint32_t smp    = ((uint32_t)cc[0] & 0xF0u) | (cc[2] & 0x0Fu);
+//Раскладка байта 2 ячейки MOD: старший нибл — младшие 4 бита номера
+//сэмпла, младший нибл — номер эффекта (0..15). Раньше ниблы были
+//перепутаны местами, и все реальные модули (эффект Cxx и т.п.)
+//превращались в «триггер пустого сэмпла»: первые такты играют,
+//дальше тишина при живом движке.
+    uint32_t smp    = ((uint32_t)cc[0] & 0xF0u) | (cc[2] >> 4);
     uint32_t period = (((uint32_t)cc[0] & 0x0Fu) << 8) | cc[1];
-    uint32_t cmd    = (uint32_t)(cc[2] & 0xF0u);
+    uint32_t cmd    = (uint32_t)(cc[2] & 0x0Fu);
     uint32_t par    = cc[3];
     uint32_t hi = par >> 4, lo = par & 0x0Fu;
     uint32_t offset = 0;
@@ -608,65 +613,65 @@ static void process_cell(uint32_t ch)
 
     switch (cmd)
     {
-        case 0x00:  //arpeggio
+        case 0x0:  //arpeggio
             if (par) { c->arp_on = 1; c->arp_x = (uint8_t)hi; c->arp_y = (uint8_t)lo; }
             else     { c->arp_on = 0; }
             break;
-        case 0x10:  //portamento up: период уменьшается (питч растет)
+        case 0x1:  //portamento up: период уменьшается (питч растет)
             if (par) { c->port_up = par; c->port_down = 0; }
             else     { c->port_up = 0; c->port_down = 0; }   //100 — стоп слайда (FT2)
             break;
-        case 0x20:  //portamento down
+        case 0x2:  //portamento down
             if (par) { c->port_up = 0; c->port_down = par; }
             else     { c->port_up = 0; c->port_down = 0; }
             break;
-        case 0x30:  //tone portamento
+        case 0x3:  //tone portamento
             if (par) c->porta_speed = par;
             if (period)
                 c->target_period = c->glissando ?
                     snap_period((int32_t)period) : (int32_t)period;
             break;
-        case 0x40:  //vibrato
+        case 0x4:  //vibrato
             if (par) { c->vib_depth = hi; c->vib_speed = lo; }
             break;
-        case 0x50:  //tone portamento + volume slide
+        case 0x5:  //tone portamento + volume slide
             if (hi)      { c->vol_up = hi; c->vol_down = 0; }
             else if (lo) { c->vol_up = 0; c->vol_down = lo; }
             if (period)
                 c->target_period = c->glissando ?
                     snap_period((int32_t)period) : (int32_t)period;
             break;
-        case 0x60:  //vibrato + volume slide
+        case 0x6:  //vibrato + volume slide
             if (hi)      { c->vol_up = hi; c->vol_down = 0; }
             else if (lo) { c->vol_up = 0; c->vol_down = lo; }
             break;
-        case 0x70:  //tremolo
+        case 0x7:  //tremolo
             if (par) { c->tre_depth = hi; c->tre_speed = lo; }
             break;
-        case 0x80:  //панорама 8xx (PC-расширение классического MOD)
+        case 0x8:  //панорама 8xx (PC-расширение классического MOD)
             c->panR = (par * 256u) / 255u;
             c->panL = 256u - c->panR;
             break;
-        case 0x90:  //sample offset
+        case 0x9:  //sample offset
             offset = par << 8;
             if (!period && c->playing) c->pos = (int32_t)offset;
             break;
-        case 0xA0:  //volume slide
+        case 0xA:  //volume slide
             if (hi)      { c->vol_up = hi; c->vol_down = 0; }
             else if (lo) { c->vol_up = 0; c->vol_down = lo; }
             else         { c->vol_up = 0; c->vol_down = 0; }  //A00 — стоп слайда (FT2)
             break;
-        case 0xB0:  //order jump (первый B/D строки выигрывает)
+        case 0xB:  //order jump (первый B/D строки выигрывает)
             if (!jump_pending && !break_pending)
             {
                 jump_pending = 1;
                 jump_to = par;
             }
             break;
-        case 0xC0:  //set volume (после триггера ноты)
+        case 0xC:  //set volume (после триггера ноты)
             pending_vol = (int32_t)par;
             break;
-        case 0xD0:  //pattern break (параметр — BCD)
+        case 0xD:  //pattern break (параметр — BCD)
             if (!jump_pending && !break_pending)
             {
                 break_pending = 1;
@@ -674,7 +679,7 @@ static void process_cell(uint32_t ch)
                 if (break_row > 63) break_row = 0;
             }
             break;
-        case 0xE0:  //E-семейство
+        case 0xE:  //E-семейство
             switch (hi)
             {
                 case 0x1:  //fine portamento up (мгновенно, раз в строку)
@@ -753,7 +758,7 @@ static void process_cell(uint32_t ch)
                     break;
             }
             break;
-        case 0xF0:  //speed / tempo
+        case 0xF:  //speed / tempo
             if (par >= 32) tempo = par;
             else if (par >= 1) speed = par;
             if (par >= 32)
@@ -767,7 +772,7 @@ static void process_cell(uint32_t ch)
     }
 
     //---- ноты ----
-    if (cmd == 0x30 || cmd == 0x50)
+    if (cmd == 0x3 || cmd == 0x5)
     {
         //tone portamento: инструмент меняется без перезапуска сэмпла
         if (smp > song.n_inst) smp = song.n_inst;
