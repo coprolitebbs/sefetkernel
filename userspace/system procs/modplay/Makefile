@@ -1,7 +1,8 @@
 # Makefile для сборки modplay на POSIX-системах и Windows.
 #
 #   make            — текущая система: Linux/BSD (OSS /dev/dsp, при
-#                     отказе WAV-файл) или macOS (WAV-файл)
+#                     отказе WAV-файл) или macOS (CoreAudio, при отказе
+#                     WAV-файл)
 #   make windows    — Windows (mingw64): кросс-компилятор
 #                     x86_64-w64-mingw32-gcc или родной gcc под MSYS2
 #   make fast       — то же, что make, но с -O0 -g (отладка)
@@ -28,8 +29,11 @@ ifeq ($(OS),Windows_NT)
 else
     UNAME := $(shell uname -s)
     ifeq ($(UNAME),Darwin)
-        # macOS: OSS нет — только WAV-файл
-        CFLAGS += -DMP_NO_OSS
+        # macOS: OSS нет — вывод через CoreAudio (AudioUnit default
+        # output), при отказе — WAV-файл. Нужны системные фреймворки.
+        CFLAGS  += -DMP_NO_OSS
+        LDFLAGS += -framework AudioUnit -framework CoreAudio \
+                   -framework CoreFoundation
     endif
 endif
 

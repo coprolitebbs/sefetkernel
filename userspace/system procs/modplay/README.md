@@ -104,7 +104,8 @@ DMA — позиции потока не сбрасываются.
                           u_get_console_geometry/u_readdir...), uaudio
       sefet/main_sefet.c  точка входа SefetOS
       posix/mp_posix.c    Linux/BSD/macOS: termios raw, dirent, OSS
-                          /dev/dsp, при отказе — WAV-файл
+                          /dev/dsp или CoreAudio (macOS), при отказе —
+                          WAV-файл
       posix/mp_win.c      Windows (mingw64): VT-консоль, conio, WAV
       posix/main_posix.c  точка входа POSIX/Windows
       Makefile            make / make windows / make windows32
@@ -121,9 +122,10 @@ SefetOS-версия собирается `build.sh` (флаг `-DSEFET_OS` уж
 
 POSIX/Windows-сборки (в папке проекта):
 
-    make            # Linux/BSD: OSS /dev/dsp, при отказе WAV-файл
+    make            # Linux/BSD: OSS /dev/dsp, macOS: CoreAudio;
+                    # при отказе в обоих случаях — WAV-файл
     make windows    # mingw64 (x86_64-w64-mingw32-gcc): WAV-файл
-    ./modplay трек.mod             # играть (WAV пишется в modplay-out.wav)
+    ./modplay трек.mod             # играть (Linux — OSS, macOS — динамики)
     ./modplay каталог/             # плейлист из каталога
     ./modplay трек.mod -fast -wav out.wav   # быстрый рендер WAV
 

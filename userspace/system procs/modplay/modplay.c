@@ -2185,6 +2185,13 @@ static void player_init(void)
 {
     uint32_t i;
 
+    //дефолты ProTracker на старте каждого трека: speed=6, tempo=125.
+    //speed/tempo — глобальные, их меняют эффекты Fxx по ходу песни, поэтому
+    //без сброса значения тянутся от предыдущего трека плейлиста: track3
+    //с быстрым Fxx "заражал" track2, у которого Fxx встречается позже
+    speed = 6;
+    tempo = 125;
+
     //шаг Q16 для периода 1: (8363*428)*2^16 / rate
     base_q16 = udiv64((uint64_t)C5_BASE << 16, out_rate);
     frames_per_tick = (out_rate * 5u + tempo) / (tempo * 2u);  //rate*5/(BPM*2)
@@ -2697,8 +2704,9 @@ int mp_main(int argc, char *argv[])
         paused = 0;
 
         if (opt_noviz)
-            tprintf("modplay: track %u/%u: %s\n",
-                    pl_cur + 1u, pl_count, s_basename(pl_path[pl_cur]));
+            tprintf("modplay: track %u/%u: %s (speed %u, tempo %u bpm)\n",
+                    pl_cur + 1u, pl_count, s_basename(pl_path[pl_cur]),
+                    speed, tempo);
         else if (pl_count > 1u)
             viz_msg_set(s_basename(pl_path[pl_cur]));
 
