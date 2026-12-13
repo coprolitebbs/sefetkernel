@@ -33,7 +33,7 @@
 //E-семейство (1/2 fine port, 3 glissando, 4/7 формы волны, 5 finetune,
 //6 pattern loop, 9 retrigger, A/B fine volume, C cut, D delay, E pattern
 //delay), F speed/tempo. Периоды зажимаются в 113..907 (диапазон таблиц
-//ProTracker). Циклы сэмпла из одних нулевых байт отключаются: многие
+//ProTracker). Циклы сэмплов из одних нулевых байт отключаются: многие
 //конвертеры пишут «без цикла» как ll = 1 слово при старте 0, и зацикленные
 //нулевые байты глушат канал навсегда (типичный случай — track3.mod).
 //
@@ -45,27 +45,45 @@
 //соответствует традиционным 8363 Гц записи сэмпла. 4 канала — амиговская
 //раскладка 0,3 влево / 1,2 вправо; больше 4 — линейное распределение.
 //
-//Вывод: через общую аудио-библиотеку uaudio (алиас "sound"): стерео
-//S16_LE 44.1 кГц (или -rate), при отказе — моно. Кольцо семплов
-//пополняется кусками по 256 кадров, старт после двух залитых буферов
-//(см. beep.c — прелоад крупнее упирается в usable audio_play).
+//Вывод: SefetOS — общая аудио-библиотека uaudio (стерео S16_LE 44.1 кГц
+//или -rate, при отказе — моно; кольцо семплов пополняется кусками по 256
+//кадров, старт после двух залитых буферов); POSIX/Windows — OSS /dev/dsp
+//либо WAV-файл (-wav FILE, по умолчанию modplay-out.wav; вывод в
+//реальном времени, -fast — быстрый рендер без выдерживания темпа).
 //
-//Клавиатура в RAW-режиме (u_kbd_set_mode(1)), дренаж очереди событий
-//независимо от типа (нажатие/отпускание), иначе отпускания забивают
-//кольцо драйвера и нажатия начинают теряться. Перед выходом очередь
-//дренажится еще раз: автоповтор Esc/Ctrl+C не должен долетать до шелла
-//(иначе он вставит управляющий символ в командную строку, консоль
-//напечатает его как «←», и следующий CUP промпта попадет на экран буквами).
+//Плейлист: в плейлист попадают все файлы, перечисленные в командной
+//строке; каталог в командной строке добавляет свои .mod-файлы первого
+//уровня (с -r — рекурсивно, глубина до 8, скрытые записи пропускаются,
+//имена сортируются). Клавиши [ и ] — предыдущий/следующий трек, работают
+//и в -noviz. В режиме визуализации плейлист рисуется в правой части
+//верхней половины экрана: номер + имя, стрелки вверх/вниз двигают выбор,
+//Enter играет выбранный; не влезающая часть прокручивается, справа —
+//ползунок. Невалидные файлы пропускаются с сообщением.
+//
+//Кроссплатформенность (по образцу arcom): ядро modplay.c не знает о
+//платформе и зовет только обертки mp_* из include/mp_platform.h.
+//Платформенные модули: sefet/mp_sefet.c (SefetOS, собирается build.sh
+//с -DSEFET_OS), posix/mp_posix.c (Linux/BSD/macOS), posix/mp_win.c
+//(Windows/mingw64); точки входа — sefet/main_sefet.c и posix/main_posix.c,
+//обе вызывают mp_main(). Сборка под POSIX/Windows — Makefile в папке.
+//
+//Клавиатура на SefetOS — RAW-режим (u_kbd_set_mode(1)): дренаж очереди
+//событий независимо от типа (нажатие/отпускание), иначе отпускания
+//забивают кольцо драйвера и нажатия начинают теряться. Перед выходом
+//очередь дренажится еще раз: автоповтор Esc/Ctrl+C не должен долетать
+//до шелла (иначе он вставит управляющий символ в командную строку,
+//консоль напечатает его как «←», и следующий CUP промпта попадет
+//на экран буквами).
 //
 //Визуализация (полноэкранная, приемы работы с консолью подсмотрены
 //в arcom): при старте экран заливается черным — фон \x1B[40m взводится
 //ДО \x1B[2J, тогда kconsole закрашивает fill_rect'ом вместо возврата
-//обоев; окно подгоняется под терминал через u_get_console_geometry();
-//по завершении \x1B[0m + \x1B[2J восстанавливает обои. Каждая строка
-//кадра — CUP + контент (до cols-1 ячейки) + \x1B[K: EL добивает хвост
-//фоном и не двигает курсор, так что заворота/скролла не бывает. Пробел
-//сами по себе ничего не закрашивают — красит именно активный фон.
-//Палитра: синий/голубой/белый/красный (ANSI 34/36/37/31).
+//обоев; окно подгоняется под терминал через mp_get_geometry()
+//(u_get_console_geometry). По завершении \x1B[0m + \x1B[2J восстанавливает
+//обои. Каждая строка кадра — CUP + контент (до cols-1 ячейки) + \x1B[K:
+//EL добивает хвост фоном и не двигает курсор, так что заворота/скролла
+//не бывает. Пробелы сами по себе ничего не закрашивают — красит именно
+//активный фон. Палитра: синий/голубой/белый/красный (ANSI 34/36/37/31).
 //Секции (высоты адаптируются под размер терминала):
 //  — шапка: название, ORD/PAT/ROW/SP/BPM, часы + оценка длины,
 //    индикаторы LOOP/PAUSE; строка громкости VOL — в верхней части окна;
@@ -73,35 +91,27 @@
 //    (классика ProTracker/FT2);
 //  — просмотр паттерна: строки вокруг текущей, ноты и инструменты,
 //    текущая строка подсвечена белым, опорные (кратны 4) — голубым;
+//  — панель плейлиста справа в верхней половине (если список не пуст);
 //  — осциллограф мастер-сигнала из кольца моно-суммы: огибающая колонок
 //    с автогейном, тишину показывает пунктир по центру;
 //  — 8-полосный спектр-анализатор (Winamp-стиль): целочисленный FFT
 //    на 128 точек с окном Ханна, AGC, спадание полос и пик-маркеры.
 //
 //Управление: ESC/Q/Ctrl+C — выход, пробел/P — пауза, +/- — громкость,
-//L — зацикливание. Сообщения (пауза/громкость/цикл) рисуются в строке
-//футера, не поверх кадра. Опции: modplay [-loop] [-info] [-noviz]
-//[-vol N] [-rate N] файл.mod
+//L — зацикливание трека, [ и ] — предыдущий/следующий трек плейлиста,
+//стрелки вверх/вниз и Enter — выбор из панели (только визуализация).
+//Сообщения (пауза/громкость/цикл/смена трека) рисуются в строке футера,
+//не поверх кадра. Опции: modplay [-noviz] [-r] [-loop] [-info] [-vol N]
+//[-rate N] [-wav FILE] [-fast] [--help] файл.mod [файл2.mod | каталог...]
 //
-//Хостовый стенд (отладка математики без эмулятора, тот же код микшера):
-//  gcc -DMODPLAY_HOST_TEST -O2 "userspace/system procs/modplay/modplay.c"
-//      -o /tmp/modplay_host && /tmp/modplay_host test.mod -wav /tmp/out.wav
+//Хостовая сборка (тот же код микшера и визуализации):
+//  make          — Linux/BSD: OSS /dev/dsp, при отказе WAV; macOS: WAV
+//  make windows  — mingw64: WAV
+//быстрый рендер WAV: ./modplay file.mod -fast -wav out.wav
 
-#ifdef MODPLAY_HOST_TEST
-    //-------- хостовый стенд: stdio + WAV вместо uaudio --------
-    #include <stdio.h>
-    #include <stdlib.h>
-    #include <string.h>
-    #include <stdint.h>
-#else
-    #include "../../include/ustd.h"
-    #include "../../include/umemory.h"
-    #include "../../include/uaudio.h"
-#endif
-
-//==========================================================================
-//  Таблицы и константы формата
-//==========================================================================
+#include <stdint.h>
+#include <stdarg.h>
+#include "include/mp_platform.h"
 
 //Стандартная таблица периодов ProTracker: C-1..B-3 (36 нот)
 #define PT_PERIOD_MIN 113u
@@ -200,6 +210,115 @@ static uint32_t parse_dec(const char *s, int *ok)
     return v;
 }
 
+static uint32_t s_len(const char *s)
+{
+    uint32_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+//Сравнение строк без учета регистра (только ASCII — этого достаточно
+//для ".mod" и сортировки имен в плейлисте)
+static int s_cicmp(const char *a, const char *b)
+{
+    while (*a && *b)
+    {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return (uint8_t)ca < (uint8_t)cb ? -1 : 1;
+        a++; b++;
+    }
+    if (!*a && !*b) return 0;
+    return *a ? 1 : -1;
+}
+
+//Оканчивается ли имя на ".mod" (регистр не важен)
+static int s_is_mod_name(const char *name)
+{
+    uint32_t n = s_len(name);
+    if (n < 4) return 0;
+    return s_cicmp(name + n - 4, ".mod") == 0;
+}
+
+//Последний компонент пути ('/' и '\\' — разделители)
+static const char *s_basename(const char *path)
+{
+    const char *b = path;
+    uint32_t i;
+    for (i = 0; path[i]; i++)
+        if (path[i] == '/' || path[i] == '\\') b = path + i + 1;
+    return b;
+}
+
+//Текстовый вывод (noviz, справка, ошибки) через платформенную обертку
+static void tputs(const char *s)
+{
+    mp_console_write(s, s_len(s));
+}
+
+//Мини-printf: только %s %d %u %c %%. Ядро собирается одинаково на всех
+//платформах, поэтому свои преобразования вместо системного printf.
+static void tprintf(const char *fmt, ...)
+{
+    char buf[512];
+    uint32_t n = 0;
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    while (*fmt && n < sizeof(buf) - 1)
+    {
+        if (*fmt == '%')
+        {
+            fmt++;
+            if (*fmt == 's')
+            {
+                const char *s = __builtin_va_arg(ap, const char *);
+                while (*s && n < sizeof(buf) - 1) buf[n++] = *s++;
+            }
+            else if (*fmt == 'd')
+            {
+                int32_t v = __builtin_va_arg(ap, int32_t);
+                uint32_t uv;
+                char tmp[12];
+                int neg = 0, t = 0;
+                if (v < 0) { neg = 1; uv = (uint32_t)(-(v + 1)) + 1u; }
+                else uv = (uint32_t)v;
+                if (!uv) tmp[t++] = '0';
+                while (uv) { tmp[t++] = (char)('0' + uv % 10u); uv /= 10u; }
+                if (neg && n < sizeof(buf) - 1) buf[n++] = '-';
+                while (t > 0 && n < sizeof(buf) - 1) buf[n++] = tmp[--t];
+            }
+            else if (*fmt == 'u')
+            {
+                uint32_t v = __builtin_va_arg(ap, uint32_t);
+                char tmp[12];
+                int t = 0;
+                if (!v) tmp[t++] = '0';
+                while (v) { tmp[t++] = (char)('0' + v % 10u); v /= 10u; }
+                while (t > 0 && n < sizeof(buf) - 1) buf[n++] = tmp[--t];
+            }
+            else if (*fmt == 'c')
+            {
+                buf[n++] = (char)__builtin_va_arg(ap, int);
+            }
+            else if (*fmt == '%')
+            {
+                buf[n++] = '%';
+            }
+            else
+            {
+                buf[n++] = '%';
+                if (*fmt && n < sizeof(buf) - 1) buf[n++] = *fmt;
+            }
+            if (*fmt) fmt++;
+        }
+        else buf[n++] = *fmt++;
+    }
+    __builtin_va_end(ap);
+    buf[n] = '\0';
+    tputs(buf);
+}
+
 //==========================================================================
 //  Структуры
 //==========================================================================
@@ -292,11 +411,33 @@ static uint8_t  song_ended;
 static uint32_t out_rate = 44100;     //фактическая частота драйвера
 static uint32_t out_ch = 2;
 static uint32_t master_q8 = 256;      //общая громкость Q8 (256 = 1.0)
-static uint8_t  opt_loop, opt_info, opt_noviz, paused;
+
+static uint8_t  opt_loop, opt_info, opt_noviz, opt_recursive, paused;
+static uint8_t  quit_req;             //ESC/Q/Ctrl+C — закончить весь плейлист
+static uint8_t  pl_action;            //переход после конца текущего трека
+#define PL_ACT_NONE   0               //естественный конец — просто дальше
+#define PL_ACT_NEXT   1               //']' — следующий
+#define PL_ACT_PREV   2               //'[' — предыдущий
+#define PL_ACT_SELECT 3               //Enter — играть выбранный в панели
 
 static uint32_t cur_smp[32];          //текущий инструмент канала (нота без номера)
 
 static uint32_t viz_mixed_frames;     //смешано кадров всего (для часов визуализации)
+
+//---- плейлист ----
+#define PL_MAX           256          //максимальное число треков
+#define PL_PATH_MAX      512          //максимальная длина пути
+#define PL_DIR_MAX_DEPTH 8            //глубина рекурсии (-r)
+
+static char     *pl_path[PL_MAX];     //пути (mp_malloc)
+static uint32_t  pl_count;            //сколько набралось
+static uint32_t  pl_cur;              //индекс играющего трека
+static uint32_t  pl_sel;              //курсор выбора в панели
+static uint32_t  pl_top;              //первый видимый элемент панели
+static uint8_t   pl_msg_full;         //плейлист переполнен — предупредить один раз
+
+static uint8_t  *modbuf;              //буфер текущего модуля
+static uint32_t  modbuf_size;
 
 //==========================================================================
 //  Визуализация: состояние и таблицы
@@ -342,7 +483,9 @@ static uint32_t lay_footer;                          //строка подска
 static char     viz_msg[40];
 static uint32_t viz_msg_left;
 
-//Окно Ханна Q8 для 128 точек: 128 * 0.5 * (1 - cos(pi*i/127))
+//Панель плейлиста: правая часть верхней половины экрана (0 = скрыта)
+static uint32_t lay_pl_x, lay_pl_w, lay_pl_rows;     //колонка, ширина, строки
+
 static const uint8_t viz_win[128] =
 {
       0,   0,   0,   0,   0,   0,   1,   1,   1,   2,   2,   2,   3,   3,   4,   4,
@@ -379,7 +522,6 @@ static const int16_t viz_sw[64] =
     11585,  11003,  10394,   9760,   9102,   8423,   7723,   7005,
      6270,   5520,   4756,   3981,   3196,   2404,   1606,    804
 };
-
 //==========================================================================
 //  Парсер MOD
 //==========================================================================
@@ -584,10 +726,10 @@ static uint32_t song_seconds(void)
 static void mod_print_info(void)
 {
     uint32_t sec = song_seconds();
-    printf("modplay: title \"%s\"\n", song.title);
-    printf("modplay: inst %d, channels %d, orders %d, patterns %d\n",
+    tprintf("modplay: title \"%s\"\n", song.title);
+    tprintf("modplay: inst %d, channels %d, orders %d, patterns %d\n",
            song.n_inst, song.n_ch, song.n_orders, song.n_patterns);
-    printf("modplay: speed %d, tempo %d bpm, length %d min %d sec\n",
+    tprintf("modplay: speed %d, tempo %d bpm, length %d min %d sec\n",
            speed, tempo, sec / 60, sec % 60);
 }
 
@@ -1196,22 +1338,14 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
     }
     return frames;
 }
-
 //==========================================================================
 //  Визуализация: вывод кадра
 //==========================================================================
 
-#ifndef MODPLAY_HOST_TEST
 static void viz_write(const char *buf, uint32_t n)
 {
-    u_write(STDOUT, buf, n);
+    mp_console_write(buf, n);
 }
-#else
-static void viz_write(const char *buf, uint32_t n)
-{
-    fwrite(buf, 1, n, stdout);
-}
-#endif
 
 //UTF-8 кодпойнт в буфер кадра (возвращает число байт)
 static int utf8_put(char *out, uint32_t cp)
@@ -1223,6 +1357,31 @@ static int utf8_put(char *out, uint32_t cp)
     out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
     out[2] = (char)(0x80 | (cp & 0x3F));
     return 3;
+}
+
+
+//Декодер UTF-8 для имен из плейлиста: возвращает следующий кодпойнт.
+//Имена на ext2 хранятся в UTF-8 — кириллица попадает в шрифт ядра
+//через мост CP866 (как и текст интерфейса).
+static const char *utf8_next(const char *s, uint32_t *cp)
+{
+    uint8_t b = (uint8_t)s[0];
+    if (b < 0x80) { *cp = b; return s + 1; }
+    if ((b & 0xE0) == 0xC0 && ((uint8_t)s[1] & 0xC0) == 0x80)
+    {
+        *cp = ((uint32_t)(b & 0x1F) << 6) | ((uint8_t)s[1] & 0x3F);
+        return s + 2;
+    }
+    if ((b & 0xF0) == 0xE0 && ((uint8_t)s[1] & 0xC0) == 0x80 &&
+        ((uint8_t)s[2] & 0xC0) == 0x80)
+    {
+        *cp = ((uint32_t)(b & 0x0F) << 12) |
+              ((uint32_t)((uint8_t)s[1] & 0x3F) << 6) |
+              ((uint8_t)s[2] & 0x3F);
+        return s + 3;
+    }
+    *cp = '?';
+    return s + 1;
 }
 
 static void vo_out_reset(void)
@@ -1436,7 +1595,6 @@ static void viz_spectrum(void)
         viz_band[k] = lvl;
     }
 }
-
 //==========================================================================
 //  Полноэкранный кадр
 //
@@ -1449,7 +1607,6 @@ static void viz_spectrum(void)
 
 //Транзитное сообщение: рисуется в строке футера вместо подсказок
 //(заменяет printf во время игры — printf поверх полного экрана ломал кадр)
-#ifndef MODPLAY_HOST_TEST
 static void viz_msg_set(const char *m)
 {
     uint32_t i;
@@ -1457,12 +1614,8 @@ static void viz_msg_set(const char *m)
     viz_msg[i] = '\0';
     if (viz_on) viz_msg_left = VIZ_MSG_KEEP;
 }
-#endif
 
-//Сообщение о громкости: "vol NN%" (printf здесь пишет на консоль,
-//а не в буфер — число переводим в строку вручную). Только для ОС:
-//в хостовом стенде клавиатура не опрашивается.
-#ifndef MODPLAY_HOST_TEST
+//Сообщение о громкости: "vol NN%" (число переводим в строку вручную)
 static void viz_msg_vol(void)
 {
     uint32_t v = master_q8 * 100u / 256u;
@@ -1477,7 +1630,6 @@ static void viz_msg_vol(void)
     viz_msg[i++] = '%';
     viz_msg[i] = '\0';
 }
-#endif
 
 static void draw_viz(void)
 {
@@ -1622,6 +1774,67 @@ static void draw_viz(void)
         }
     }
 
+
+    //======== панель плейлиста: правая часть верхней половины ========
+    if (lay_pl_w && pl_count)
+    {
+        uint32_t vis = lay_pl_rows - 1u;      //первая строка панели — шапка
+        uint32_t nm_w = lay_pl_w - 6u;        //метка+номер+точка+пробел уже заняты
+        uint32_t sb_col = 0;
+        uint32_t use_sb = (pl_count > vis) ? 1u : 0u;
+        if (use_sb) { nm_w--; sb_col = lay_pl_x + lay_pl_w - 1u; }
+
+        //шапка: PLAYLIST и позиция играющего трека
+        vo_cup(3, (int32_t)(lay_pl_x + 1u));
+        vo_color("36m"); vo_s("PLAYLIST");
+        vo_color("34m"); vo_cp(' ');
+        vo_color("37m"); vo_u(pl_cur + 1u, 1u);
+        vo_color("34m"); vo_cp('/'); vo_u(pl_count, 1u);
+        vo_el();
+
+        //строки списка: все vis строк — пустые гасятся фоном через EL
+        for (i = 0; i < vis; i++)
+        {
+            uint32_t idx = pl_top + i;
+            vo_cup((int32_t)(3u + i) + 1, (int32_t)(lay_pl_x + 1u));
+            if (idx >= pl_count) { vo_el(); continue; }
+            vo_color(idx == pl_cur ? "36m" : "34m");
+            vo_cp(idx == pl_cur ? '>' : ' ');
+            vo_cp(' ');
+            vo_color("36m");
+            vo_u(idx + 1u, 2u);
+            vo_color("34m"); vo_cp('.'); vo_cp(' ');
+            //выбранный — белый, играющий — голубой, остальные — синие
+            vo_color(idx == pl_sel ? "37m" : (idx == pl_cur ? "36m" : "34m"));
+            {
+                const char *nm = s_basename(pl_path[idx]);
+                uint32_t w = nm_w;
+                while (*nm && w)
+                {
+                    uint32_t cp;
+                    nm = utf8_next(nm, &cp);
+                    if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) cp = '?';
+                    vo_cp(cp);
+                    w--;
+                }
+            }
+            vo_el();
+        }
+
+        //ползунок прокрутки в правой колонке панели
+        if (use_sb)
+        {
+            uint32_t span = pl_count - vis;
+            uint32_t pos = (vis - 1u) * pl_top / (span ? span : 1u);
+            for (i = 0; i < vis; i++)
+            {
+                vo_cup((int32_t)(3u + i) + 1, (int32_t)(sb_col + 1u));
+                vo_color("34m");
+                vo_cp(i == pos ? 0x2588 : 0x2591);
+            }
+        }
+    }
+
     //======== осциллограф: огибающая колонок, масштаб по AGC ========
     {
         uint32_t S = lay_scope_rows;
@@ -1747,12 +1960,39 @@ static void draw_viz(void)
         }
     }
 
+
     //======== футер: подсказки или транзитное сообщение ========
     vo_cup((int32_t)lay_footer + 1, 1);
     if (viz_msg_left)
     {
         vo_color("31m"); vo_s(" modplay: "); vo_s(viz_msg);
         viz_msg_left--;
+    }
+    else if (C >= 94u)
+    {
+        vo_color("37m"); vo_s("ESC/Q/Ctrl+C");
+        vo_color("34m"); vo_s(" выход \xC2\xB7 ");
+        vo_color("37m"); vo_s("SPACE");
+        vo_color("34m"); vo_s(" пауза \xC2\xB7 ");
+        vo_color("37m"); vo_s("L");
+        vo_color("34m"); vo_s(" цикл \xC2\xB7 ");
+        vo_color("37m"); vo_s("+/-");
+        vo_color("34m"); vo_s(" громкость \xC2\xB7 ");
+        vo_color("37m"); vo_s("[ ]");
+        vo_color("34m"); vo_s(" трек \xC2\xB7 ");
+        vo_color("37m"); vo_s("\xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xBB\xD0\xBA\xD0\xB8/Enter");
+        vo_color("34m"); vo_s(" плейлист");
+    }
+    else if (C >= 76u)
+    {
+        vo_color("37m"); vo_s("ESC/Q");
+        vo_color("34m"); vo_s(" выход \xC2\xB7 ");
+        vo_color("37m"); vo_s("SPACE");
+        vo_color("34m"); vo_s(" пауза \xC2\xB7 ");
+        vo_color("37m"); vo_s("[ ]");
+        vo_color("34m"); vo_s(" трек \xC2\xB7 ");
+        vo_color("37m"); vo_s("\xD1\x81\xD1\x82\xD1\x80\xD0\xB5\xD0\xBB\xD0\xBA\xD0\xB8/Enter");
+        vo_color("34m"); vo_s(" плейлист");
     }
     else if (C >= 62u)
     {
@@ -1797,25 +2037,13 @@ static void viz_finish(void)
 //Экран меньше 44x14 — остаемся в текстовом режиме.
 static void viz_setup(void)
 {
-#ifdef MODPLAY_HOST_TEST
-    viz_cols = 80; viz_rows = 25;
-    //стенд: MODPLAY_TERM=ШИРИНАxВЫСОТА — проверка раскладки больших экранов
-    {
-        const char *t = getenv("MODPLAY_TERM");
-        unsigned a = 0, b = 0;
-        if (t && sscanf(t, "%ux%u", &a, &b) == 2 && a && b)
-            { viz_cols = a; viz_rows = b; }
-    }
-#else
-    {
-        uint32_t cw = 8, chh = 8;
-        u_get_console_geometry(&viz_cols, &viz_rows, &cw, &chh);
-    }
-#endif
+    //страховка: раскладка привязана к числу каналов модуля
+    if (!song.n_ch) return;
+    mp_get_geometry(&viz_cols, &viz_rows);
     if (viz_cols < 44 || viz_rows < 14)
     {
         //не влезает — текстовый режим, подсказки идут в обычный вывод
-        printf("modplay: playing (ESC/Ctrl+C exit, space pause, +/- volume, L loop)\n");
+        tprintf("modplay: playing (ESC/Ctrl+C exit, space pause, +/- volume, [ ] track)\n");
         return;
     }
 
@@ -1834,6 +2062,36 @@ static void viz_setup(void)
         lay_patt_ch = (viz_cols - 6u) / 7u;
         if (lay_patt_ch > song.n_ch) lay_patt_ch = song.n_ch;
         if (lay_patt_ch < 1u) lay_patt_ch = 1u;
+
+        //панель плейлиста: правая часть верхней половины экрана.
+        //Ширина 16..46 ячеек; VU-каналы и просмотр паттерна прижимаются
+        //влево так, чтобы не заходить под панель
+        lay_pl_x = 0; lay_pl_w = 0; lay_pl_rows = 0;
+        if (pl_count)
+        {
+            uint32_t pw = viz_cols - 34u;
+            if (pw > 46u) pw = 46u;
+            if (pw >= 16u)
+            {
+                lay_pl_x = viz_cols - pw - 1u;
+                lay_pl_w = pw;
+                while (lay_ch_per_line > 1u &&
+                       lay_ch_per_line * (lay_ch_bar + 12u) > lay_pl_x)
+                    lay_ch_per_line--;
+                {
+                    uint32_t cap = (lay_pl_x / lay_ch_per_line) - 12u;
+                    if (cap < lay_ch_bar) lay_ch_bar = cap;
+                    if (lay_ch_bar < 8u) lay_ch_bar = 8u;
+                }
+                lay_ch_rows = (song.n_ch + lay_ch_per_line - 1u) / lay_ch_per_line;
+                if (lay_pl_x >= 10u)
+                {
+                    uint32_t maxc = (lay_pl_x - 5u) / 7u;
+                    if (maxc < 1u) maxc = 1u;
+                    if (lay_patt_ch > maxc) lay_patt_ch = maxc;
+                }
+            }
+        }
 
         budget = (int32_t)viz_rows - 2 - (int32_t)lay_ch_rows - 1;
         spec  = budget * 15 / 100;
@@ -1880,6 +2138,14 @@ static void viz_setup(void)
     }
     if (lay_spec_top + lay_spec_rows > lay_footer) return;   //страховка
 
+    //строки панели: от 2 до начала осциллографа; слишком узкая полоса —
+    //панель скрываем (меньше 4 строк список читать нельзя)
+    if (lay_pl_w)
+    {
+        if (lay_scope_top >= 6u) lay_pl_rows = lay_scope_top - 2u;
+        if (lay_pl_rows < 4u) { lay_pl_rows = 0; lay_pl_w = 0; }
+    }
+
     //---- экран: черный фон ДО очистки, курсор в угол ----
     viz_write("\x1b[40m\x1b[2J\x1b[H", 12);
 
@@ -1894,6 +2160,23 @@ static void viz_setup(void)
     viz_msg_left = 0;
     viz_on = 1;
     draw_viz();                       //мгновенный первый кадр (данные нулевые)
+}
+
+//Сброс визуализационного состояния при смене трека + мгновенный кадр:
+//агc-и полосы спектра не должны тащить хвосты от предыдущей песни
+static void viz_track_reset(void)
+{
+    s_zero8((void *)viz_peak, sizeof(viz_peak));
+    s_zero8((void *)viz_note, sizeof(viz_note));
+    s_zero8((void *)viz_inst, sizeof(viz_inst));
+    s_zero8((void *)viz_band, sizeof(viz_band));
+    s_zero8((void *)viz_spec_peak, sizeof(viz_spec_peak));
+    viz_buf_head = 0;
+    viz_agc = 1;
+    scope_agc = 1024;
+    viz_mixed_frames = 0;
+    viz_msg_left = 0;
+    if (viz_on) draw_viz();
 }
 
 //Раскладка панорамы: 4 канала — амиговская 0,3 влево / 1,2 вправо,
@@ -1942,227 +2225,231 @@ static void player_init(void)
 }
 
 //==========================================================================
-//  Ввод-вывод: ОС (uaudio) / хостовый стенд (WAV)
+//  Плейлист: сборка из аргументов командной строки и каталогов
 //==========================================================================
 
-#ifndef MODPLAY_HOST_TEST
-
-//---- ОС: загрузка файла через VFS ----
-static uint8_t *load_file(const char *path, uint32_t *size)
+static void pl_add(const char *path)
 {
-    u_stat_t st;
-    int fd;
-    uint8_t *buf;
-    uint32_t off = 0;
+    uint32_t i, n;
+    char *p;
+    if (pl_count >= PL_MAX) { pl_msg_full = 1; return; }
+    for (i = 0; i < pl_count; i++)              //без повторов
+        if (s_eq(pl_path[i], path)) return;
+    n = s_len(path);
+    p = (char *)mp_malloc(n + 1);
+    if (!p) return;
+    for (i = 0; i <= n; i++) p[i] = path[i];
+    pl_path[pl_count++] = p;
+}
 
-    *size = 0;
-    if (stat(path, &st) != 0) return 0;
-    if (st.size == 0 || st.size > 4u * 1024 * 1024) return 0;  //MOD > 4 МБ не бывает
+//Каталог: имена первого уровня (с -r — вглубь, до PL_DIR_MAX_DEPTH).
+//Записи сортируются по имени, скрытые (".*") пропускаются; каталоги
+//просматриваются в общем алфавитном порядке.
+static void pl_add_dir(const char *dir, int depth)
+{
+    mp_dir_t *d = mp_opendir(dir);
+    char *names[128];
+    uint32_t nn = 0, i, j;
 
-    fd = open(path, FS_OPEN_READ);
-    if (fd < 0) return 0;
+    if (!d) return;
+    if (s_len(dir) + 260 > PL_PATH_MAX) { mp_closedir(d); return; }
 
-    buf = (uint8_t *)malloc(st.size + 1);
-    if (!buf) { close(fd); return 0; }
-
-    while (off < st.size)
+    //первый проход: собрать имена
+    for (;;)
     {
-        int n = u_read(fd, buf + off, 8192);
-        if (n <= 0) break;
-        off += (uint32_t)n;
+        const char *nm = mp_readdir(d);
+        char *copy;
+        if (!nm) break;
+        if (nm[0] == '.') continue;                       //скрытые и точки
+        if (nn >= 128) break;
+        copy = (char *)mp_malloc(s_len(nm) + 1);
+        if (!copy) break;
+        for (i = 0; (copy[i] = nm[i]) != '\0'; i++) { }
+        names[nn++] = copy;
     }
-    close(fd);
+    mp_closedir(d);
 
-    if (off < st.size) st.size = off;   //читается меньше, чем stat — живем с этим
-    *size = st.size;
-    return buf;
+    //сортировка имен вставками (регистр не важен)
+    for (i = 1; i < nn; i++)
+    {
+        char *x = names[i];
+        j = i;
+        while (j > 0 && s_cicmp(names[j - 1], x) > 0)
+        {
+            names[j] = names[j - 1];
+            j--;
+        }
+        names[j] = x;
+    }
+
+    //второй проход: .mod-файлы в плейлист, каталоги — рекурсия
+    for (i = 0; i < nn; i++)
+    {
+        char full[PL_PATH_MAX];
+        const char *nm = names[i];
+        j = 0;
+        while (dir[j] && j < PL_PATH_MAX - 1) { full[j] = dir[j]; j++; }
+        if (j && full[j - 1] != '/' && full[j - 1] != '\\' &&
+            j < PL_PATH_MAX - 1)
+            full[j++] = '/';
+        {
+            uint32_t k = 0;
+            while (nm[k] && j < PL_PATH_MAX - 1) full[j++] = nm[k++];
+        }
+        full[j] = '\0';
+        if (mp_is_dir(full) == 1)
+        {
+            if (opt_recursive && depth < PL_DIR_MAX_DEPTH)
+                pl_add_dir(full, depth + 1);
+        }
+        else if (s_is_mod_name(nm))
+        {
+            pl_add(full);
+        }
+        mp_free(names[i]);
+    }
 }
 
-//---- ОС: обертки аудио (uaudio) ----
-static int os_audio_init(void)
+static void pl_build(const char **inputs, uint32_t n_inputs)
 {
-    return audio_init();
+    uint32_t i;
+    for (i = 0; i < n_inputs; i++)
+    {
+        if (mp_is_dir(inputs[i]) == 1) pl_add_dir(inputs[i], 0);
+        else pl_add(inputs[i]);
+    }
 }
 
-//Конфигурация стерео/моно. 0 = успех.
-static int os_audio_configure(uint32_t rate)
+//Число строк списка в панели (без шапки)
+static uint32_t pl_visible_rows(void)
 {
-    if (audio_configure(rate, 2, SND_FMT_S16_LE) == 0) { out_ch = 2; return 0; }
-    if (audio_configure(rate, 1, SND_FMT_S16_LE) == 0) { out_ch = 1; return 0; }
-    return -1;
+    return (lay_pl_rows > 1u) ? lay_pl_rows - 1u : 0u;
 }
 
-static void os_audio_start(void) { audio_start(); }
-
-//Блокирующая запись в кольцо (audio_play сам ждет места)
-static int os_play(const void *buf, uint32_t bytes)
+//Сдвиг окна прокрутки так, чтобы idx был виден
+static void pl_scroll_to(uint32_t idx)
 {
-    return audio_play(buf, bytes);
+    uint32_t vis = pl_visible_rows();
+    if (!vis || pl_count <= vis) { pl_top = 0; return; }
+    if (idx < pl_top) pl_top = idx;
+    else if (idx - pl_top >= vis) pl_top = idx - vis + 1u;
 }
 
-static uint32_t os_buf_bytes(void)
+//==========================================================================
+//  Смена трека
+//==========================================================================
+
+//0 = успех; -1 = файл не читается или не MOD (плейлист идет дальше)
+static int load_track(uint32_t idx)
 {
-    snd_uctl_t *c = audio_ctl();
-    return c ? c->buf_bytes : 4096u;
+    uint8_t *nb;
+    uint32_t nsz = 0;
+
+    nb = mp_load_file(pl_path[idx], &nsz);
+    if (!nb)
+    {
+        tprintf("modplay: cannot load %s\n", s_basename(pl_path[idx]));
+        return -1;
+    }
+    if (mod_load(nb, nsz, &song) != 0)
+    {
+        mp_free(nb);
+        tprintf("modplay: not a valid MOD: %s\n", s_basename(pl_path[idx]));
+        return -1;
+    }
+    if (modbuf) mp_free(modbuf);
+    modbuf = nb;
+    modbuf_size = nsz;
+    return 0;
 }
 
-static void os_audio_finish(void)
-{
-    audio_drain();
-    audio_stop();
-    audio_shutdown();
-}
+//==========================================================================
+//  Клавиши (общая для всех платформ обработка)
+//==========================================================================
 
-//Клавиатура: дренаж очереди событий независимо от типа (нажатие/отпускание),
-//иначе отпускания забивают кольцо драйвера и нажатия теряются.
-//Ctrl отслеживаем сами (RAW-режим не переводит модификаторы):
-//Ctrl+C — аварийный выход, как в консоли.
-static uint8_t kbd_ctrl_down = 0;
-
-//Финальный дренаж: события, прилетевшие между последним опросом и выходом
-//(отпускания, автоповтор ESC/Ctrl+C), не должны долетать до шелла — иначе
-//он вставит управляющий символ в командную строку, консоль напечатает его
-//как «←», и следующий CUP промпта отрисуется буквами («←[70;12H»)
-static void kbd_drain(void)
-{
-    while (u_read_scancode()) { }
-}
-
-static void os_poll_keys(void)
+static void core_poll_keys(void)
 {
     for (;;)
     {
-        uint32_t ev = u_read_scancode();
-        uint32_t sc, type;
-        if (!ev) break;
-        sc   = ev & 0x7Fu;
-        type = (ev >> 8) & 0xFFu;
-        if (sc == 0x1D)                       //Ctrl нажат/отпущен
+        int k = mp_read_key();
+        if (k == MPK_NONE) break;
+        switch (k)
         {
-            kbd_ctrl_down = (type == 1);
-            continue;
-        }
-        if (type != 1) continue;              //отпускание — только выплюнуть
-        if (kbd_ctrl_down && sc == 0x2E)      //Ctrl+C — выход
-        {
+        case MPK_ESC:
+        case MPK_CTRL_C:
+        case 'q':
+        case 'Q':
+            quit_req = 1;
             song_ended = 1;
             opt_loop = 0;
-            continue;
-        }
-        if (sc == 0x01 || sc == 0x10)         //ESC или Q
-        {
-            song_ended = 1;
-            opt_loop = 0;
-        }
-        else if (sc == 0x39 || sc == 0x19)    //пробел или P
-        {
-            paused = paused ? 0 : 1;
-            if (viz_on) viz_msg_set(paused ? "paused" : "resume");
-            else printf("modplay: %s", paused ? "paused" : "resume");
-        }
-        else if (sc == 0x26)                  //L — зацикливание
-        {
-            opt_loop = opt_loop ? 0 : 1;
+            return;
+        case ' ':
+        case 'p':
+        case 'P':
+            paused = paused ? 0u : 1u;
+            if (viz_on)
+            {
+                viz_msg_set(paused ? "paused" : "resume");
+                draw_viz();       //индикатор PAUSE рисуем сразу, не через 100 мс
+            }
+            else tprintf("modplay: %s\n", paused ? "paused" : "resume");
+            break;
+        case 'l':
+        case 'L':
+            opt_loop = opt_loop ? 0u : 1u;
             if (viz_on) viz_msg_set(opt_loop ? "loop on" : "loop off");
-            else printf("modplay: loop %s", opt_loop ? "on" : "off");
-        }
-        else if (sc == 0x0C)                  //минус
-        {
+            else tprintf("modplay: loop %s\n", opt_loop ? "on" : "off");
+            break;
+        case '-':
+        case '_':
             if (master_q8 > 64) master_q8 -= 32;
             if (viz_on) viz_msg_vol();
-            else printf("modplay: volume %d pct", master_q8 * 100u / 256u);
-        }
-        else if (sc == 0x0D)                  //плюс
-        {
+            else tprintf("modplay: volume %u pct\n", master_q8 * 100u / 256u);
+            break;
+        case '+':
+        case '=':
             if (master_q8 < 512) master_q8 += 32;
             if (viz_on) viz_msg_vol();
-            else printf("modplay: volume %d pct", master_q8 * 100u / 256u);
+            else tprintf("modplay: volume %u pct\n", master_q8 * 100u / 256u);
+            break;
+        case '[':                 //предыдущий трек плейлиста
+            pl_action = PL_ACT_PREV;
+            song_ended = 1;
+            paused = 0;
+            return;               //не дренажим дальше: повторные нажатия
+        case ']':                 //должны сработать на следующем треке
+            pl_action = PL_ACT_NEXT;
+            song_ended = 1;
+            paused = 0;
+            return;
+        case MPK_UP:              //выбор в панели — только при визуализации
+            if (viz_on && lay_pl_w && pl_sel > 0)
+            {
+                pl_sel--;
+                pl_scroll_to(pl_sel);
+            }
+            break;
+        case MPK_DOWN:
+            if (viz_on && lay_pl_w && pl_sel + 1u < pl_count)
+            {
+                pl_sel++;
+                pl_scroll_to(pl_sel);
+            }
+            break;
+        case MPK_ENTER:           //играть выбранный (рестарт, если тот же)
+            if (viz_on && lay_pl_w && pl_count)
+            {
+                pl_action = PL_ACT_SELECT;
+                song_ended = 1;
+                paused = 0;
+                return;
+            }
+            break;
+        default:
+            break;
         }
     }
 }
-
-#else /* MODPLAY_HOST_TEST */
-
-//---- хост: файл через stdio ----
-static uint8_t *load_file(const char *path, uint32_t *size)
-{
-    FILE *f = fopen(path, "rb");
-    uint8_t *buf;
-    long n;
-    if (!f) return 0;
-    fseek(f, 0, SEEK_END);
-    n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n <= 0) { fclose(f); return 0; }
-    buf = (uint8_t *)malloc((size_t)n);
-    if (!buf) { fclose(f); return 0; }
-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(buf); return 0; }
-    fclose(f);
-    *size = (uint32_t)n;
-    return buf;
-}
-
-//---- хост: WAV-писатель вместо uaudio ----
-static FILE *host_wav = 0;
-static uint32_t host_pcm = 0;
-static const char *host_wav_path = "/tmp/modplay_out.wav";
-
-static int os_audio_init(void) { return 0; }
-
-static int os_audio_configure(uint32_t rate)
-{
-    uint8_t hdr[44];
-    out_rate = rate;
-    out_ch = 2;
-    host_wav = fopen(host_wav_path, "wb");
-    if (!host_wav) { fprintf(stderr, "cannot open wav\n"); return -1; }
-    s_zero8((void *)hdr, 44);
-    memcpy(hdr, "RIFF", 4);
-    memcpy(hdr + 8, "WAVEfmt ", 8);
-    hdr[16] = 16;               //fmt chunk size
-    hdr[20] = 1;                //PCM (format tag, LE)
-    hdr[22] = 2;                //channels
-    memcpy(hdr + 24, &rate, 4); //sample rate
-    {
-        uint32_t br = rate * 4u;    //byte rate: rate * 2 канала * 2 байта
-        memcpy(hdr + 28, &br, 4);
-    }
-    hdr[32] = 4;                //block align
-    hdr[34] = 16;               //bits
-    memcpy(hdr + 36, "data", 4);
-    fwrite(hdr, 1, 44, host_wav);
-    return 0;
-}
-
-static void os_audio_start(void) {}
-
-static int os_play(const void *buf, uint32_t bytes)
-{
-    fwrite(buf, 1, bytes, host_wav);
-    host_pcm += bytes;
-    return 0;
-}
-
-static uint32_t os_buf_bytes(void) { return 4096u; }
-
-static void os_audio_finish(void)
-{
-    uint32_t riff = 36u + host_pcm;
-    if (host_wav)
-    {
-        fseek(host_wav, 4, SEEK_SET);
-        fwrite(&riff, 4, 1, host_wav);
-        fseek(host_wav, 40, SEEK_SET);
-        fwrite(&host_pcm, 4, 1, host_wav);
-        fclose(host_wav);
-        host_wav = 0;
-        fprintf(stderr, "wav written: %s (%u bytes pcm)\n", host_wav_path, host_pcm);
-    }
-}
-
-static void os_poll_keys(void) {}
-
-#endif /* MODPLAY_HOST_TEST */
 
 //==========================================================================
 //  Главный цикл воспроизведения
@@ -2175,13 +2462,11 @@ static int run_playback(void)
     const uint32_t chunk_frames = 256;
     uint32_t fbytes = out_ch * 2u;
     uint32_t fed = 0;
-    uint32_t preload = os_buf_bytes() * 2u;
+    uint32_t preload = mp_audio_buf_bytes() * 2u;
     uint32_t next_report = out_rate;      //отчет раз в секунду (в кадрах)
     uint32_t next_viz = 0;                //кадр визуализации раз в ~100 мс
     uint32_t mixed_total = 0;
     int started = 0;
-
-    if (!opt_noviz) viz_setup();
 
     while (!song_ended)
     {
@@ -2192,21 +2477,22 @@ static int run_playback(void)
             //пауза: микшер заморожен, в кольцо льется тишина, чтобы DMA
             //не опустошился (позиции не сбрасываются — в отличие от стопа)
             s_zero8((void *)bounce, chunk_frames * fbytes);
-            if (os_play((const void *)bounce, chunk_frames * fbytes) != 0)
+            if (mp_audio_play((const void *)bounce, chunk_frames * fbytes) != 0)
             {
                 viz_finish();       //вернуть обои даже при аварийном выходе
                 return -1;
             }
-            os_poll_keys();
+            core_poll_keys();
+            mp_yield();
             continue;
         }
 
         n = mix_frames(bounce, chunk_frames);
         bytes = n * fbytes;
-        if (os_play((const void *)bounce, bytes) != 0)
+        if (mp_audio_play((const void *)bounce, bytes) != 0)
         {
             viz_finish();           //вернуть обои даже при аварийном выходе
-            printf("modplay: audio_play failed\n");
+            tprintf("modplay: audio_play failed\n");
             return -1;
         }
         fed += bytes;
@@ -2215,11 +2501,11 @@ static int run_playback(void)
 
         if (!started && fed >= preload)
         {
-            os_audio_start();
+            mp_audio_start();
             started = 1;
         }
 
-        os_poll_keys();
+        core_poll_keys();
 
         if (viz_on && mixed_total >= next_viz)
         {
@@ -2231,117 +2517,215 @@ static int run_playback(void)
         {
             uint32_t total_rows = song.n_orders * 64u;
             uint32_t done_rows = order * 64u + row;
-            printf("modplay: ord %d/%d row %d  %d pct\n",
-                   order + 1, song.n_orders, row,
-                   (done_rows * 100u) / (total_rows ? total_rows : 1u));
+            tprintf("modplay: ord %u/%u row %u  %u pct\n",
+                    order + 1u, song.n_orders, row,
+                    (done_rows * 100u) / (total_rows ? total_rows : 1u));
             next_report += out_rate;
         }
     }
-    viz_finish();
+    viz_msg_left = 0;
     return 0;
 }
 
 //==========================================================================
-//  main
+//  Справка
 //==========================================================================
 
-int main(int argc, char *argv[])
+static void print_help(void)
 {
-    const char *path = 0;
+    tputs(
+"modplay - проигрыватель ProTracker MOD (SefetOS / POSIX / Windows)\n"
+"\n"
+"использование:\n"
+"  modplay [опции] файл.mod [файл2.mod ... | каталог ...]\n"
+"\n"
+"опции:\n"
+"  -noviz      играть без полноэкранной визуализации (только текстовый\n"
+"              вывод через printf, экран не очищается)\n"
+"  -r          просматривать каталоги рекурсивно (по умолчанию один\n"
+"              уровень)\n"
+"  -loop, -l   зациклить текущий трек\n"
+"  -info       показать информацию о модуле и выйти\n"
+"  -vol N      громкость 25..200 (по умолчанию 100)\n"
+"  -rate N     частота вывода 8000..48000 (по умолчанию 44100)\n"
+"  -wav FILE   (host-сборка) писать вывод в WAV-файл FILE\n"
+"  -fast       (host-сборка) рендер без выдерживания реального времени\n"
+"  --help, -h  эта справка\n"
+"\n"
+"плейлист:\n"
+"  все файлы из командной строки; каталог в командной строке добавляет\n"
+"  свои .mod-файлы (первый уровень, с -r - рекурсивно). Клавиши [ и ] -\n"
+"  предыдущий/следующий трек, работают и в -noviz. В режиме визуализации\n"
+"  плейлист рисуется в правой части верхней половины экрана: стрелки\n"
+"  вверх/вниз двигают выбор, Enter играет выбранный.\n"
+"\n"
+"клавиши:\n"
+"  ESC / Q / Ctrl+C  выход        SPACE / P  пауза\n"
+"  L   цикл трека                 + / -      громкость\n"
+"  [   предыдущий трек            ]          следующий трек\n"
+"  (стрелки и Enter - только при включенной визуализации)\n");
+}
+
+static void print_usage_short(void)
+{
+    tprintf("usage: modplay [-noviz] [-r] [-loop] [-info] [-vol N] [-rate N]"
+            " [-wav FILE] [--help] file.mod | dir ...\n");
+}
+
+//==========================================================================
+//  Точка входа (main() платформенного модуля вызывает mp_main)
+//==========================================================================
+
+int mp_main(int argc, char *argv[])
+{
+    const char *inputs[64];
+    uint32_t n_inputs = 0;
+    const char *opt_wav_path = 0;
     uint32_t opt_rate = 44100;
-    uint8_t *modbuf;
-    uint32_t fsize = 0;
+    mp_audio_fmt_t fmt;
     int i;
 
     for (i = 1; i < argc; i++)
     {
-        if (s_eq(argv[i], "-loop") || s_eq(argv[i], "-l")) opt_loop = 1;
-        else if (s_eq(argv[i], "-info")) opt_info = 1;
-        else if (s_eq(argv[i], "-noviz")) opt_noviz = 1;
-        else if (s_eq(argv[i], "-wav") && i + 1 < argc)
+        const char *a = argv[i];
+        if (s_eq(a, "--help") || s_eq(a, "-h") || s_eq(a, "-help") ||
+            s_eq(a, "/?"))
         {
-#ifdef MODPLAY_HOST_TEST
-            host_wav_path = argv[++i];
-#else
-            i++;
-#endif
+            print_help();
+            return 0;
         }
-        else if (s_eq(argv[i], "-vol") && i + 1 < argc)
+        else if (s_eq(a, "-loop") || s_eq(a, "-l")) opt_loop = 1;
+        else if (s_eq(a, "-info")) opt_info = 1;
+        else if (s_eq(a, "-noviz")) opt_noviz = 1;
+        else if (s_eq(a, "-r")) opt_recursive = 1;
+        else if (s_eq(a, "-fast")) mp_audio_set_fast();
+        else if (s_eq(a, "-wav") && i + 1 < argc) opt_wav_path = argv[++i];
+        else if (s_eq(a, "-vol") && i + 1 < argc)
         {
             int ok;
             uint32_t v = parse_dec(argv[++i], &ok);
             if (ok) master_q8 = (uint32_t)clampi((int32_t)(v * 256u / 100u), 25, 512);
         }
-        else if (s_eq(argv[i], "-rate") && i + 1 < argc)
+        else if (s_eq(a, "-rate") && i + 1 < argc)
         {
             int ok;
             uint32_t v = parse_dec(argv[++i], &ok);
             if (ok && v >= 8000 && v <= 48000) opt_rate = v;
         }
-        else if (argv[i][0] != '-' && !path) path = argv[i];
+        else if (a[0] == '-' && a[1] != '\0')
+        {
+            tprintf("modplay: unknown option %s\n", a);
+            print_usage_short();
+            return 1;
+        }
+        else if (n_inputs < 64) inputs[n_inputs++] = a;
     }
 
-    if (!path)
+    if (!n_inputs)
     {
-        printf("usage: modplay [-loop] [-info] [-noviz] [-vol N] [-rate N] file.mod\n");
+        print_usage_short();
+        tprintf("try: modplay --help\n");
         return 1;
     }
 
-    modbuf = load_file(path, &fsize);
-    if (!modbuf)
+    if (opt_wav_path) mp_audio_set_wav(opt_wav_path);
+
+    //плейлист: файлы и каталоги из командной строки
+    pl_build(inputs, n_inputs);
+    if (!pl_count)
     {
-        printf("modplay: cannot load file\n");
+        tprintf("modplay: no playable files found\n");
         return 1;
     }
-    if (mod_load(modbuf, fsize, &song) != 0)
+    if (pl_msg_full)
+        tprintf("modplay: playlist is full, only %u tracks\n", (uint32_t)PL_MAX);
+
+    mp_platform_init();
+
+    if (opt_info)
     {
-        printf("modplay: not a valid MOD file\n");
+        uint32_t found = 0;
+        for (i = 0; (uint32_t)i < pl_count; i++)
+        {
+            if (load_track((uint32_t)i) != 0) continue;
+            if (found) tputs("\n");
+            mod_print_info();
+            found++;
+        }
+        if (modbuf) { mp_free(modbuf); modbuf = 0; }
+        mp_platform_shutdown();
+        if (!found) { tprintf("modplay: no valid MOD files\n"); return 1; }
+        return 0;
+    }
+
+    if (mp_audio_init() != 0)
+    {
+        tprintf("modplay: no audio driver\n");
+        mp_platform_shutdown();
         return 1;
     }
-
-    mod_print_info();
-    if (opt_info) return 0;
-
-    if (os_audio_init() != 0)
+    if (mp_audio_configure(opt_rate, &fmt) != 0)
     {
-        printf("modplay: no audio driver\n");
+        tprintf("modplay: audio configure failed\n");
+        mp_audio_finish();
+        mp_platform_shutdown();
         return 1;
     }
-    if (os_audio_configure(opt_rate) != 0)
+    out_rate = fmt.rate;
+    out_ch = fmt.channels;
+
+    uint8_t viz_started = 0;
+
+    for (;;)
     {
-        printf("modplay: audio configure failed\n");
-        return 1;
+        if (load_track(pl_cur) != 0)
+        {
+            //трек не читается — пропускаем, пока что-то не загрузится
+            pl_cur++;
+            if (pl_cur >= pl_count) break;
+            pl_sel = pl_cur;
+            pl_scroll_to(pl_sel);
+            continue;
+        }
+
+        //заливка экрана один раз на всю сессию — ПОСЛЕ первой загрузки:
+        //раскладка зависит от song.n_ch (число каналов модуля)
+        if (!opt_noviz && !viz_started) { viz_setup(); viz_started = 1; }
+
+        player_init();
+        viz_track_reset();
+        paused = 0;
+
+        if (opt_noviz)
+            tprintf("modplay: track %u/%u: %s\n",
+                    pl_cur + 1u, pl_count, s_basename(pl_path[pl_cur]));
+        else if (pl_count > 1u)
+            viz_msg_set(s_basename(pl_path[pl_cur]));
+
+        if (run_playback() != 0) break;    //фатальная ошибка аудио
+
+        if (quit_req) break;               //ESC/Q/Ctrl+C — конец всему
+
+        //переход: [ / Enter / следующий по списку
+        if (pl_action == PL_ACT_PREV)
+            pl_cur = (pl_cur + pl_count - 1u) % pl_count;
+        else if (pl_action == PL_ACT_SELECT)
+            pl_cur = (pl_sel < pl_count) ? pl_sel : 0u;
+        else
+        {
+            pl_cur++;                      //']' или естественный конец трека
+            if (pl_cur >= pl_count) break; //за последним треком плейлист кончается
+        }
+        pl_action = PL_ACT_NONE;
+        pl_sel = pl_cur;
+        pl_scroll_to(pl_cur);
+        mp_audio_drain();                  //хвост предыдущего трека доиграть
     }
-#ifndef MODPLAY_HOST_TEST
-    {
-        snd_uctl_t *ctl = audio_ctl();
-        if (ctl) out_rate = ctl->rate;    //драйвер мог поджать частоту
-    }
-#endif
 
-    player_init();
-
-#ifndef MODPLAY_HOST_TEST
-    u_kbd_set_mode(1);   //RAW: читать сканкоды событий
-#endif
-
-    if (opt_noviz)
-        printf("modplay: playing (ESC/Ctrl+C exit, space pause, +/- volume, L loop)\n");
-    if (run_playback() != 0)
-    {
-#ifndef MODPLAY_HOST_TEST
-        kbd_drain();
-        u_kbd_set_mode(0);
-#endif
-        os_audio_finish();
-        return 1;
-    }
-
-#ifndef MODPLAY_HOST_TEST
-    kbd_drain();          //события после последнего опроса — не для шелла
-    u_kbd_set_mode(0);
-#endif
-    os_audio_finish();
-    printf("modplay: done\n");
+    viz_finish();
+    if (modbuf) { mp_free(modbuf); modbuf = 0; }
+    mp_audio_finish();
+    mp_platform_shutdown();
+    tprintf("modplay: done\n");
     return 0;
 }

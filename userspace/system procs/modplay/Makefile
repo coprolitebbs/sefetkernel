@@ -1,0 +1,58 @@
+# Makefile для сборки modplay на POSIX-системах и Windows.
+#
+#   make            — текущая система: Linux/BSD (OSS /dev/dsp, при
+#                     отказе WAV-файл) или macOS (WAV-файл)
+#   make windows    — Windows (mingw64): кросс-компилятор
+#                     x86_64-w64-mingw32-gcc или родной gcc под MSYS2
+#   make fast       — то же, что make, но с -O0 -g (отладка)
+#   make run ARGS=... — собрать и запустить
+#   make clean
+#
+# Пример: ./modplay track2.mod -wav /tmp/out.wav -fast
+#
+# SefetOS собирается не здесь, а build.sh из корня репозитория
+# (ядро modplay.c + sefet/mp_sefet.c + sefet/main_sefet.c с -DSEFET_OS).
+
+CC      ?= cc
+CFLAGS  ?= -O2 -Wall -Wextra -std=gnu99
+LDFLAGS ?=
+
+TARGET = modplay
+SRC    = modplay.c posix/mp_posix.c posix/main_posix.c
+HDR    = include/mp_platform.h
+
+ifeq ($(OS),Windows_NT)
+    # родная сборка в Windows (MSYS2/MinGW): WAV-вывод, conio-клавиатура
+    SRC = modplay.c posix/mp_win.c posix/main_posix.c
+    TARGET = modplay.exe
+else
+    UNAME := $(shell uname -s)
+    ifeq ($(UNAME),Darwin)
+        # macOS: OSS нет — только WAV-файл
+        CFLAGS += -DMP_NO_OSS
+    endif
+endif
+
+all: $(TARGET)
+
+$(TARGET): $(SRC) $(HDR)
+	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS)
+
+fast: CFLAGS := -O0 -g -Wall -Wextra -std=gnu99
+fast: clean $(TARGET)
+
+windows:
+	$(MAKE) CC=x86_64-w64-mingw32-gcc TARGET=modplay.exe \
+	    SRC="modplay.c posix/mp_win.c posix/main_posix.c" all
+
+windows32:
+	$(MAKE) CC=i686-w64-mingw32-gcc TARGET=modplay.exe \
+	    SRC="modplay.c posix/mp_win.c posix/main_posix.c" all
+
+run: $(TARGET)
+	./$(TARGET) $(ARGS)
+
+clean:
+	rm -f modplay modplay.exe
+
+.PHONY: all fast windows windows32 run clean

@@ -328,8 +328,12 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/fm_sefetos.c" -o bi
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/main_sefetos.c" -o bin/u_arcom_am.o
 #sbconfig — настройка SB16 из Ring 3: карточка драйвера + /config/drivers/sb16.cfg
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/sbconfig/sbconfig.c" -o bin/u_sbconfig.o
-#modplay — проигрыватель трекерной музыки (ProTracker MOD)
+#modplay — проигрыватель (ProTracker MOD): ядро + платформенный модуль sefet
+#(кроссплатформенные сборки — Makefile в папке modplay: posix/mp_posix.c,
+#posix/mp_win.c)
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/modplay.c" -o bin/u_modplay.o
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bin/u_modplay_sefet.o
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/main_sefet.c" -o bin/u_modplay_main.o
 
 # Линк flat-бинарника без ELF-заголовков
 # Базовый адрес 0x48000000 - USER_VA_BASE из task.h: выше identity-окна видео
@@ -375,7 +379,7 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_
 #Sound blaster config
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_sbconfig.o -o bin/sbconfig.elf
 #modplay
-$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o -o bin/modplay.elf
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o bin/u_modplay_sefet.o bin/u_modplay_main.o -o bin/modplay.elf
 
 #clear
 #Чистим объектники после линковки

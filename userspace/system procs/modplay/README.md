@@ -6,22 +6,46 @@ Ring 3-утилита воспроизведения модулей формат
 
 ## Запуск
 
-    modplay [-loop] [-info] [-vol N] [-rate N] файл.mod
+    modplay [-noviz] [-r] [-loop] [-info] [-vol N] [-rate N] [--help]
+            файл.mod [файл2.mod ... | каталог ...]
 
-  * `-loop` — играть по кругу до ESC;
-  * `-info` — только карточка модуля (название, инструменты, каналы,
-    ордера, паттерны, скорость/темп, оценка длительности);
+  * `-noviz` — играть без полноэкранной визуализации: экран не трогается
+    (обои остаются), весь вывод — через printf (карточка модуля, смена
+    трека, прогресс раз в секунду);
+  * `-r` — просматривать каталоги рекурсивно (по умолчанию один уровень,
+    глубина рекурсии до 8);
+  * `-loop`, `-l` — зациклить текущий трек;
+  * `-info` — только карточки модулей плейлиста и выход;
   * `-vol N` — громкость в процентах (25..200, по умолчанию 100);
   * `-rate N` — желаемая частота вывода 8000..48000 (по умолчанию 44100;
-    драйвер может поджать — фактическая берется из `ctl->rate`).
+    драйвер может поджать — фактическая берется из `ctl->rate`);
+  * `--help`, `-h` — справка по параметрам и клавишам.
 
-Клавиши во время игры: ESC/Q — выход, пробел/P — пауза, `-`/`+` — громкость,
-L — зацикливание. Клавиатура переводится в RAW-режим (`u_kbd_set_mode(1)`),
+### Плейлист
+
+В плейлист попадают все файлы, перечисленные в командной строке; каталог
+добавляет свои `.mod`-файлы первого уровня (с `-r` — рекурсивно; скрытые
+записи пропускаются, имена сортируются по алфавиту без учета регистра,
+повторы убираются). Невалидные файлы пропускаются с сообщением, не
+останавливая список. Клавиши `[` и `]` — предыдущий/следующий трек
+(работают и в `-noviz`); `[` на первом треке включает последний.
+
+В режиме визуализации плейлист рисуется в правой части верхней половины
+экрана (панель шириной до 46 ячеек; VU-каналы и просмотр паттерна
+прижимаются влево, чтобы не пересекаться): шапка `PLAYLIST n/m`, строки
+`номер. имя`, играющий трек помечен `>` и голубым, курсор выбора — белым,
+справа ползунок прокрутки. Стрелки вверх/вниз двигают выбор, Enter играет
+выбранный (в `-noviz` панель не рисуется, стрелки и Enter игнорируются).
+
+Клавиши во время игры: ESC/Q/Ctrl+C — выход, пробел/P — пауза, `-`/`+` —
+громкость, L — зацикливание, `[`/`]` — трек назад/вперед, стрелки+Enter —
+выбор из плейлиста. Клавиатура переводится в RAW-режим (`u_kbd_set_mode(1)`),
 очередь событий дренируется независимо от типа (нажатие/отпускание), иначе
 отпускания забивают кольцо kbd-драйвера и нажатия теряются.
 
-В репо есть демо-модуль: `/music/demo.mod` (попадает в HDD-образ из
-`userspace/filesystem/config/music/demo.mod`).
+В репо есть демо-модули: `/music/demo.mod` и четыре трека в корне HDD-образа
+(`demo.mod`, `fx-poly1.mod`, `track2.mod`, `track3.mod` из
+`userspace/filesystem/`), так что `modplay /` сразу собирает плейлист.
 
 ## Поддержка формата
 
@@ -67,23 +91,53 @@ delay, F speed (1..31) / tempo (32+, BPM, тиков в сек = BPM*2/5).
 `usable` библиотеки). Пауза льет в кольцо тишину, а не останавливает
 DMA — позиции потока не сбрасываются.
 
-## Сборка
+## Кроссплатформенность
 
-Утилита собирается `build.sh` вместе с прочими ELF-приложениями
-(`bin/modplay.elf`, попадает в HDD-образ в `/bin/modplay.elf`):
+Структура — по образцу arcom: ядро `modplay.c` не знает о платформе и
+зовет только обертки `mp_*` из `include/mp_platform.h` (консоль, клавиши,
+файлы/каталоги, аудио, память, yield):
+
+    modplay/
+      modplay.c           ядро: парсер, микшер, плейлист, визуализация
+      include/mp_platform.h  платформенный API + коды клавиш MPK_*
+      sefet/mp_sefet.c    SefetOS: ustd (u_write/u_read_scancode/
+                          u_get_console_geometry/u_readdir...), uaudio
+      sefet/main_sefet.c  точка входа SefetOS
+      posix/mp_posix.c    Linux/BSD/macOS: termios raw, dirent, OSS
+                          /dev/dsp, при отказе — WAV-файл
+      posix/mp_win.c      Windows (mingw64): VT-консоль, conio, WAV
+      posix/main_posix.c  точка входа POSIX/Windows
+      Makefile            make / make windows / make windows32
+
+SefetOS-версия собирается `build.sh` (флаг `-DSEFET_OS` уже в
+`$USER_CCFLAGS_ELF`), попадает в HDD-образ в `/bin/modplay.elf`:
 
     $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/modplay.c" -o bin/u_modplay.o
+    $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bin/u_modplay_sefet.o
+    $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/main_sefet.c" -o bin/u_modplay_main.o
     $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o \
-        bin/u_memory_elf.o bin/u_modplay.o -o bin/modplay.elf
+        bin/u_memory_elf.o bin/u_modplay.o bin/u_modplay_sefet.o \
+        bin/u_modplay_main.o -o bin/modplay.elf
+
+POSIX/Windows-сборки (в папке проекта):
+
+    make            # Linux/BSD: OSS /dev/dsp, при отказе WAV-файл
+    make windows    # mingw64 (x86_64-w64-mingw32-gcc): WAV-файл
+    ./modplay трек.mod             # играть (WAV пишется в modplay-out.wav)
+    ./modplay каталог/             # плейлист из каталога
+    ./modplay трек.mod -fast -wav out.wav   # быстрый рендер WAV
+
+Клавиатура на host-платформах: termios raw (POSIX, ISIG выключен — Ctrl+C
+приходит байтом 0x03; стрелки разбираются из ESC-последовательностей с
+таймаутом 40 мс) и conio (Windows, стрелки через префикс 224).
 
 ## Проверка математики без эмулятора
 
-Тот же файл компилируется хостовым GCC в стенд (WAV-писатель вместо
-uaudio) — удобно гонять парсер/микшер под valgrind/asan:
+Хостовая сборка — это и есть стенд: тот же код микшера и визуализации,
+что и на SefetOS (WAV/OSS вместо uaudio, termios вместо сканкодов):
 
-    gcc -DMODPLAY_HOST_TEST -O2 "userspace/system procs/modplay/modplay.c" \
-        -o /tmp/modplay_host
-    /tmp/modplay_host test.mod -wav /tmp/out.wav
+    make
+    ./modplay test.mod -fast -wav /tmp/out.wav    # рендер для valgrind/asan
 
 Стенд проверялся автотестом: генератор тестовых модулей (финтюн,
 арпеджио, вибрато, тонпорта, слайды громкости, offset/retrigger/cut,
