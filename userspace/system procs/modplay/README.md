@@ -106,7 +106,8 @@ DMA — позиции потока не сбрасываются.
       posix/mp_posix.c    Linux/BSD/macOS: termios raw, dirent, OSS
                           /dev/dsp или CoreAudio (macOS), при отказе —
                           WAV-файл
-      posix/mp_win.c      Windows (mingw64): VT-консоль, conio, WAV
+      posix/mp_win.c      Windows (mingw64): VT-консоль + UTF-8 (65001),
+                          conio, waveOut (WinMM), при отказе — WAV-файл
       posix/main_posix.c  точка входа POSIX/Windows
       Makefile            make / make windows / make windows32
 
@@ -124,7 +125,8 @@ POSIX/Windows-сборки (в папке проекта):
 
     make            # Linux/BSD: OSS /dev/dsp, macOS: CoreAudio;
                     # при отказе в обоих случаях — WAV-файл
-    make windows    # mingw64 (x86_64-w64-mingw32-gcc): WAV-файл
+    make windows    # mingw64 (x86_64-w64-mingw32-gcc): waveOut (WinMM),
+                    # при отказе устройства или -wav — WAV-файл
     ./modplay трек.mod             # играть (Linux — OSS, macOS — динамики)
     ./modplay каталог/             # плейлист из каталога
     ./modplay трек.mod -fast -wav out.wav   # быстрый рендер WAV

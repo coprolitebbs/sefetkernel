@@ -91,7 +91,7 @@ void mp_closedir(mp_dir_t *d);
 //  POSIX: OSS /dev/dsp (Linux/BSD) или CoreAudio (macOS), при отказе
 //  или -wav — WAV-файл (по умолчанию modplay-out.wav, воспроизведение
 //  в реальном времени; -fast отключает выдерживание темпа).
-//  Windows: WAV-файл.
+//  Windows: waveOut (WinMM), при отказе устройства или -wav — WAV-файл.
 //--------------------------------------------------------------------------
 
 typedef struct

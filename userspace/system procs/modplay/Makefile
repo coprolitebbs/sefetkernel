@@ -23,18 +23,23 @@ SRC    = modplay.c posix/mp_posix.c posix/main_posix.c
 HDR    = include/mp_platform.h
 
 ifeq ($(OS),Windows_NT)
-    # родная сборка в Windows (MSYS2/MinGW): WAV-вывод, conio-клавиатура
+    # родная сборка в Windows (MSYS2/MinGW): waveOut-вывод,
+    # conio-клавиатура (winmm добавляется ниже по SRC)
     SRC = modplay.c posix/mp_win.c posix/main_posix.c
     TARGET = modplay.exe
 else
     UNAME := $(shell uname -s)
     ifeq ($(UNAME),Darwin)
-        # macOS: OSS нет — вывод через CoreAudio (AudioUnit default
-        # output), при отказе — WAV-файл. Нужны системные фреймворки.
-        CFLAGS  += -DMP_NO_OSS
-        LDFLAGS += -framework AudioUnit -framework CoreAudio \
-                   -framework CoreFoundation
+	# macOS: OSS нет — вывод через CoreAudio (AudioUnit default
+	# output), при отказе — WAV-файл. Нужны системные фреймворки.
+	CFLAGS  += -DMP_NO_OSS
+	LDFLAGS += -framework AudioUnit -framework CoreAudio \
+	           -framework CoreFoundation
     endif
+endif
+
+ifneq ($(findstring mp_win,$(SRC)),)
+    LDFLAGS += -lwinmm
 endif
 
 all: $(TARGET)
