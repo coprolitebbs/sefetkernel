@@ -310,7 +310,7 @@ $CC $USER_CCFLAGS -c "userspace/system procs/rmdir/rmdir.c" -o bin/u_rmdir.o
 $CC $USER_CCFLAGS -c "userspace/system procs/setbg/setbg.c" -o bin/u_setbg.o
 #thoth — исходники удалены из репозитория, блок выключен до возвращения файлов
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/thoth.c" -o bin/u_thoth.o
-$CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/platform_sefetos.c" -o bin/u_thoth_platform.o
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/platform_arheos.c" -o bin/u_thoth_platform.o
 #lsusb
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/lsusb/lsusb.c" -o bin/u_lsusb.o
 #lspci
@@ -605,6 +605,8 @@ e2cp userspace/filesystem/config/drivers/ac97.cfg tmp_ext2.img:/config/drivers/a
 
 e2cp userspace/filesystem/demo.mod tmp_ext2.img:/demo.mod
 e2cp userspace/filesystem/fx-poly1.mod tmp_ext2.img:/fx-poly1.mod
+e2cp userspace/filesystem/track2.mod tmp_ext2.img:/track2.mod
+e2cp userspace/filesystem/track3.mod tmp_ext2.img:/track3.mod
 
 # ---- Запись загрузчиков в HDD ----
 dd if=bin/boot_hdd.bin of="$HDD_IMG" conv=notrunc
