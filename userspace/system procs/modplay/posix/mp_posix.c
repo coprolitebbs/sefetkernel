@@ -53,6 +53,15 @@
 #define MP_HAVE_COREAUDIO 1
 #include <AudioUnit/AudioUnit.h>
 #include <CoreAudio/CoreAudio.h>
+
+//kAudioObjectPropertyElementMain появился в SDK macOS 12; значение то же,
+//что у Master ('mstr'), поэтому на новых SDK используем Main (без
+//-Wdeprecated-declarations), а на старых SDK — Master.
+#if defined(MAC_OS_VERSION_12_0)
+#define MP_AUDIO_ELEMENT kAudioObjectPropertyElementMain
+#else
+#define MP_AUDIO_ELEMENT kAudioObjectPropertyElementMaster
+#endif
 #endif
 
 #include "../include/mp_platform.h"
@@ -321,7 +330,7 @@ static int ca_configure(uint32_t rate)
         {
             pa.mSelector = kAudioDevicePropertyNominalSampleRate;
             pa.mScope    = kAudioObjectPropertyScopeGlobal;
-            pa.mElement  = kAudioObjectPropertyElementMaster;
+            pa.mElement  = MP_AUDIO_ELEMENT;
             sz = sizeof(dev_rate);
             if (AudioObjectGetPropertyData(dev, &pa, 0, 0, &sz, &dev_rate)
                     == noErr && dev_rate < 8000.0)
@@ -360,7 +369,7 @@ static int ca_configure(uint32_t rate)
         memset(&cb, 0, sizeof(cb));
         cb.inputProc       = ca_render;
         cb.inputProcRefCon = 0;
-        st = AudioUnitSetProperty(g_au, kAudioUnit_SetRenderCallback,
+        st = AudioUnitSetProperty(g_au, kAudioUnitProperty_SetRenderCallback,
                                   kAudioUnitScope_Input, 0, &cb, sizeof(cb));
     }
     if (st == noErr) st = AudioUnitInitialize(g_au);

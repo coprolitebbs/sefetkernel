@@ -1283,7 +1283,7 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
             if (viz_on)
             {
                 int32_t a = (s < 0 ? -s : s) * (int32_t)c->mixvol;
-                if (a > viz_peak[ch]) viz_peak[ch] = a;
+                if ((uint32_t)a > viz_peak[ch]) viz_peak[ch] = (uint32_t)a;
             }
 
             //шаг позиции
