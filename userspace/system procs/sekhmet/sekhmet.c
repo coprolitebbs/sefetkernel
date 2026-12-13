@@ -1086,7 +1086,12 @@ void sekhmet_read_line(char *buffer, int max_len)
         if (scancode < 128)
         {
             uint32_t cp = shift_active ? g_keymap.shift[scancode] : g_keymap.normal[scancode];
-            if (cp != 0)
+            //Управляющие кодпойнты (<0x20 и 0x7F) в командную строку не
+            //вставляем и на консоль не эхоим. Иначе нажатый при выходе из
+            //приложения Esc долетал сюда как кодпойнт 27: эхо кидало байт
+            //0x1B в консоль, ANSI-парсер ядра застревал в состоянии ESC, и
+            //следующий CUP промпта печатался буквами («←[70;12H»).
+            if (cp >= 0x20 && cp != 0x7F)
             {
                 uint8_t utf8[4];
                 int step = utf8_encode(cp, utf8);
