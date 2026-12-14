@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,7 +16,7 @@
  */
 
 
-//mouse.c — мышей SEFETOS
+//mouse.c — драйвер мышей SEFETOS
 //
 //Архитектура (модель примерно как у Windows):
 //   - Драйвер держит реестр провайдеров (сейчас PS/2, в будущем USB-HID).
@@ -314,12 +314,6 @@ extern mouse_driver_api_t api;
 //poll_fn провайдера PS/2: забирает AUX-байты из ядерного кольца
 //(их кладут обработчики IRQ1/IRQ12 в isr.c), собирает 3-байтовые пакеты, накапливает дельту.
 // Возвращает 1, если была активность
-//Назовем это реентерностью: poll вызывается и из schedule() (контекст IRQ0), и из SYS_MOUSE_GET/POLL
-//Если IRQ0 вклинивается в середину опроса задачи,
-//оба вызова читали бы одно кольцо: байты дублировались и терялись (tail дважды
-//увеличивался по одному байту), пакеты разваливались. Флаг poll_busy делает
-//вложенный вызов безопасным, не лезет в кольцо, отдает последнее известное
-//состояние кнопок и нулевую дельту (результат schedule() все равно выбрасывается)
 static volatile uint8_t poll_busy = 0;
 static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
 {

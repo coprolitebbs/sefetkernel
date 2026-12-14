@@ -57,7 +57,7 @@ static void out_uint(unsigned v)
 void ui_init(void)
 {
     out_reset();
-    // Явно ставим чёрный фон ДО очистки: kconsole_clear_screen видит
+    // Явно ставим чёрный фон до очистки: kconsole_clear_screen видит
     // console_bg_active == true и заливает fill_rect'ом, а не fb_clear
     // (который при загруженных обоях восстановил бы обои на весь экран).
     out_str("\x1B[40m\x1B[2J\x1B[H");

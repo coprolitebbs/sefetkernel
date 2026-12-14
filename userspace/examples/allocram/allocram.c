@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,16 +20,16 @@
 
 int main(int argc, char *argv[])
 {
-    printf("=== Userspace Dynamic RAM Allocator Test ===\n");
+    printf("=== Тест аллокатора динамической памяти для юзерспейса ===\n");
 
     //Тест 1: Мелкая аллокация (меньше размера страницы)
-    printf("[TEST 1] Allocating 64 bytes for Buffer A... ");
+    printf("[TEST 1] Аллоцируем 64 байта в буфер A... ");
 
     char *buf_a = (char*)malloc(64);
 
     if (buf_a != NULL)
     {
-        printf("Success! Address: 0x%x\n", (uint32_t)buf_a);
+        printf("Успешно. Адрес: 0x%x\n", (uint32_t)buf_a);
         // Записываем тестовую строку
         buf_a[0] = 'O';
         buf_a[1] = 'S';
@@ -37,51 +37,51 @@ int main(int argc, char *argv[])
         buf_a[3] = 'O';
         buf_a[4] = 'K';
         buf_a[5] = '\0';
-        printf("  Written content into Buffer A: %s\n", buf_a);
+        printf("  Записанный контент в буфер A: %s\n", buf_a);
     }
     else
     {
-        printf("FAILED!\n");
+        printf("Ошибка!\n");
     }
 
     //Тест 2: Вторая аллокация (должна нарезаться из той же страницы памяти ядра)
-    printf("[TEST 2] Allocating 128 bytes for Buffer B... ");
+    printf("[TEST 2] Аллоцируем 128 байт в буфер B... ");
     char *buf_b = (char*)malloc(128);
     if (buf_b != NULL)
     {
-        printf("Success! Address: 0x%x\n", (uint32_t)buf_b);
+        printf("Успешно. Адрес: 0x%x\n", (uint32_t)buf_b);
         buf_b[0] = 'T';
         buf_b[1] = 'E';
         buf_b[2] = 'S';
         buf_b[3] = 'T';
         buf_b[4] = '\0';
-        printf("  Written content into Buffer B: %s\n", buf_b);
+        printf("  Записанный контент в буфер B: %s\n", buf_b);
     }
     else
     {
-        printf("FAILED!\n");
+        printf("Ошибка!\n");
     }
 
     //Тест 3: Проверка работы free и повторного использования памяти
-    printf("[TEST 3] Freeing Buffer A and allocating Buffer C (64 bytes)... \n");
+    printf("[TEST 3] Очистка буфера A и аллоцирование буфера C (64 байта)... \n");
     free(buf_a); // Освобождаем Buffer A
 
     char *buf_c = (char*)malloc(64);
-    printf("  Buffer C allocated at Address: 0x%x\n", (uint32_t)buf_c);
+    printf("  Буфер C аллоцирован по адресу 0x%x\n", (uint32_t)buf_c);
     if (buf_c == buf_a)
     {
-        printf("  Excellent! malloc() successfully reused the cleared slot of Buffer A!\n");
+        printf("  Успешно. malloc() переиспользовал очищеный слот от буфера A\n");
     }
     else
     {
-        printf("  Note: Slot not reused, but address valid.\n");
+        printf("  Примечание: Слот не переиспользован, но, адрес верный.\n");
     }
 
     //Зачищаем оставшиеся ресурсы перед выходом
     free(buf_b);
     free(buf_c);
 
-    printf("=== Dynamic Memory Allocation Tests Completed Successfully ===\n");
+    printf("=== Тест выполнен успешно ===\n");
 
     return 0;
 }

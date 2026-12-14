@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -15,29 +15,25 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/*
- * EHCI-драйвер для SEFETOS
- *
- *  1. Раскладка QH/qTD приведена к EHCI spec (Linux: struct ehci_qh_hw /
- *     struct ehci_qtd в ehci.h)
- *  2. Токен qTD: PID 2-битный код в bits 9:8 (0=OUT,1=IN,2=SETUP).
- *     Halted = бит 6
- *     (Linux: QTD_PID(tok) == (tok>>8)&3, QTD_STS_HALT = 1<<6.)
- *  3. Все ссылки QH->QH в async-кольце имеют Type-биты = 01b (бит 1)
- *     (Linux: QH_NEXT() | Q_TYPE_QH, Q_TYPE_QH = 1<<1.) QEMU игнорирует
- *     тип, реальное железо — нет
- *  4. Idle-состояние overlay = HALT (бит 6), как у reclamation head в
- *     Linux (ehci_init: hw->hw_token = QTD_STS_HALT)
- *  5. BIOS->OS handoff по EECP (USBLEGSUP/USBLEGCTLSTS в PCI config
- *     space), как в Linux pci-quirks.c ehci_bios_handoff()
- *  6. Все DMA-структуры и transfer-буферы гоняются через uncached
- *     bounce-память (usb_dma_alloc мапит uncached в ядре)
- *     обычные буферы вызова (стек драйвера) копируются в bounce
- *  7. Перед каждой модификацией QH/qTD асинхронное расписание
- *     останавливается (ASE=0, ждём ASS=0) и стартуется заново —
- *     безопасно и для QEMU, и для реального HC
- *  8. Реализован bulk transfer (нужен для MSC/BOT)
- */
+
+//EHCI-драйвер для SEFETOS
+//  1. Раскладка QH/qTD приведена к EHCI spec основываясь на Linux: struct ehci_qh_hw /
+//     struct ehci_qtd в ehci.h
+//  2. Токен qTD: PID 2-битный код в bits 9:8 (0=OUT,1=IN,2=SETUP).
+//     Halted = бит 6
+//  3. Все ссылки QH->QH в async-кольце имеют Type-биты = 01b (бит 1)
+//      QEMU игнорирует тип, реальное железо — нет
+//  4. Idle-состояние overlay = HALT (бит 6), как у reclamation head в
+//     Linux (ehci_init: hw->hw_token = QTD_STS_HALT)
+//  5. BIOS->OS handoff по EECP (USBLEGSUP/USBLEGCTLSTS в PCI config
+//     space), как в Linux pci-quirks.c ehci_bios_handoff()
+//  6. Все DMA-структуры и transfer-буферы гоняются через uncached
+//     bounce-память (usb_dma_alloc мапит uncached в ядре)
+//     обычные буферы вызова (стек драйвера) копируются в bounce
+//  7. Перед каждой модификацией QH/qTD асинхронное расписание
+//     останавливается (ASE=0, ждём ASS=0) и стартуется заново
+//  8. Прикручен bulk transfer (нужен для MSC/BOT)
+
 
 #include "include/usb_ehci.h"
 #include "include/usb_driver.h"
@@ -77,7 +73,7 @@ static volatile uint32_t *ehci_frame_list  = NULL;
 static uint32_t    ehci_frame_list_phys = 0;
 
 //Uncached bounce-буферы для transfer-данных. Все данные, которые HC
-//читает/пишет DMA, идут только через них: буферы вызывающего кода
+//читает/пишет DMA, идут только через них, буферы вызывающего кода
 //(стек драйвера, кэшируемая RAM) копируются туда-обратно
 static uint8_t    *ctl_bounce_ptr  = NULL;
 static uint32_t    ctl_bounce_phys = 0;
@@ -93,9 +89,7 @@ static void mmio_write(ehci_hc_t *ehc, uint32_t off, uint32_t val)
     *(volatile uint32_t*)(ehc->op_base + off) = val;
 }
 
-//Пауза на n тиков (1 тик PIT = 10 мс, pit_init: 1193180/100 = 100 Гц).
-//Тики не зависят от частоты CPU. Safety-net по итерациям pause — если
-//тики ещё не тикают (PIT/IRQ0 не готовы), выходим по счётчику.
+//Пауза на n тиков (1 тик PIT = 10 мс, pit_init: 1193180/100 = 100 Гц)
 static void ehci_msleep(uint32_t ticks)
 {
     if (ticks == 0) return;
@@ -169,8 +163,9 @@ int ehci_probe_all(void)
     return ehci_hc_count;
 }
 
-//IAA Doorbell: заставляет HC перечитать async-кольцо с нуля и подтвердить это флагом STS.IAA.
-//Нужен после каждой смены async_head->horiz: ICH6 кэширует QH по адресу и без IAA может не заметить линковку/анлинковку.
+//IAA Doorbell: заставляет контроллер перечитать async-кольцо с нуля и подтвердить это флагом STS.IAA.
+//Нужен после каждой смены async_head->horiz:
+//ICH6 кэширует QH по адресу и без IAA может не заметить линковку/анлинковку.
 static void ehci_async_advance(ehci_hc_t *ehc)
 {
     uint32_t cmd = mmio_read(ehc, EHCI_USBCMD);
@@ -179,7 +174,7 @@ static void ehci_async_advance(ehci_hc_t *ehc)
     while ((api_ptr->get_ticks() - t0) < 100)
     {
         uint32_t sts = mmio_read(ehc, EHCI_USBSTS);
-        if (sts & (1u << 5))                 //IAA (bit 5) — HC прошёл точку
+        if (sts & (1u << 5))                 //IAA (bit 5) — контроллер прошёл точку
         {
             mmio_write(ehc, EHCI_USBSTS, (1u << 5));  //W1C
             return;
@@ -270,7 +265,7 @@ int ehci_alloc_structures(void)
     async_head_ptr->horiz    = async_head_phys | Q_TYPE_QH;
     async_head_ptr->ep_char = QH_EP_H | QH_EP_SPD_HS | QH_EP_MAXPKT(64);
     async_head_ptr->ep_cap  = QH_CAP_MULT(1);
-    //async_head — reclamation point (H=1), но не HALTED: пустой, но "живой".
+    //async_head — reclamation point (H=1), но не HALTED: пустой, но живой.
     //Иначе QEMU/ICH6 считают его idle и не идут в horiz (новый линкованный QH никогда не обрабатывается).
     async_head_ptr->cur_qtd  = LINK_T;
     async_head_ptr->next_qtd = LINK_T;
@@ -304,10 +299,9 @@ int ehci_alloc_structures(void)
 
 //---------------- Async schedule on/off ----------------
 
-//Остановить асинхронное расписание и дождаться ASS=0. Все модификации
-//QH/qTD делаются только между pause/resume — иначе реальный HC может
-//прочитать наполовину изменённый QH (Linux трогает hw-поля только у
-//QH_STATE_IDLE, мы добиваемся того же остановкой расписания)
+//Остановить асинхронное расписание и дождаться ASS=0.
+//Все модификации QH/qTD делаются только между pause/resume — иначе реальный контроллер может
+//прочитать наполовину изменённый QH
 static int ehci_async_pause(ehci_hc_t *ehc)
 {
     uint32_t cmd = mmio_read(ehc, EHCI_USBCMD);
@@ -322,7 +316,7 @@ static int ehci_async_pause(ehci_hc_t *ehc)
     if (api_ptr && api_ptr->load_screen_add_string)
         api_ptr->load_screen_add_string("EHCI ASS pause timeout STS=%x",
                                         mmio_read(ehc, EHCI_USBSTS));
-    return 0;   //Не -1: ASE уже снят, HC новых транзакций не запустит
+    return 0;   //Не -1: ASE уже снят, контроллер новых транзакций не запустит
 }
 
 static int ehci_async_resume(ehci_hc_t *ehc)
@@ -348,10 +342,10 @@ static int ehci_async_resume(ehci_hc_t *ehc)
 
 //---------------- BIOS handoff (Linux pci-quirks.c) ----------------
 
-//USBLEGSUP лежит в PCI CONFIG SPACE по байтовому смещению EECP из
-//HCCPARAMS. bit16 = HC BIOS Owned (RO), bit24 = HC OS Owned.
-//После передачи владения всегда пишем 0 в USBLEGCTLSTS (отключаем
-//все EHCI SMI). Если BIOS не отпустил за 1с — форсируем
+//USBLEGSUP лежит в PCI CONFIG SPACE по байтовому смещению EECP из HCCPARAMS.
+//bit16 = HC BIOS Owned (RO), bit24 = HC OS Owned.
+//После передачи владения всегда пишем 0 в USBLEGCTLSTS (отключаем все EHCI SMI).
+//Если BIOS не отпустил за 1с — форсируем
 static void ehci_bios_handoff(ehci_hc_t *ehc, uint8_t bus, uint8_t dev, uint8_t func)
 {
     uint32_t hcc  = *(volatile uint32_t*)(ehc->mmio_base + EHCI_HCCPARAMS);
@@ -395,7 +389,7 @@ static void ehci_bios_handoff(ehci_hc_t *ehc, uint8_t bus, uint8_t dev, uint8_t 
             pci_write32(bus, dev, func, eecp + 4, 0);
             return;
         }
-        eecp = (cap >> 8) & 0xFF;  //следующая extended capability
+        eecp = (cap >> 8) & 0xFF;
     }
 }
 
@@ -440,7 +434,7 @@ int ehci_init(ehci_hc_t *ehc)
     //1. BIOS -> OS handoff до halt/reset
     ehci_bios_handoff(ehc, ehc->pci_bus, ehc->pci_dev, ehc->pci_func);
 
-    //2. Остановить HC перед сбросом (Linux ehci_halt)
+    //2. Остановить контроллер перед сбросом (Linux ehci_halt)
     uint32_t cmd = mmio_read(ehc, EHCI_USBCMD);
     cmd &= ~(CMD_RUN | CMD_ASE | CMD_PSE);
     mmio_write(ehc, EHCI_USBCMD, cmd);
@@ -704,11 +698,11 @@ int ehci_control_transfer(ehci_hc_t *ehc, uint8_t addr,
     //Остановить async-расписание
     //if (ehci_async_pause(ehc) != 0) { ehci_async_resume(ehc); return -7;}
 
-    //Одна повторная попытка при таймауте: разовый сбой (устройство ещё
-    //не готово после сброса порта, фоновый трафик на общем порту) не должен
-    //убивать перечисление. Повторный SETUP легален — по USB-спеке он
-    //сбрасывает control-состояние устройства. Диагностика печатается по
-    //последней попытке
+    //Одна повторная попытка при таймауте:
+    //разовый сбой (устройство ещё не готово после сброса порта, фоновый трафик на общем порту)
+    //не должен убивать перечисление.
+    //Повторный SETUP легален — по USB-спеке он сбрасывает control-состояние устройства.
+    //Диагностика печатается по последней попытке
     int ehci_retried = 0;
 ehci_retry:
     memcpy((void*)setup_phys, setup, 8);
@@ -749,9 +743,9 @@ ehci_retry:
     qidx++;
 
     //alt_next у control-qTD указывает на STATUS-qTD (как в Linux ehci-q.c):
-    //короткий пакет data-стадии переводит HC на status-стадию, а не в
-    //Terminate. Любое чтение, где устройство отдаёт меньше запрошенного
-    //(напр. конфиг-дескриптор), короткое по определению
+    //Короткий пакет data-стадии переводит HC на status-стадию, а не в Terminate.
+    //Любое чтение, где устройство отдаёт меньше запрошенного (напр. конфиг-дескриптор),
+    //короткое по определению
     {
         uint32_t status_phys = ctrl_qtd_phys +
                                (uint32_t)status_idx * sizeof(ehci_qtd_t);
@@ -771,10 +765,10 @@ ehci_retry:
                   QH_EP_MAXPKT(mps) | QH_EP_RL(4);
     if (spd != 2) qh->ep_char |= QH_EP_C;   // C=1 только для FS/LS control
     qh->ep_cap   = QH_CAP_MULT(1);
-    //Overlay — точное зеркало tds[0]. Реальный HC после исполнения
-    //overlay-транзакции делает cur_qtd := overlay.next_qtd, поэтому
-    //next_qtd обязан указывать на следующий qTD (tds[0].next), а не на
-    //tds[0] — иначе на реальном железе SETUP закрутится в цикл
+    //Overlay — точное зеркало tds[0].
+    //Реальный HC после исполнения overlay-транзакции делает cur_qtd := overlay.next_qtd, поэтому
+    //next_qtd обязан указывать на следующий qTD (tds[0].next), а не на tds[0] — иначе
+    //на реальном железе SETUP закрутится в цикл
     qh->cur_qtd  = ctrl_qtd_phys;
     qh->next_qtd = tds[0].next;
     qh->alt_qtd  = tds[0].alt;
@@ -813,10 +807,9 @@ ehci_retry:
             result = 0;
             break;
         }
-        //Цепочка умерла раньше статусной стадии (XactErr/STALL/... на
-        //SETUP или DATA) — ждать статус бессмысленно, выходим сразу
-        //result=0: разбор реально случившегося сделает общий пост-цикл
-        //ниже по tds[0..status_idx) — он же напечатает диагностику
+        //Цепочка умерла раньше статусной стадии (XactErr/STALL/... на SETUP или DATA) —
+        //ждать статус бессмысленно, выходим сразу result=0: Разбор реально случившегося
+        //сделает общий пост-цикл ниже по tds[0..status_idx)
         {
             uint32_t tk0 = tds[0].token;
             if ((tk0 & QTD_STS_HALT) && !(tk0 & QTD_STS_ACTIVE))
@@ -842,7 +835,7 @@ ehci_retry:
         __asm__ __volatile__("pause");
     }
 
-    //Unlink: возвращаем async_head в пустое кольцо
+    //Unlink: Возвращаем async_head в пустое кольцо
     async_head_ptr->horiz    = async_head_phys | Q_TYPE_QH;
     __asm__ __volatile__("mfence" ::: "memory");
     ehci_async_advance(ehc);   //HC гарантированно отошёл от QH
@@ -907,7 +900,7 @@ ehci_retry:
                                             (data_idx >= 0) ? tds[data_idx].token : 0,
                                             tds[status_idx].token);
 
-        //Состояние HC: жив ли async-план (ASS=bit15, HCHalted=bit12,
+        //Состояние HC: Жив ли async-план (ASS=bit15, HCHalted=bit12,
         //HostSysErr=bit4), докуда дошёл HC внутри QH (cur/next), чем для него выглядит QH (ep_char)
         //и куда пишутся данные (dbuf)
         api_ptr->load_screen_add_string("ehci_ctrl(hc) cmd=%x sts=%x cur=%x nxt=%x ep=%x dbuf=%x",

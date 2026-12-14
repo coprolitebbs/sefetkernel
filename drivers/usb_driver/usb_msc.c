@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -39,8 +39,8 @@ static int usb_msc_clear_halt(usb_hc_t *hc, uint8_t dev_addr,
 }
 
 //Bulk-Only Mass Storage Reset (§3.1 в USB MSC BOT spec)
-//Устройство после этого должно сбросить внутреннее состояние
-//и очистить halt-состояние на обоих bulk endpoint
+//Устройство после этого должно сбросить внутреннее состояние и очистить halt-состояние
+//на обоих bulk endpoint
 static int usb_msc_bot_reset(usb_hc_t *hc, uint8_t dev_addr,
                              usb_msc_iface_t *iface)
 {
@@ -200,7 +200,7 @@ int usb_msc_read_capacity(usb_hc_t *hc, uint8_t dev_addr,
     return 0;
 }
 
-//REQUEST SENSE(18): снять CHECK CONDITION (unit attention) и забрать sense-данные.
+//REQUEST SENSE(18): Снять CHECK CONDITION (unit attention) и забрать sense-данные.
 //По SPC unit attention не репортится на INQUIRY и не снимается им — поэтому
 //первая после подключения реальная команда (READ CAPACITY) ловит CSW status=1.
 //На hotplug-вставке это штатный путь, без request_sense MSC не инициализируется
@@ -233,10 +233,11 @@ int usb_msc_init(usb_hc_t *hc, uint8_t dev_addr,
 
     if (usb_msc_inquiry(hc, dev_addr, iface) != 0) return -2;
 
-    //Unit attention: первая non-INQUIRY команда после подключения устройства
-    //возвращает CHECK CONDITION (CSW status=1). Снимаем REQUEST SENSE'ом
-    //и повторяем READ CAPACITY. На бутовом пути sense не нужен (первый проход),
-    //но и не вредит — попадаем сюда только при ошибке
+    //Unit attention:
+    //Первая non-INQUIRY команда после подключения устройства возвращает CHECK CONDITION (CSW status=1).
+    //Снимаем REQUEST SENSE'ом и повторяем READ CAPACITY.
+    //На пути через загрузку с флешки sense не нужен (первый проход), но и не вредит —
+    //попадаем сюда только при ошибке
     if (usb_msc_read_capacity(hc, dev_addr, iface,
                               out_sector_count, out_sector_size) != 0)
     {

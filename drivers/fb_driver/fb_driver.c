@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -119,7 +119,7 @@ void font_draw_string(uint32_t x, uint32_t y, const char *str, uint32_t color)
 
 
 
-//Внутренний helper - построчное копирование прямоугольника внутри видеопамяти
+//Внутренний хелпер - построчное копирование прямоугольника внутри видеопамяти
 //Учитывает pitch (который может быть больше w * bytes_pp), обрабатывает
 //перекрытие источника и приёмника выбором направления обхода
 static void fb_copy_rect_rows(int dst_y, int src_y, int x, int w, int h)

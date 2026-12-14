@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -322,7 +322,7 @@ int fdc_read_sector(fat12_fs_t *vol, uint32_t cylinder, uint32_t head,
     if (fdc_send_byte(0x1B) != FS_OK) goto out;
     if (fdc_send_byte(0xFF) != FS_OK) goto out;
 
-    //ЖДЁМ IRQ6
+    //Ждем IRQ6
     if (fat12_fdc_wait_irq_async(40000000) != FS_OK) goto out;
 
     //Читаем 7 байт статуса

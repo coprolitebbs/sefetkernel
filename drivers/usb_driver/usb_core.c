@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -385,12 +385,9 @@ int usb_enumerate(usb_port_path_t *path, uint8_t want_addr,
             //EHCI: скорость — только по биту Port Enable (PE, бит 2).
             //PE=1 <=> устройство high-speed (FS/LS EHCI отдаёт companion'у:
             //ehci_port_reset в этом случае вернул бы -3, и мы сюда не дошли).
-            //Поля PSPD (bits 27:26) не читать: QEMU их выставляет (=2 для HS),
-            //а реальный кремний (ICH6/CF-18) держит PSPD=0 даже для включённого
-            //HS-порта. Из-за чтения PSPD устройство классифицировалось как FS,
-            //QH собирался с EPS=FS/C=1/mps=8 без split-транзакций, и каждый
-            //SETUP получал XactErr (CERR 3->0, HALT) — enum r=-12 при живом
-            //устройстве и рабочем контроллере (см. лог CF-18: ok=1105, pspd=0).
+            //Поля PSPD (bits 27:26) не читать:
+            //QEMU их выставляет (=2 для HS), а реальный кремний (ICH6/CF-18)
+            //держит PSPD=0 даже для включённого HS-порта.
             //По EHCI spec: включённый порт EHCI — всегда HS.
             speed = (ps & 0x4u) ? 2 : 0;
             is_ls = 0;
@@ -442,7 +439,7 @@ int usb_enumerate(usb_port_path_t *path, uint8_t want_addr,
     //SET_ADDRESS(want_addr)
     if (usb_set_address(&path->hc, want_addr) != 0) return -13;
 
-    //Пауза ≥ 2 мс после SET_ADDRESS. Используем тики (1 тик = 10 мс),
+    //Пауза >= 2 мс после SET_ADDRESS. Используем тики (1 тик = 10 мс),
     //чтобы время было одинаковым на любой частоте CPU. Safety-net
     //по итерациям — на случай если тики ещё не тикают.
     {
@@ -454,7 +451,7 @@ int usb_enumerate(usb_port_path_t *path, uint8_t want_addr,
         }
     }
 
-    //Полный Device Descriptor (18 байт) с НОВЫМ адресом
+    //Полный Device Descriptor (18 байт) с новым адресом
     usb_device_desc_t full;
     memset(&full, 0, sizeof(full));
     if (usb_get_device_desc(&path->hc, want_addr, &full, 18, max_pkt) != 0) return -14;

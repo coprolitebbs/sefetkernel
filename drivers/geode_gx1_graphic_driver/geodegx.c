@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -137,10 +137,10 @@
 #define GX1_ROP_SRCCOPY     0xCC    //Output = Source
 #define GX1_ROP_KEEPDST     0xAA    //Output = Destination (проба BB0 не меняет пикселы)
 
-//BLT-буферы scratchpad: источник FB->FB BLT выбирается в два буфера внутренней
-//SRAM (BB0/BB1, по 816 байт). Их базы и теги программирует бут-код (BIOS/XpressROM,
-//VSA1/SoftVGA) GX-инструкцией CPU_WRITE - этой инструкции у драйвера нет, зато GP
-//всегда знает фактическую базу по тегам, а раскладка (2K или 3K) детектируется пробой
+//BLT-буферы: источник FB->FB BLT выбирается в два буфера внутренней SRAM (BB0/BB1, по 816 байт).
+//Их базы и теги программирует бут-код (BIOS/XpressROM, VSA1/SoftVGA) GX-инструкцией CPU_WRITE -
+//этой инструкции у драйвера нет, зато GP всегда знает фактическую базу по тегам, а раскладка
+//(2K или 3K) детектируется пробой
 //(Data Book 5.1.4; Durango rndr_gu1.c: gu1_detect_blt_buffer_base, там же и комментарии
 //о том, что SoftVGA мог вернуть 2K-раскладку на машине с 3K scratchpad).
 //Окно scratchpad маппится на GX_BASE+0x0000 и доступно как обычная память.
@@ -238,19 +238,14 @@
 #define GP_BM_SRC_FB       0x01   //RS=01: источник из FB (через BLT-буфер 0)
 #define GP_BM_REV_Y        0x100  //реверс Y — перекрывающиеся копии вниз
 
-//маяк quiet-RM в ячейках блоба vbe_rm_blob.asm (за GDTR-ячейкой 0x4370):
-// != 0 -> блок выполняет int 10h с IF=0 и без символов-маяков на экране.
-#define VBE_RM_QUIET_ADDR  0x4378
 
 
 static vbe_table_hdr_t *vbe_hdr = 0;
 static vbe_mode_rec_t  *vbe_recs = 0;
 static uint32_t         vbe_count = 0;
 
-//карта drawable-режимов: слой рисует программно поверх LFB и не умеет
-//программировать DAC-палитру, поэтому 8bpp-режимы из списка выбрасываются.
-//иначе "-set 800x600" на qemu попадает в первый же 800x600x8 (mode 0x103)
-//и экран превращается в цветной мусор: драйвер пишет сырые индексы палитры
+//карта возможных к рисованию режимов: Слой рисует программно поверх LFB и не умеет
+//программировать DAC-палитру, поэтому 8bpp-режимы из списка выбрасываются
 static uint32_t vbe_idx_map[VBE_MODES_MAX];
 static uint32_t vbe_drawable = 0;
 
@@ -317,8 +312,7 @@ static uint8_t tinb(uint16_t port)
     return v;
 }
 
-//грубая задержка: записи в порт 0x80 (POST) на машинах этого класса
-//~1 мкс каждая; задержки ниже - нижние границы, лишние микросекунды безвредны
+//Грубая задержка: Записи в порт 0x80 (POST) на машинах этого класса ~1 мкс каждая
 static void gx1_udelay(uint32_t us)
 {
     while (us--)
@@ -571,7 +565,7 @@ static int geode_fill_rect(void *priv, int x, int y, int w, int h, uint32_t colo
 }
 
 //Детекция фактической раскладки BLT-буферов scratchpad (Durango gu1_detect_blt_buffer_base).
-//Задать базы самим драйвер не может: для этого нужна GX-инструкция CPU_WRITE, которой тут нет
+//Задать базы самим драйвер не может: Для этого нужна GX-инструкция CPU_WRITE, которой тут нет
 //(и которую Durango сознательно не использует).
 //GP всегда знает фактическую базу по тегам, поэтому раскладка определяется пробой:
 //в каноническое место BB0 3K-раскладки пишется маяк,
@@ -622,8 +616,8 @@ static int geode_detect_blt_buffers(void)
 //Аппаратное копирование прямоугольника внутри видеопамяти.
 //Последовательность - по Durango gu1_screen_to_screen_blt: перекрытие вниз штатно через
 //BM_REVERSE_Y со стартом с нижней строки;
-//перекрытие вправо движок не умеет - секции справа налево;
-//источник каждой секции выбирается в BLT-буферы BB0/BB1 scratchpad, базы/теги
+//Перекрытие вправо движок не умеет - секции справа налево;
+//Источник каждой секции выбирается в BLT-буферы BB0/BB1 scratchpad, базы/теги
 //которых программирует бут-код (Data Book 5.1.4): секция не шире полезных байтов
 //обоих буферов (geode_detect_blt_buffers, geode_bb_bytes).
 //Раскладка не определена (scratchpad отключен) - слой откатится на программное копирование
@@ -697,7 +691,7 @@ static int geode_copy_area(void *priv, int sx, int sy, int w, int h, int dx, int
 
 //Аппаратная линия через векторный движок: сплошная (PM=00, цвет из GP_PAT_COLOR_0, ROP 0xF0),
 //без чтения destination.
-//Bresenham-члены и поправка начальной ошибки - по Durango GX1SubsequentSolidTwoPointLine
+//Bresenham-элементы и поправка начальной ошибки - по Durango GX1SubsequentSolidTwoPointLine
 static int geode_draw_line(void *priv, int x0, int y0, int x1, int y1, uint32_t color)
 {
     (void)priv;
@@ -1617,7 +1611,7 @@ void driver_main(struct boot_info *boot)
     if (vbe_hdr->count < vbe_count) vbe_count = vbe_hdr->count;
     if (vbe_count == 0) return;
 
-    //карта drawable-режимов:
+    //карта разрешенных к использованию режимов:
     //8bpp выпадает, у слоя нет программирования палитры;
     //yres < 400 выпадает тоже — это режимы двойной развертки (320x240 и родня):
     //На части BIOS (Voodoo Banshee) смена в них виснет внутри int 10h,
@@ -1644,7 +1638,6 @@ void driver_main(struct boot_info *boot)
         //физически невозможен — это ложь BIOS при перечислении
         //(болезнь S3: сообщаемый pitch не равен фактическому скан-ауту).
         //Рисунок по такой записи разваливается на мусорные пикселы и повторы строк;
-        //Канонический минимум — единственная безопасная оценка
         uint32_t min_pitch = (uint32_t)vbe_recs[i].xres *
                              ((vbe_recs[i].bpp + 7) / 8);
         if (vbe_recs[i].pitch < min_pitch)
@@ -1661,10 +1654,6 @@ void driver_main(struct boot_info *boot)
     }
     if (vbe_drawable == 0) return;
 
-    //дамп drawable-таблицы в COM: сверка имен режимов в grinfo с реальными
-    //номерами BIOS делается по этому логу — расхождение видно сразу
-    //(в seavgabios, например, 0x115 — это 800x600x24, а не то, что ждёт
-    //выбравший его под другое разрешение)
     //vcom_puts("[GEODE] modes table:\n");
     //for (uint32_t i = 0; i < vbe_drawable; i++)
     //{

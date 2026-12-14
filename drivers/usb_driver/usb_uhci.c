@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -15,15 +15,14 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/*
- * usb_uhci.c - UHCI хост-контроллер: PCI probe, reset, frame list,
- * port reset, control/bulk transfer.
- *
- * Один HC (uhci0). QH/TD/Frame List — статические (.bss драйвера,
- * identity map: VA == PA). Control и Bulk работают синхронно через
- * общий Frame List: очередь подключается к слотам только на время
- * транзакции, между вызовами все слоты терминируются по обычному принципу
- */
+
+// usb_uhci.c - UHCI хост-контроллер: PCI probe, reset, frame list,  port reset,
+// control/bulk transfer.
+// Один HC (uhci0). QH/TD/Frame List — статические (.bss драйвера, identity map: VA == PA).
+// Control и Bulk работают синхронно через общий Frame List:
+// Очередь подключается к слотам только на время транзакции, между вызовами все слоты
+// терминируются по обычному принципу
+
 
 #include "include/usb_uhci.h"
 #include "include/usb_driver.h"
@@ -32,9 +31,9 @@
 
 //---------------- UHCI DMA-структуры (динамическая аллокация) ----------------
 //Все структуры, которые читает/пишет HC (Frame List, QH, TD), должны быть физически
-//непрерывными и identity-mapped. Аллоцируются через usb_dma_alloc() -> kernel_usb_dma_alloc() ->
-//pmm_alloc_pages()
-//dma_alloc_ptr устанавливается ядром в use_drivers.c ПОСЛЕ driver_main(),
+//непрерывными и identity-mapped.
+//Аллоцируются через usb_dma_alloc() -> kernel_usb_dma_alloc() -> pmm_alloc_pages()
+//dma_alloc_ptr устанавливается ядром в use_drivers.c после driver_main(),
 //поэтому allocation делается в device_usb_start() (см. usb_driver.c)
 
 uint8_t  *frame_list_ptr   = NULL;
@@ -70,7 +69,8 @@ uhci_hc_t uhci_hcs[UHCI_MAX_CONTROLLERS];
 int uhci_hc_count = 0;
 
 
-//Барьеры памяти для DMA. На x86 это инструкции, гарантирующие порядок записей/чтений.
+//Барьеры памяти для DMA.
+//На x86 это инструкции, гарантирующие порядок записей/чтений.
 //Для UHCI критично, чтобы контроллер увидел полностью сформированный TD/QH до того,
 //как он будет ему передан
 static inline void uhci_wmb(void)
@@ -122,7 +122,7 @@ int uhci_alloc_structures(void)
 
     if (frame_list_ptr != NULL)
     {
-        return 0;   /* уже выделено */
+        return 0;   //уже выделено
     }
 
     //Frame List: 4096 байт, выровнен на 4K (pmm_alloc_pages даёт 4K-aligned)
@@ -360,9 +360,9 @@ int uhci_init(uhci_hc_t *hc)
 
     //Legacy mode BIOS: если CF=0, BIOS оставил HC в режиме, где firmware делит управление с ОС
     //Принудительно переводим в полный OS-контроль
-    //Global reset: сбрасывает HC и все порты в исходное состояние.
-    //На ICH3 после BIOS порты могут быть в SUSPEND/SDE/legacy — global reset
-    //это очищает. Делаем ДО HCRESET, чтобы HC точно был в чистом состоянии.
+    //Global reset сбрасывает HC и все порты в исходное состояние.
+    //На ICH3 после BIOS порты могут быть в SUSPEND/SDE/legacy — global reset это очищает.
+    //Делаем до HCRESET, чтобы HC точно был в чистом состоянии.
     outw(hc->io_base + UHCI_USBCMD, USBCMD_GRESET | USBCMD_CF);
     for (volatile int i = 0; i < 30000; i++) inw(hc->io_base + UHCI_USBCMD);
     outw(hc->io_base + UHCI_USBCMD, USBCMD_CF);
@@ -377,10 +377,10 @@ int uhci_init(uhci_hc_t *hc)
     //Очистить статус (все W1C биты: USBINT, ERROR, RESET, RESUME, HSE)
     outw(hc->io_base + UHCI_USBSTS, 0x007F);
 
-    //Ложный overcurrent на старых ICH (PIIX4/ICH3): бит 7 PORTSC
-    //может быть установлен постоянно, аппаратно отключая порт.
-    //Игнорируем его — пишем 1 для очистки change-бита (если это R/WC)
-    //и принудительно включаем порт позже через reset.
+    //Ложный overcurrent на старых ICH (PIIX4/ICH3):
+    //бит 7 PORTSC может быть установлен постоянно, аппаратно отключая порт.
+    //Игнорируем его — пишем 1 для очистки change-бита (если это R/WC) и принудительно
+    //включаем порт позже через reset.
     for (int p = 0; p < 2; p++)
     {
         uint16_t preg = (p == 0) ? UHCI_PORTSC1 : UHCI_PORTSC2;
@@ -402,10 +402,11 @@ int uhci_init(uhci_hc_t *hc)
     outw(hc->io_base + UHCI_FRNUM, 0);
     outw(hc->io_base + UHCI_SOFMOD, 64);   //64 байта на кадр
 
-    //Запуск HC: CF=1 (полный OS-контроль, без legacy режима) + RS=1.
-    //CF обязателен. Без него на ICH3/ICH4 HC остаётся в legacy BIOS
-    //режиме, порты не сканируются, CCS не выставляется. QEMU этого
-    //не проверяет (там HC всегда "configured"), а реальное железо — да
+    //Запуск HC:
+    //CF=1 (полный OS-контроль, без legacy режима) + RS=1.
+    //CF обязателен, без него на ICH3/ICH4 HC остаётся в legacy BIOS режиме,
+    //порты не сканируются, CCS не выставляется.
+    //QEMU этого не проверяет (там HC всегда "configured"), а реальное железо не заработает
     uint16_t cmd = inw(hc->io_base + UHCI_USBCMD);
     outw(hc->io_base + UHCI_USBCMD, cmd | USBCMD_CF | USBCMD_RS);
 
@@ -458,9 +459,8 @@ int uhci_reset_port(uhci_hc_t *hc, int port)
     uint16_t s = inw(hc->io_base + reg);
     if (s & PORTSC_DS) return -3;        //debug port — не трогаем
 
-    //Если CCS=0, но установлен overcurrent (бит 7) — это, скорее всего,
-    //ложное срабатывание на старом ICH. Пробуем сбросить порт всё равно:
-    //после reset overcurrent-состояние может уйти
+    //Если CCS=0, но установлен overcurrent (бит 7) — это, скорее всего, ложное срабатывание
+    //на старом ICH. Пробуем сбросить порт всё равно, может быть, оно уйдет :((
     if (!(s & PORTSC_CCS))
     {
         if (s & 0x0080)
@@ -470,7 +470,8 @@ int uhci_reset_port(uhci_hc_t *hc, int port)
             for (volatile int i = 0; i < 10000; i++) inw(hc->io_base + reg);
             s = inw(hc->io_base + reg);
             //Если CCS всё ещё 0 — устройство действительно не подключено
-            //(или overcurrent реальный). Продолжаем reset на всякий случай:
+            //(или overcurrent реальный).
+            //Продолжаем reset на всякий случай:
             //reset может выбить залипшее overcurrent-состояние
         }
         else
@@ -482,9 +483,9 @@ int uhci_reset_port(uhci_hc_t *hc, int port)
     //Assert: PR=1, PED=1
     outw(hc->io_base + reg, PORTSC_PR | PORTSC_PED);
 
-    //Держим PR=1 ≥ 50 мс (USB 2.0 §7.1.7.3). Используем тики ядра (10 мс), чтобы
-    //время было одинаковым на любой частоте CPU. Safety-net по итерациям — на случай если тики
-    //почему-то не идут (например, PIT не запущен, или мы до multithreading)
+    //Держим PR=1 ≥ 50 мс (USB 2.0 §7.1.7.3).
+    //Используем тики ядра (10 мс), чтобы время было одинаковым на любой частоте CPU.
+    //На случай если тики почему-то не идут (например, PIT не запущен, или мы до multithreading)
     uint32_t t_reset = uhci_get_ticks();
     uint32_t safety = 10000000;
     while (((uhci_get_ticks() - t_reset) < 5) && (safety-- > 0))
@@ -492,7 +493,7 @@ int uhci_reset_port(uhci_hc_t *hc, int port)
         inw(hc->io_base + reg);
     }
 
-    //Deassert: читаем свежий PORTSC, снимаем PR, PED форсируем =1
+    //Читаем свежий PORTSC, снимаем PR, PED форсируем =1
     uint16_t cur = inw(hc->io_base + reg);
     outw(hc->io_base + reg, (cur & ~PORTSC_PR) | PORTSC_PED);
 
@@ -529,8 +530,8 @@ int uhci_control_transfer(uhci_hc_t *hc, uint8_t dev_addr,
     if (!hc || !setup_pkt) return -1;
     if (max_pkt == 0 || max_pkt > 64) max_pkt = 8;
 
-    //Low-speed устройство (клавиатура, мышь, тачпад): нужен TD_CTRL_LS в статусе всех TD,
-    //иначе HC отправит FS-пакет и LS-устройство его не примет
+    //Low-speed устройство (клавиатура, мышь, тачпад):
+    //Нужен TD_CTRL_LS в статусе всех TD, иначе HC отправит FS-пакет и LS-устройство его не примет
     uint32_t ls_bit = (dev_addr < 128 && uhci_dev_is_ls[dev_addr])
                       ? TD_CTRL_LS : 0;
 
@@ -632,7 +633,7 @@ int uhci_control_transfer(uhci_hc_t *hc, uint8_t dev_addr,
             }
         }
         //(current - start) корректно через переполнение uint32_t:
-        //пока timeout < 2^31 тиков (248 суток), всё работает
+        //Пока timeout < 2^31 тиков (248 суток), всё работает
         if ((timeout & 0xFF) == 0 &&
                 (uhci_get_ticks() - start_tick) > CTRL_TIMEOUT_TICKS)
         {
@@ -670,7 +671,6 @@ int uhci_control_transfer(uhci_hc_t *hc, uint8_t dev_addr,
             {
                 //Retry: toggle-механизм USB защитит от дублирования данных
                 //(device discarded+ACK на повторный toggle)
-                //Safety-net от бесконечного NAK — nak_retries и TSC
                 if (++nak_retries > 1000)
                 {
                     result = -5;
@@ -706,7 +706,7 @@ int uhci_control_transfer(uhci_hc_t *hc, uint8_t dev_addr,
     //(актуально для IN-передач)
     uhci_rmb();
 
-    //Диагностика неудачи control-transfer: покажем код, финальный статус TD
+    //Диагностика неудачи control-transfer: Покажем код, финальный статус TD
     //и PORTSC — по ним видно, STALL это, timeout, или порт выключился.
     if (result < 0 && api_ptr && api_ptr->load_screen_add_string)
     {
@@ -773,7 +773,7 @@ int uhci_bulk_transfer(uhci_hc_t *hc, uint8_t dev_addr, uint8_t ep_addr,
     for (int i = 0; i < 1024; i++)
         *(uint32_t*)&frame_list_ptr[i*4] = (qh_phys_val & ~0x0Fu) | TD_LINK_Q;
 
-    uint32_t timeout = 100000000;   //safety-net по итерациям
+    uint32_t timeout = 100000000;
     uint32_t nak_retries = 0;
     uint32_t start_tick = uhci_get_ticks();
     //500 тиков * 10 мс = 5 секунд
@@ -853,7 +853,7 @@ int uhci_bulk_transfer(uhci_hc_t *hc, uint8_t dev_addr, uint8_t ep_addr,
         tds[k].status &= ~TD_CTRL_ACTIVE;
     }
 
-    uhci_rmb();   //для IN-передач: данные точно видны CPU
+    uhci_rmb();   //для IN-передач: Данные точно видны CPU
 
     for (int i = 0; i < 1024; i++)
         *(uint32_t*)&frame_list_ptr[i*4] = TD_LINK_TERM;

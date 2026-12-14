@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 ARHeOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,7 +20,7 @@
 //На чём тестилось:
 //  - QEMU: -device sb16 (iobase=0x220, irq=5, dma=1, dma16=5, DSP 4.5);
 //  - Машина с Geode GX1: VSA (SMM-код BIOS) эмулирует SB16 — настройки задаются в BIOS Setup,
-//    по умолчанию 0x220/5/1/5 (Warcraft II работает).
+//    по умолчанию 0x220/5/1/5 (Проверено на Warcraft II).
 //    Программного запроса настроек у VSA нет — их дает /config/drivers/sb16.cfg
 //    (см. drv_config.h) и утилита sbconfig.
 //
@@ -297,9 +297,7 @@ static drv_user_api_t sb16_user_api =
     .timer_poll = sb16_timer_poll,
 };
 
-// =====================================================================
 // Хелперы
-// =====================================================================
 
 static void io_delay(void)
 {
@@ -340,10 +338,8 @@ static void busy_release(void)
     st.busy = 0;
 }
 
-// =====================================================================
-// DSP: низкоуровневый доступ (io передается явно — им пользуется детект на произвольной
-// базе до фиксации st.io)
-// =====================================================================
+//DSP: низкоуровневый доступ (io передается явно — им пользуется детект на произвольной
+//базе до фиксации st.io)
 
 static int dsp_write_at(uint32_t io, uint8_t b)   //0 — ок, -1 — таймаут
 {
@@ -414,9 +410,7 @@ static int dsp_probe(uint32_t io, uint8_t *maj, uint8_t *min)
     return 0;
 }
 
-// =====================================================================
 //  Микшер (index/data порты; значения инвертированы: 0 = громко)
-// =====================================================================
 
 static uint8_t mixer_read(uint8_t reg)
 {
@@ -473,9 +467,7 @@ static void sb16_build_longname(void)
     strcat(snd.longname, " (timer-poll)");
 }
 
-// =====================================================================
 //  ISA DMA (8237)
-// =====================================================================
 
 //Программирование канала: auto-init READ, буфер = кольцо целиком.
 //8-битные каналы ведут счет в байтах, 16-битные — в словах, адрес —
@@ -519,7 +511,7 @@ static void isa_dma_halt(int use_hdma)
 
 //Статус-регистр своего контроллера 8237: биты 4-7 = запросы DREQ каналов активны,
 //биты 0-3 = достигнут конец блока (TC).
-//DREQ нашего канала = 1 означает, что DSP действительно запустил передачу
+//DREQ канала = 1 означает, что DSP действительно запустил передачу
 //(QEMU: control -> hold_DREQ ставит бит в d->status)
 static uint8_t isa_dma_status(int use_hdma)
 {
@@ -546,14 +538,12 @@ static uint32_t isa_dma_count_left(int use_hdma)
     }
 }
 
-// =====================================================================
 //  Конфигурация: /config/drivers/sb16.cfg (см. drv_config.h)
-// =====================================================================
 
 static void sb16_load_config(void)
 {
-    //дефолты = BIOS-дефолты Geode GX1 / QEMU sb16; конфиг может не
-    //существовать (свежий образ) — это норма, cfg_* вернут дефолты
+    //дефолты = BIOS-дефолты Geode GX1 / QEMU sb16;
+    //конфиг может не существовать (свежий образ) — это норма, cfg_* вернут дефолты
     st.io   = 0x220;
     st.irq  = 5;
     st.dma  = 1;
@@ -563,7 +553,7 @@ static void sb16_load_config(void)
     if (!st.cfg_api) return;                    //старое ядро без cfg_api
 
     cfg_file_t *cfg = st.cfg_api->open("/config/drivers/sb16.cfg",
-                                       0x0001 /*FS_OPEN_READ*/, true);
+                                       FS_OPEN_READ, true);
     if (!cfg) return;                           //файла нет — работаем на дефолтах
 
     st.io   = st.cfg_api->read_hex(cfg, "main", "io",   st.io);
@@ -573,15 +563,14 @@ static void sb16_load_config(void)
     st.probe = st.cfg_api->read_bool(cfg, "main", "probe", false) ? 1 : 0;
     st.cfg_api->close(cfg);
 
-    //санитария: канал 0 трактуем как "не задан"; io — только ISA-ряд
+    //Санитаризируем: канал 0 трактуем как "не задан"; io — только ISA-ряд
     st.dma  = (dma >= 1 && dma <= 3)   ? (uint8_t)dma  : SB16_DMA_NOCHAN;
     st.hdma = (hdma >= 5 && hdma <= 7) ? (uint8_t)hdma : SB16_DMA_NOCHAN;
     if ((st.io & 0x0F) || st.io < 0x200 || st.io > 0x2FF) st.io = 0x220;
 }
 
-// =====================================================================
+
 //  Детект + инициализация железа
-// =====================================================================
 
 static int sb16_detect(void)
 {
@@ -653,34 +642,32 @@ static int sb16_detect(void)
         t16 = (uint8_t)((mixer_read(0x82) >> 1) & 1);
     }
     inb(st.io + SB16_DSP_IRQ16);                   //ack 16-бит
-    if (st.printf_ptr)
+    /*if (st.printf_ptr)
         st.printf_ptr("SB16: 0x82 selftest: 8=%d 16=%d%s\n",
                       (int)t8, (int)t16,
-                      (t8 && t16) ? "" : " - POLL BROKEN");
+                      (t8 && t16) ? "" : " - POLL BROKEN");*/
 
     st.enabled = 1;
     st.path_dead[0][0] = st.path_dead[0][1] = 0;
     st.path_dead[1][0] = st.path_dead[1][1] = 0;
     st.diag = SND_DIAG_OK;
     st.diag_val = 0;
-    if (st.printf_ptr)
+    /*if (st.printf_ptr)
         st.printf_ptr("SB16: DSP %d.%d @%x irq=%d dma=%d hdma=%d found\n",
-                      (int)maj, (int)min, st.io, st.irq, st.dma, st.hdma);
+                      (int)maj, (int)min, st.io, st.irq, st.dma, st.hdma);*/
     return 0;
 }
 
-// =====================================================================
 //  DMA-регион (выделяется лениво: к первому prepare/GET_SHARED
 //  sound_layer.c уже пришивает dma_alloc_ptr)
-// =====================================================================
 
 static int sb16_dma_init(void)
 {
     if (st.dma_ready) return 0;
     if (!st.dma_alloc_ptr) return DRV_ERR_GENERIC;
 
-    //запас 128 КБ под выравнивание кольца на границу 128 КБ: тогда оно
-    //целиком в странице 16-битного канала (128 КБ) и в 64-КБ странице
+    //запас 128 КБ под выравнивание кольца на границу 128 КБ:
+    //тогда оно целиком в странице 16-битного канала (128 КБ) и в 64-КБ странице
     //8-битного (128К-выравнивание = 64К-выравнивание с нулевым смещением)
     uint32_t total = SB16_CTL_BYTES + SB16_RING_BYTES + 0x20000;
     uint32_t phys = 0;
@@ -721,9 +708,7 @@ static int sb16_dma_init(void)
     return 0;
 }
 
-// =====================================================================
 //  Управление потоком
-// =====================================================================
 
 static int sb16_do_set_params(const snd_uparams_t *p)
 {
@@ -865,18 +850,16 @@ static int sb16_do_stop(void)
     return 0;
 }
 
-// =====================================================================
 //  Позиция железа: timer_poll (IRQ0)
 //
 //  Прогресс считается по IRQ-статусу DSP (микшер-регистр 0x82, чтение без побочных эффектов):
 //  бит ставится железом, когда блок данных доставлен потребителю
 //  (на QEMU — принят аудио-движком, на реальном SB16 — передан по DMA до конца).
 //  Кольцо = один блок auto-init, поэтому завершение блока = полный проход кольца.
-//  Внутри прохода позиция интерполируется по тикам между двумя последними completion
+//  Внутри прохода позиция интерполируется по тикам между двумя последними завершениями
 //  (чистая калибровка, знание частоты тиков не нужно).
 //  Счетчик канала 8237 используется как резервный источник позиции/прогресса:
 //  двигается только при фактическом потреблении данных голосом.
-// =====================================================================
 
 static void sb16_timer_poll(void *user_priv)
 {
@@ -893,9 +876,8 @@ static void sb16_timer_poll(void *user_priv)
 
     uint32_t now = st.get_ticks_ptr ? st.get_ticks_ptr() : 0;
 
-    //1. Блок-комплишены. Читаем 0x82; если бит нашего направления стоит —
-    //   блок доставлен: ack через чтение 0x0E (8 бит) / 0x0F (16 бит),
-    //   это же снимает линию IRQ
+    //1. Читаем 0x82; если бит нашего направления стоит — блок доставлен:
+    //ack через чтение 0x0E (8 бит) / 0x0F (16 бит), это же снимает линию IRQ
     uint8_t mix = mixer_read(0x82);
     uint8_t cmpl_bit = st.use_hdma ? 2 : 1;
     if (mix & cmpl_bit)
@@ -994,13 +976,13 @@ static void sb16_timer_poll(void *user_priv)
                 return;
             }
             //результат тот же после двух перезапусков: Путь мертв.
-            if (st.printf_ptr)
+            /*if (st.printf_ptr)
                 st.printf_ptr("SB16: stall diag: 82=%x dstat=%x cnt=%d "
                               "move=%d wfail=%d\n",
                               (uint32_t)mixer_read(0x82),
                               (uint32_t)isa_dma_status(st.use_hdma),
                               isa_dma_count_left(st.use_hdma),
-                              (int)st.dma_moving, st.dsp_wfail);
+                              (int)st.dma_moving, st.dsp_wfail);*/
             st.path_dead[st.use_hdma ? 1 : 0][st.channels - 1] = 1;
             sb16_do_stop();
         }
@@ -1018,9 +1000,7 @@ static void sb16_timer_poll(void *user_priv)
     }
 }
 
-// =====================================================================
 //  Микшер: do_* (busy-обертки в ioctl/snd-ops)
-// =====================================================================
 
 static int sb16_vol_index(uint32_t channel)
 {
@@ -1105,10 +1085,8 @@ static int sb16_do_get_mute(uint32_t channel, int32_t *mute)
     return 0;
 }
 
-// =====================================================================
 //  Перезагрузка конфига + переинициализация (SB16_OP_APPLY_CONFIG):
 //  sbconfig правит файл и просит драйвер применить параметры на лету
-// =====================================================================
 
 static int sb16_do_apply_config(void)
 {
@@ -1142,9 +1120,7 @@ static int sb16_do_apply_config(void)
     return 0;
 }
 
-// =====================================================================
 //  Ring 3 ioctl
-// =====================================================================
 
 static int sb16_ioctl(void *user_priv, uint32_t op, void *uarg, uint32_t uarg_size)
 {
@@ -1297,10 +1273,8 @@ static int sb16_ioctl(void *user_priv, uint32_t op, void *uarg, uint32_t uarg_si
     }
 }
 
-// =====================================================================
 //  snd-операции (высокоуровневый слой sound_layer.c; клиенты из ядра пока отсутствуют,
 //  но слой должен работать при любом пути регистрации)
-// =====================================================================
 
 static int sb16_pcm_open(void *priv, uint32_t stream)
 {
@@ -1431,11 +1405,9 @@ static int sb16_mixer_get_mute(void *priv, uint32_t channel, int *mute)
     return (rc == 0) ? SND_OK : rc;
 }
 
-// =====================================================================
 //  Рантайм: перенос пришитых ядром указателей в рабочий контекст.
 //  driver_main выполняется до пришивки, поэтому работает только с
 //  портами и своей статикой — все остальное появляется в late_init
-// =====================================================================
 
 static void sb16_sync_runtime(void)
 {
@@ -1447,9 +1419,7 @@ static void sb16_sync_runtime(void)
     if (snd.cfg_api       && !st.cfg_api)       st.cfg_api       = snd.cfg_api;
 }
 
-// =====================================================================
 //  late_init: конфиг + детект + карточка (рантайм уже пришит)
-// =====================================================================
 
 static int sb16_late_init(void *priv)
 {
@@ -1477,9 +1447,7 @@ static int sb16_late_init(void *priv)
     return 0;
 }
 
-// =====================================================================
 //  Точка входа драйвера
-// =====================================================================
 
 void driver_main(struct boot_info *boot)
 {
@@ -1501,8 +1469,7 @@ void driver_main(struct boot_info *boot)
     strcpy(snd.name, "sb16");
     strcpy(snd.longname, "Sound Blaster 16 (detect pending)");
     snd.flags    = SND_FEAT_DMA_RING | SND_FEAT_PLAYBACK | SND_FEAT_MIXER;
-    snd.priority = 12;              //на Geode SB16 — проверенный путь звука:
-                                    //приоритет выше ac97 (10)
+    snd.priority = 12;              //на Geode SB16 — приоритет выше ac97 (10)
     snd.priv     = &st;
     snd.user_api = &sb16_user_api;
     snd.late_init = sb16_late_init;
@@ -1512,8 +1479,7 @@ void driver_main(struct boot_info *boot)
     descr_api.struct_ptr = (void *)&snd;
 }
 
-//Ядро находит эту экспортную точку по имени (driver_elf.c) и через нее
-//получает description_driver_api_t
+
 description_driver_api_t *driver_get_api(void)
 {
     return &descr_api;

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -119,7 +119,7 @@ int fat12_read_file_at(fat12_fs_t *vol,uint16_t start_cluster,uint32_t position,
             }
             continue;
         }
-        //Нечётное чтение: позиция или размер не выровнены по сектору
+        //Нечётное чтение: Позиция или размер не выровнены по сектору
         //Читаем один сектор во временный буфер
         int r = fat12_read_sectors(vol,cluster_lba + first_sector,1,sector_buffer);
         if (r != FS_OK) return r;

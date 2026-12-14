@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -91,7 +91,7 @@ void kbd_irq_callback(uint8_t scancode)
         return;
     }
     //Префикс расширенных клавиш 0xE0 имеет взведенный бит 0x80,
-    //но его нельзя отсекать как событие отпускания! Пропускаем его в буфер.
+    //но его нельзя отсекать как событие отпускания. Пропускаем его в буфер.
     if (scancode != 0xE0)
     {
         //Если прилетел скан-код отпускания обычной клавиши (старший бит 0x80 взведен),

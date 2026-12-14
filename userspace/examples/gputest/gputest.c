@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License, version 3,
@@ -13,11 +13,11 @@
 
 //gputest — Ring-3 тест графического ускорения через активный видеодрайвер.
 //
-//Прогоняет через примитивы графического слоя (SYS_GR_PRIM -> gr_ops_t)
-//все базовые операции, которые на Geode GX1 выполняет аппаратный GP:
+//Прогоняет через примитивы графического слоя (SYS_GR_PRIM -> gr_ops_t) все базовые операции,
+//которые на Geode GX1 выполняет аппаратный GP:
 //  1. заливки (fill_rect -> GP BLT "источник = none"),
-//  2. линии горизонтальные/вертикальные (GP BLT) и диагональные в обе
-//     стороны (GP VECTOR, Bresenham в железе),
+//  2. линии горизонтальные/вертикальные (GP BLT) и диагональные в обе стороны
+//(GP VECTOR, Брезенхам на железе),
 //  3. блит картинки из RAM (blit -> программный путь слоя RAM->FB),
 //  4. копирование области внутри экрана (copy_area -> GP BLT FB->FB),
 //     в том числе с перекрытием (движущийся прямоугольник).
@@ -25,11 +25,11 @@
 //Запуск:
 //  gputest            тест в текущем разрешении
 //  gputest <N>        сменить режим по индексу (как в graphinfo), прогнать
-//                     тест и вернуться в исходный режим. Смена режима — это
-//                     путь 4F02/4F03/4F01 через RM-трамплин для vesa
+//                     тест и вернуться в исходный режим.
+//                     Смена режима — это путь 4F02/4F03/4F01 через RM-трамплин для vesa
 //
-//Каждый примитив проверяет код возврата, ненулевые коды печатаются — так
-//видно, какой примитив драйвер/слой отказались выполнять.
+//Каждый примитив проверяет код возврата, ненулевые коды печатаются — так видно,
+//какой примитив драйвер/слой отказались выполнять
 
 #include "../../include/ustd.h"
 #include "../../include/ugraph.h"
@@ -43,8 +43,7 @@ static void pause_ticks(uint32_t ticks)
     while ((uint32_t)(get_ticks() - t0) < ticks) yield();
 }
 
-//упаковка 0x00RRGGBB в формат текущего режима — те же формулы, что
-//внутри графического слоя (gr_pack_color), у нас свои, из bitfields режима
+//упаковка 0x00RRGGBB в формат текущего режима
 static uint32_t scale8(uint32_t v, uint32_t len)
 {
     if (len == 0) return 0;
@@ -93,14 +92,14 @@ static void check_rc(const char *what, int rc)
 {
     if (rc != 0)
     {
-        printf("[FAIL] ");
+        printf("[ОШИБКА] ");
         printf(what);
         printf(" rc=");
         printf("%d\n", (uint32_t)rc);
     }
 }
 
-//тест 1: заливки — вертикальные цветовые полосы во весь экран
+//Тест 1: заливки — вертикальные цветовые полосы во весь экран
 static void test_fill_bars(const u_gr_mode_info_t *m)
 {
     static const uint32_t cols[8] =
@@ -115,7 +114,7 @@ static void test_fill_bars(const u_gr_mode_info_t *m)
     pause_ticks(10);
 }
 
-//тест 2: градиент мелкими заливками — интенсивная нагрузка на fill_rect
+//Тест 2: градиент мелкими заливками — интенсивная нагрузка на fill_rect
 static void test_fill_gradient(const u_gr_mode_info_t *m)
 {
     int steps = 64;
@@ -130,9 +129,9 @@ static void test_fill_gradient(const u_gr_mode_info_t *m)
     pause_ticks(10);
 }
 
-//тест 3: линии — горизонтальные, вертикальные, диагонали в обе стороны.
-//на Geode диагонали идут аппаратным векторным движком GP: если при
-//пересечении экрана линии рисуются криво/не до конца — точная настройка
+//Тест 3: Линии — горизонтальные, вертикальные, диагонали в обе стороны.
+//на Geode диагонали идут аппаратным векторным движком GP:
+//Если при пересечении экрана линии рисуются криво/не до конца — точная настройка
 //ошибок Брезенхама GP в geode_draw_line (LENGTH/ошибки), правится там
 static void test_lines(const u_gr_mode_info_t *m)
 {
@@ -144,8 +143,7 @@ static void test_lines(const u_gr_mode_info_t *m)
     for (int x = 20; x < w - 20 && x < 280; x += 20)
         check_rc("vline", p_line(x, 10, x, h - 10, 0x0000FF00));
 
-    //диагонали: из углов в противоположные и в центр — обе балки X и
-    //Y направлений и все четыре знака шага
+    //Диагонали: Из углов в противоположные и в центр — обе балки X и Y направлений и все четыре знака шага
     check_rc("diag 1", p_line(0, 0, w - 1, h - 1, 0x00FFFF00));
     check_rc("diag 2", p_line(w - 1, 0, 0, h - 1, 0x0000FFFF));
     check_rc("diag 3", p_line(0, h - 1, w - 1, 0, 0x00FF00FF));
@@ -154,7 +152,7 @@ static void test_lines(const u_gr_mode_info_t *m)
     pause_ticks(25);
 }
 
-//тест 4: блит картинки из RAM.
+//Тест 4: блит картинки из RAM.
 //Буфер собирается в формате текущего режима (pack_color по bitfields режима),
 //строки без padding: w*(bpp/8) байт
 static void test_blit(const u_gr_mode_info_t *m)
@@ -173,8 +171,8 @@ static void test_blit(const u_gr_mode_info_t *m)
         return;
     }
 
-    //картинка: шахматка с градиентной рамкой — сразу видно сдвиг/смещение
-    //строк, если blit едет по чужому pitch
+    //Картинка: шахматка с градиентной рамкой — сразу видно сдвиг/смещение строк,
+    //если blit едет по чужому pitch
     for (int y = 0; y < ih; y++)
     {
         uint8_t *row = img + (uint32_t)y * iw * bytes_pp;
@@ -208,7 +206,7 @@ static void test_blit(const u_gr_mode_info_t *m)
     free(img);
 }
 
-//тест 5: copy_area — движущийся прямоугольник (FB->FB, на Geode это аппаратный BLT).
+//Тест 5: copy_area — движущийся прямоугольник (FB->FB, на Geode это аппаратный BLT).
 //Специально гоняем перекрытие: dx>sx и dy>sy, когда копирование вниз/вправо затирает
 //еще не прочитанный источник — на GX1 для этого включается реверс Y в GP_BLT_MODE
 static void test_copy_area(const u_gr_mode_info_t *m)
@@ -273,8 +271,8 @@ int main(int argc, char *argv[])
     printf("  pitch: ");
     printf("%d\n", m.pitch);
 
-    //опциональная смена режима: gputest <индекс> — сам путь 4F02 через
-    //RM-трамплин и есть то, что ловим на Geode GX1-плате
+    //Опциональная смена режима: gputest <индекс> — сам путь 4F02 через RM-трамплин и есть то,
+    //что ловим на Geode GX1-плате
     uint32_t saved_index = m.index;
     if (argc > 1)
     {

@@ -419,7 +419,25 @@
 		<Unit filename="userspace/system procs/mkdir/mkdir.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="userspace/system procs/modplay/Makefile" />
+		<Unit filename="userspace/system procs/modplay/README.md" />
+		<Unit filename="userspace/system procs/modplay/include/mp_platform.h" />
 		<Unit filename="userspace/system procs/modplay/modplay.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/modplay/posix/main_posix.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/modplay/posix/mp_posix.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/modplay/posix/mp_win.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/modplay/sefet/main_sefet.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/modplay/sefet/mp_sefet.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/rm/rm.c">
@@ -442,10 +460,10 @@
 		<Unit filename="userspace/system procs/thoth/README.md" />
 		<Unit filename="userspace/system procs/thoth/include/thoth.h" />
 		<Unit filename="userspace/system procs/thoth/include/thoth_platform.h" />
-		<Unit filename="userspace/system procs/thoth/platform_arheos.c">
+		<Unit filename="userspace/system procs/thoth/platform_posix.c">
 			<Option compilerVar="CC" />
 		</Unit>
-		<Unit filename="userspace/system procs/thoth/platform_posix.c">
+		<Unit filename="userspace/system procs/thoth/platform_sefetos.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/thoth/thoth.c">

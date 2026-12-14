@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -84,8 +84,8 @@ static void u32_to_dec(uint32_t v, char *out) {
     out[n] = '\0';
 }
 
-// Собирает "NN%" — знак '%' кладём прямо в буфер, не через формат,
-// иначе ustd.c-овский printf съест его как спецификатор.
+//Собирает "NN%" — знак '%' кладём прямо в буфер, не через формат,
+//иначе ustd.c-овский printf съест его как спецификатор. printf у нас пока кривой
 static void build_pct_string(uint32_t pct, char *out) {
     u32_to_dec(pct, out);
     int i = 0;
@@ -98,71 +98,106 @@ static void build_pct_string(uint32_t pct, char *out) {
 //
 // Эмблемы рисуются построчно, каждая строка своим цветом VGA-палитры
 // консоли. Позиционирование — \x1B[r;cH.
-// Три варианта:
-//   arfetch        — кошка Бастет (по умолчанию, маскот SEFETOS)
-//   arfetch eye    — Око Гора (ваджет)
-//   arfetch ankh   — анкх
+// Два варианта:
+//   arfetch        — хопеш
+//   arfetch cat    — кошка Бастет
 //
-// Бастет нарисована блоками псевдографики █ ▀ ▄ (kconsole понимает их):
-// половинные блоки дают двойное вертикальное разрешение — каждый текстовый
-// ряд несёт два «пикселя» 8x8. Вся фигура — белый (37), чёрные детали
-// (глаза, нос, бороздки воротника и лап) — это фон, просвечивающий
-// сквозь незакрашенные половины. Ширина 28 колонок, 18 рядов.
-// Око и анкх — чистый ASCII, ширина <= 32, оставлены как варианты.
 
 #define LOGO_ROW 2   // верхняя строка логотипа (ANSI-нумерация с 1)
 #define LOGO_COL 1   // левая колонка логотипа
 #define INFO_COL 34  // колонка блока информации
 
-// ---- Око Гора (ваджет): бровь и веки золото, глаз серебро, метки бирюза ----
-static const char *const EYE_LINES[] = {
-    "         ##############         ",
-    "     ####              ####     ",
-    "   ##       ########       ##   ",
-    "        ####        ####        ",
-    "     ###      ######      ###   ",
-    "   ##       ########       ##   ",
-    "   #       ###    ###       #   ",
-    "   #       ###    ###       #   ",
-    "    #       ########       #    ",
-    "     ###      ######      ###   ",
-    "     ## ####        ####        ",
-    "     ##     ########            ",
-    "     ##           ##########    ",
-    "     ##                    ##   ",
-    "     ##               ######    ",
-    "     ####            ##         ",
-    "                      ##        ",
-};
-
-static const unsigned char EYE_COLORS[] = {
-    33, 33, 33, 33, 37, 37, 37, 37, 37, 33, 36, 36, 36, 36, 36, 36, 36,
-};
-
-// ---- Анкх: золото, 18 строк ----
-static const char *const ANKH_LINES[] = {
-    "        .######.        ",
-    "      ###      ###      ",
-    "     ##          ##     ",
-    "    ##            ##    ",
-    "    ##            ##    ",
-    "    ##            ##    ",
-    "    ##            ##    ",
-    "     ##          ##     ",
-    "      ###      ###      ",
-    "       ##      ##       ",
-    "########################",
-    "########################",
-    "          ###           ",
-    "          ###           ",
-    "          ###           ",
-    "          ###           ",
-    "          ###           ",
-    "          ###           ",
-};
-
-static const unsigned char ANKH_COLORS[] = {
-    33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
+static const char *const KHOPESH_LINES[] = {
+    "\x1B[0m"
+            "                               "
+            "\x1B[37m▄",
+    "\x1B[0m"
+            "                               "
+            "\x1B[37m█",
+    "\x1B[0m"
+            "                              "
+            "\x1B[37m▄█",
+    "\x1B[0m"
+            "                              "
+            "\x1B[37m▄█",
+    "\x1B[0m"
+            "                              "
+            "\x1B[37m█▀",
+    "\x1B[0m"
+            "                             "
+            "\x1B[37m▄██",
+    "\x1B[0m"
+            "                             "
+            "\x1B[37m▐█▐",
+    "\x1B[0m"
+            "                             "
+            "\x1B[37m█▀█",
+    "\x1B[0m"
+            "                            "
+            "\x1B[37m▄█▀▌",
+    "\x1B[0m"
+            "              "
+            "\x1B[37m▄▄"
+            "           "
+            "\x1B[37m▄█▄█",
+    "\x1B[0m"
+            "             "
+            "\x1B[37m▄▀▐▌"
+            "        "
+            "\x1B[37m▄▄█▀▄▀",
+    "\x1B[0m"
+            "            "
+            "\x1B[37m▄▀▄██"
+            " "
+            "\x1B[37m▄█▄▄▄▄███▀█▀",
+    "\x1B[0m"
+            "           "
+            "\x1B[37m▄▀▄██▀"
+            " "
+            "\x1B[37m▐█████▀▀▄▀▀",
+    "\x1B[0m"
+            "        "
+            "\x1B[33m▄"
+            " "
+            "\x1B[37m▄▀▄█▀"
+            "   "
+            "\x1B[37m▀██▄▄▄█▀▀",
+    "\x1B[0m"
+            "        "
+            "\x1B[33m▀▄"
+            "\x1B[37m\x1B[43m▀"
+            "\x1B[37m██▀",
+    "\x1B[0m"
+            "        "
+            "\x1B[37m▀"
+            "\x1B[33m▀▄"
+            "\x1B[37m▀▀",
+    "\x1B[0m"
+            "       "
+            "\x1B[37m▒▒"
+            " "
+            "\x1B[33m▀▄",
+    "\x1B[0m"
+            "      "
+            "\x1B[37m▒▒▒"
+            "  "
+            "\x1B[33m▀",
+    "\x1B[0m"
+            "     "
+            "\x1B[37m▒▒▒",
+    "\x1B[0m"
+            "   "
+            "\x1B[37m▒▒▒▒",
+    "\x1B[0m"
+            "  "
+            "\x1B[33m▄"
+            "\x1B[37m▒▒▒",
+    "\x1B[0m"
+            "  "
+            "\x1B[33m▀"
+            "\x1B[37m▒",
+    "\x1B[0m"
+            "\x1B[33m▄▀",
 };
 
 // ---- Бастет (маскот SEFETOS): блоки █▀▄, белый, 18 рядов x 28 колонок ----
@@ -199,6 +234,16 @@ static void draw_art(const char *const *lines, const unsigned char *colors, int 
     for (int i = 0; i < n; i++) {
         printf("\x1B[%d;%dH\x1B[%dm%s",
                LOGO_ROW + i, LOGO_COL, (int)colors[i], lines[i]);
+    }
+    printf("\x1B[0m");
+}
+
+// Печать логотипа построчно; цвета зашиты в сами строки ANSI-кодами,
+// потому что у хопеша три цвета и bg на стыках. Каждая строка начинается
+// с \x1B[0m — сбрасывает bg, чтобы ведущие пробелы не красились.
+static void draw_artc(const char *const *lines, int n) {
+    for (int i = 0; i < n; i++) {
+        printf("\x1B[%d;%dH%s", LOGO_ROW + i, LOGO_COL, lines[i]);
     }
     printf("\x1B[0m");
 }
@@ -292,7 +337,7 @@ int main(int argc, char *argv[]) {
     char cpu_brand[64]  = {0};
     detect_cpu(cpu_vendor, cpu_brand);
     const char *cpu_name = (cpu_brand[0]) ? cpu_brand : cpu_vendor;
-    if (cpu_name[0] == '\0') cpu_name = "unknown";
+    if (cpu_name[0] == '\0') cpu_name = "неизвестен";
 
     // Укороченное название CPU — гарантированно влезает в строку
     char cpu_tidy[48];
@@ -337,22 +382,22 @@ int main(int argc, char *argv[]) {
     // ---- Компактный режим ----
     if (cols < 78 || rows < 20) {
         printf("\x1B[37m");
-        printf("  SEFETOS - System Information\n");
+        printf("  Сефет OС - Системная Информация\n");
         printf("  ==========================\n");
         printf("\x1B[0m");
-        printf("\x1B[37mOS:         \x1B[36mSEFETOS\x1B[0m\n");
-        printf("\x1B[37mKernel:     \x1B[36m0.1.0\x1B[0m\n");
-        printf("\x1B[37mUptime:     \x1B[36m%s h %s m %s s\x1B[0m\n",
+        printf("\x1B[37mОС:         \x1B[36mСефет ОС\x1B[0m\n");
+        printf("\x1B[37mЯдро:       \x1B[36m0.1.0\x1B[0m\n");
+        printf("\x1B[37mАптайм:     \x1B[36m%s ч %s м %s с\x1B[0m\n",
                buf_h, buf_m, buf_s);
-        printf("\x1B[37mShell:      \x1B[36msekhmet\x1B[0m\n");
-        printf("\x1B[37mResolution: \x1B[36m%s x %s @ %d bpp\x1B[0m\n",
+        printf("\x1B[37mОболочка:      \x1B[36mСехмет\x1B[0m\n");
+        printf("\x1B[37mРазрешение: \x1B[36m%s x %s @ %d бпп\x1B[0m\n",
                buf_w, buf_hres, (int)bpp);
-        printf("\x1B[37mRAM:        \x1B[36m%s / %s MiB (%s)\x1B[0m\n",
+        printf("\x1B[37mОЗУ:        \x1B[36m%s / %s Мб (%s)\x1B[0m\n",
                buf_used, buf_total, buf_pct);
-        printf("\x1B[37mCPU:        \x1B[36m%s\x1B[0m\n", cpu_tidy);
-        printf("\x1B[37mUSB:        \x1B[36m%s device(s)\x1B[0m\n", buf_usb);
-        printf("\x1B[37mLocale:     \x1B[36m%s\x1B[0m\n", locale_name);
-        printf("\x1B[37mColors:     ");
+        printf("\x1B[37mЦП:         \x1B[36m%s\x1B[0m\n", cpu_tidy);
+        printf("\x1B[37mUSB:        \x1B[36m%s устройств\x1B[0m\n", buf_usb);
+        printf("\x1B[37mЛокаль:     \x1B[36m%s\x1B[0m\n", locale_name);
+        printf("\x1B[37mЦвета:     ");
         draw_palette();
         printf("\n");
         return 0;
@@ -360,36 +405,35 @@ int main(int argc, char *argv[]) {
 
     // ---- Широкий режим ----
     printf("\x1B[37m");
-    printf("\x1B[2;%dHpharaoh@sefetos", INFO_COL);
+    printf("\x1B[2;%dHuser@sefetos", INFO_COL);
     printf("\x1B[3;%dH==================", INFO_COL);
     printf("\x1B[0m");
 
-    printf("\x1B[4;%dH\x1B[37mOS:\x1B[36m          SEFETOS\x1B[0m", INFO_COL);
-    printf("\x1B[5;%dH\x1B[37mKernel:\x1B[36m      0.1.0\x1B[0m", INFO_COL);
-    printf("\x1B[6;%dH\x1B[37mUptime:\x1B[36m      %s h %s m %s s\x1B[0m", INFO_COL,
+    printf("\x1B[4;%dH\x1B[37mОС:\x1B[36m          Сефет ОС\x1B[0m", INFO_COL);
+    printf("\x1B[5;%dH\x1B[37mЯдро:\x1B[36m        0.1.0\x1B[0m", INFO_COL);
+    printf("\x1B[6;%dH\x1B[37mАптайм:\x1B[36m      %s ч %s м %s с\x1B[0m", INFO_COL,
            buf_h, buf_m, buf_s);
-    printf("\x1B[7;%dH\x1B[37mShell:\x1B[36m       sekhmet\x1B[0m", INFO_COL);
-    printf("\x1B[8;%dH\x1B[37mResolution:\x1B[36m  %s x %s @ %d bpp\x1B[0m", INFO_COL,
+    printf("\x1B[7;%dH\x1B[37mОболочка:\x1B[36m    Сехмет\x1B[0m", INFO_COL);
+    printf("\x1B[8;%dH\x1B[37mРазрешение:\x1B[36m  %s x %s @ %d бпп\x1B[0m", INFO_COL,
            buf_w, buf_hres, (int)bpp);
-    printf("\x1B[9;%dH\x1B[37mRAM:\x1B[36m         %s / %s MiB (%s)\x1B[0m", INFO_COL,
+    printf("\x1B[9;%dH\x1B[37mОЗУ:\x1B[36m         %s / %s Мб (%s)\x1B[0m", INFO_COL,
            buf_used, buf_total, buf_pct);
-    printf("\x1B[10;%dH\x1B[37mCPU:\x1B[36m         %s\x1B[0m", INFO_COL, cpu_tidy);
-    printf("\x1B[11;%dH\x1B[37mUSB:\x1B[36m         %s device(s)\x1B[0m", INFO_COL, buf_usb);
-    printf("\x1B[12;%dH\x1B[37mLocale:\x1B[36m      %s\x1B[0m", INFO_COL, locale_name);
-    printf("\x1B[13;%dH\x1B[37mColors:\x1B[0m      ", INFO_COL);
+    printf("\x1B[10;%dH\x1B[37mЦП:\x1B[36m          %s\x1B[0m", INFO_COL, cpu_tidy);
+    printf("\x1B[11;%dH\x1B[37mUSB:\x1B[36m         %s устройств\x1B[0m", INFO_COL, buf_usb);
+    printf("\x1B[12;%dH\x1B[37mЛокаль:\x1B[36m      %s\x1B[0m", INFO_COL, locale_name);
+    printf("\x1B[13;%dH\x1B[37mЦвета:\x1B[0m      ", INFO_COL);
     draw_palette();
 
     // ---- Эмблема (слева) ----
-    const char *want = (argc > 1) ? argv[1] : "cat";
-    if (str_eq(want, "eye")) {
-        draw_art(EYE_LINES, EYE_COLORS,
-                 (int)(sizeof(EYE_LINES) / sizeof(EYE_LINES[0])));
-    } else if (str_eq(want, "ankh")) {
-        draw_art(ANKH_LINES, ANKH_COLORS,
-                 (int)(sizeof(ANKH_LINES) / sizeof(ANKH_LINES[0])));
-    } else {
+    // По умолчанию — хопеш; "arfetch cat" показывает кошку Бастет.
+    // Неизвестный аргумент — тоже хопеш.
+    const char *want = (argc > 1) ? argv[1] : "khopesh";
+    if (str_eq(want, "cat")) {
         draw_art(CAT_LINES, CAT_COLORS,
                  (int)(sizeof(CAT_LINES) / sizeof(CAT_LINES[0])));
+    } else {
+        draw_artc(KHOPESH_LINES,
+                  (int)(sizeof(KHOPESH_LINES) / sizeof(KHOPESH_LINES[0])));
     }
 
     // Курсор в последнюю строку

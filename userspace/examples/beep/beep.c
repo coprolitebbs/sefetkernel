@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -15,18 +15,20 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//beep.c — проверка звука: карточка AC97 + воспроизведение через uaudio.
+//beep.c — проверка звука:
+//Используется только звуковая карта на базе AC'97 + воспроизведение через uaudio.
 
-//Этап 1 (карточка): drv_open("ac97") + приватный AC97_OP_GET_INFO — тест AC97-интерфейса
-//и карточка кодека (ID, VRA).
-//На машине с ICH-контроллером (CF-18, QEMU с -device AC97) драйвер ответит enabled=1;
+//Этап 1 (карточка):
+//drv_open("ac97") + приватный AC97_OP_GET_INFO — тест AC97-интерфейса и карточка кодека (ID, VRA)
+//На машине с ICH-контроллером (CF-18, QEMU с -device AC97) драйвер ответит enabled=1
 //на машине без контроллера — enabled=0
 //
-//Этап 2 (воспроизведение): общая библиотека uaudio подключается к активному звуковому драйверу
+//Этап 2 (воспроизведение):
+//Общая библиотека uaudio подключается к активному звуковому драйверу
 //(алиас "sound"; сама перебирает кандидатов и пропускает драйверы без железа) — на CF-18 это ac97,
-//в QEMU с одним sb16 — sb16.
-//Сигнал: 440 Гц, треугольник, 5 секунд, стерео S16_LE, целочисленная
-//арифметика (без FPU и 64-битного деления).
+//в QEMU с одним sb16 — sb16
+//Сигнал: 440 Гц, треугольник, 5 секунд, стерео S16_LE, целочисленная арифметика
+//(без FPU и 64-битного деления)
 
 #include "../../include/ustd.h"
 #include "../../include/udrv.h"
@@ -35,14 +37,14 @@
 #define BEEP_FREQ_HZ     440u
 #define BEEP_SECONDS     5u
 #define BEEP_AMPLITUDE   12000        //~ -14 dBFS
-//Шаг фазы: step = FREQ * 2^32 / RATE. Считается в 32 бита от ФАКТИЧЕСКОЙ
-//частоты драйвера (sb16 зажимает 48000 до 44100, ac97 оставляет 48000):
+//Шаг фазы: step = FREQ * 2^32 / RATE. Считается в 32 бита от фактической частоты драйвера
+//(sb16 зажимает 48000 до 44100, ac97 оставляет 48000):
 //step = FREQ * (0xFFFFFFFF / RATE) — одно 32-битное деление, без 64-битного деления и FPU
 
 static uint32_t beep_frame(int16_t *out, uint32_t frames, uint32_t step,
                            uint32_t *phase)
 {
-    //Генерируем фреймы стерео-кадров треугольной волны;
+    //Генерируем фреймы стерео-кадров треугольной волны
     //Возврат — число записанных байт (frames * каналы * 2)
     for (uint32_t i = 0; i < frames; i++)
     {
@@ -66,7 +68,7 @@ int main(int argc, char *argv[])
 
     //Этап 1: карточка AC97 через приватный ioctl (тест AC97-интерфейса).
     //Драйвер открывается даже без железа — это нормально, спрашиваем карточку
-    printf("beep: opening driver '%s'...\n", AC97_DRV_NAME);
+    printf("БИП: инициализируем драйвер '%s'...\n", AC97_DRV_NAME);
     int h = drv_open(AC97_DRV_NAME);
     if (h >= 0)
     {
@@ -74,20 +76,20 @@ int main(int argc, char *argv[])
         if (drv_ioctl(h, AC97_OP_GET_INFO, &info, sizeof(info)) == 0)
         {
             if (info.enabled)
-                printf("beep: codec %x:%x vra=%d rate=%d (ac97)\n",
+                printf("БИП: кодек %x:%x vra=%d rate=%d (ac97)\n",
                        info.vendor_id1, info.vendor_id2, info.vra, info.rate);
             else
-                printf("beep: ac97 has no controller (see boot log 'SND ac97.drv: ...')\n");
+                printf("БИП: Не найден контроллер (Возможно, информация есть в бутлоге 'SND ac97.drv: ...')\n");
         }
         else
         {
-            printf("beep: ac97 GET_INFO failed\n");
+            printf("БИП: ac97 GET_INFO дал ошибку\n");
         }
         drv_close(h);
     }
     else
     {
-        printf("beep: drv_open(ac97) failed: %d\n", h);
+        printf("БИП: drv_open(ac97) дал ошибку: %d\n", h);
     }
 
     //Этап 2: воспроизведение через uaudio — подключаемся к активному
@@ -97,7 +99,7 @@ int main(int argc, char *argv[])
     int rc = audio_init();
     if (rc != 0)
     {
-        printf("beep: no usable audio driver (rc=%d)\n", rc);
+        printf("БИП: Не найден подходящий звуковой драйвер (rc=%d)\n", rc);
         return 1;
     }
 
@@ -105,7 +107,7 @@ int main(int argc, char *argv[])
     audio_volume(SND_MIX_CH_MASTER, 90, 90);
     if (audio_configure(48000, 2, SND_FMT_S16_LE) != 0)
     {
-        printf("beep: audio_configure failed\n");
+        printf("БИП: audio_configure прошло с ошибкой\n");
         audio_shutdown();
         return 1;
     }
@@ -117,7 +119,7 @@ int main(int argc, char *argv[])
     //DMA двигается буферами, хвост короче буфера не сыграет
     uint32_t total = (rate * 2 * 2 * BEEP_SECONDS / bufb) * bufb;
 
-    printf("beep: playing %d Hz triangle, %d s (ring=%d buf=%d)\n",
+    printf("БИП: играем сэмпл %d Гц треугольник, %d сек (ring=%d buf=%d)\n",
            BEEP_FREQ_HZ, BEEP_SECONDS, ctl->ring_bytes, bufb);
 
     //Генерация в bounce-буфер; audio_play сам ждет места в кольце (audio_wait внутри)
@@ -142,7 +144,7 @@ int main(int argc, char *argv[])
         beep_frame((int16_t *)chunk, n / 4, step, &phase);
         if (audio_play(chunk, n) != 0)
         {
-            printf("beep: audio_play failed at %d\n", done);
+            printf("БИП: audio_play сломался на %d\n", done);
             audio_stop();
             audio_shutdown();
             return 1;
@@ -154,7 +156,7 @@ int main(int argc, char *argv[])
         {
             if (audio_start() != 0)
             {
-                printf("beep: audio_start failed\n");
+                printf("БИП: audio_start завершен с ошибкой\n");
                 audio_shutdown();
                 return 1;
             }
@@ -164,16 +166,16 @@ int main(int argc, char *argv[])
         if (ctl->hw_pos >= next_report)
         {
             //%% не поддерживается userspace-printf'ом — пишем "pct"
-            printf("beep: played %d pct (underruns=%d)\n",
+            printf("БИП: Проиграно %d процентов (underruns=%d)\n",
                    (int)(ctl->hw_pos * 100 / total), ctl->underruns);
             next_report += rate * 2 * 2;
         }
     }
 
     if (audio_drain() != 0)
-        printf("beep: drain interrupted (underruns=%d)\n", ctl->underruns);
+        printf("БИП: Поток прервался (underruns=%d)\n", ctl->underruns);
     audio_stop();
-    printf("beep: done. underruns=%d overruns=%d\n", ctl->underruns, ctl->overruns);
+    printf("БИП: Готово. underruns=%d overruns=%d\n", ctl->underruns, ctl->overruns);
 
     audio_shutdown();
     return 0;
