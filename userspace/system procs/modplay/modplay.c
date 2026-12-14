@@ -49,6 +49,28 @@
 //Период 428 (C-2) соответствует традиционным 8363 Гц записи сэмпла.
 //4 канала — амиговская раскладка 0,3 влево / 1,2 вправо; больше 4 — линейное распределение.
 //
+//Антиклик:
+//громкость канала — не скачок, а рампа: рабочая громкость едет к цели
+//линейно (~2 мс на полный ход), поэтому Cxx/ECx/Axy не щелкают;
+//при перезапуске сэмпла прежний голос дорисовывается «призраком»,
+//затухая за те же ~2 мс (crossfade), новый голос везжает рампой от нуля;
+//нецикличный сэмпл на конце не обрывается — канал держит последний байт
+//и затухает; позиция сэмпла едет и при нулевой громкости (как в PT —
+//иначе возврат громкости слайдом продолжает сэмпл с устаревшей позиции);
+//в конце трека все каналы затухают, а не режутся.
+//
+//Фильтр (эмуляция выходного фильтра Amiga, модель A500/A1200):
+//статический RC-каскад 6 дБ/окт со срезом ~4.9 кГц (всегда при включенном
+//фильтре) плюс «LED»-каскад 12 дБ/окт с суммарным срезом ~3.3 кГц
+//(аппроксимация Баттерворта двумя одинаковыми RC-звеньями со сдвинутым
+//срезом 5088 Гц: 3275/0.6436 — суммарные -3 дБ на 3.3 кГц). Коэффициент
+//звена k = 1 - exp(-2*pi*fc/fs), экспонента — рядом, без libm.
+//LED управляется эффектом E0x (E00 включить, E01 выключить — LED амиги,
+//все прочие значения клампятся к выключенному), клавишей F и опцией
+//-nofilter (гасит все каскады). Состояния звеньев считаются всегда,
+//даже при обходе — переключения без щелчков. По умолчанию фильтр включен:
+//модули писались под фильтрованный звук настоящей машины.
+//
 //Вывод:
 //общая для SefetOS аудио-библиотека uaudio (стерео S16_LE 44.1 кГц или -rate,
 //при отказе — моно;
@@ -95,18 +117,21 @@
 //  — осциллограф мастер-сигнала из кольца моно-суммы:
 //    огибающая колонок с автогейном, тишину показывает пунктир по центру;
 //  — 8-полосный спектр-анализатор (Winamp-стиль):
-//    целочисленный FFT на 128 точек с окном Ханна, AGC, спадание полос и пик-маркеры.
+//    целочисленный FFT на 128 точек с окном Ханна, AGC, спадание полос и пик-маркеры;
+//    осциллограф и спектр берутся из сигнала после фильтра — показывают
+//    то, что реально слышно.
 //
 //Управление:
 //ESC/Q/Ctrl+C — выход, пробел/P — пауза, +/- — громкость,
-//L — зацикливание трека, [ и ] — предыдущий/следующий трек плейлиста,
+//L — зацикливание трека, F — фильтр Amiga вкл/выкл,
+//[ и ] — предыдущий/следующий трек плейлиста,
 //стрелки вверх/вниз и Enter — выбор из панели (только визуализация).
 
 //Сообщения (пауза/громкость/цикл/смена трека) рисуются в строке футера,
 //не поверх кадра.
 
 //Опции: modplay [-noviz] [-r] [-loop] [-info] [-vol N]
-//[-rate N] [-wav FILE] [-fast] [--help] файл.mod [файл2.mod | каталог...]
+//[-rate N] [-nofilter] [-wav FILE] [-fast] [--help] файл.mod [файл2.mod | каталог...]
 
 #include <stdint.h>
 #include <stdarg.h>
@@ -171,6 +196,30 @@ static uint32_t udiv64(uint64_t a, uint32_t b)
         }
     }
     return (uint32_t)q;
+}
+
+//exp(-a) в Q16 для a = 0..4 (a задано в Q16). Без libm: ряд Тейлора
+//на a/16 (сходимость за несколько членов) + 4 квадратирования —
+//(e^(-a/16))^16. 64-битное умножение — расширение 32x32, GCC на i386
+//делает его инлайном без libgcc.
+static uint32_t exp_neg_q16(uint32_t a_q16)
+{
+    uint32_t x    = a_q16 >> 4;          //a/16: при a <= 4 получаем x <= 0.25
+    uint32_t num  = 1u << 16;            //числитель члена ряда: x^i в Q16
+    uint32_t fact = 1;                   //i!
+    uint32_t term, sum = 1u << 16;
+    int      i, neg = 1;                 //первый вычитаемый член (-x)
+    for (i = 1; i <= 7; i++)
+    {
+        num  = (uint32_t)(((uint64_t)num * x) >> 16);
+        fact *= (uint32_t)i;
+        term = num / fact;
+        sum  = neg ? sum - term : sum + term;
+        neg  ^= 1;
+    }
+    for (i = 0; i < 4; i++)
+        sum = (uint32_t)(((uint64_t)sum * sum) >> 16);   //в 16-ю степень
+    return sum;
 }
 
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi)
@@ -328,10 +377,28 @@ typedef struct
     int8_t         finetune;    //-8..+7
 } mod_inst_t;
 
+//«Призрачный» голос: копия состояния канала на момент перезапуска сэмпла.
+//Дорисывается поверх нового голоса, затухая за ~2 мс — crossfade гасит
+//щелчок обрыва старого сэмпла (иначе скачок сэмпл*громкость дает щелчок).
+typedef struct
+{
+    const uint8_t *data;
+    uint32_t       len, loop_start, loop_len;
+    uint8_t        loop_type;
+    int8_t         dir;
+    int32_t        pos;                 //замороженная позиция старого голоса
+    uint32_t       frac;
+    uint32_t       inc_int, inc_frac;   //шаг старого голоса (со старым периодом)
+    uint32_t       vol;                 //громкость Q8, линейно едет к нулю
+    uint32_t       panL, panR;
+} mod_ghost_t;
+
 typedef struct
 {
     //голос
     uint8_t        playing;
+    uint8_t        dying;               //хвост: сэмпл кончился/трек завершен —
+                                        //держим байт и затухаем, не обрываем
     const uint8_t *data;
     uint32_t       len, loop_start, loop_len;
     uint8_t        loop_type;
@@ -353,9 +420,14 @@ typedef struct
     //громкость
     uint32_t       vol;                //базовая, 0..64
     uint32_t       mixvol;             //с тремоло, 0..64 — то, что едет в микшер
+    uint32_t       rvol;               //рабочая громкость Q8 (0..64<<8): рампой
+                                        //едет к mixvol<<8 — громкостные скачки
+                                        //становятся ~2 мс слайдами (антиклик)
     uint32_t       vol_up, vol_down;   //слайд Axy/5xy/6xy за тик
     uint32_t       panL, panR;         //0..256 (panR = панорама, panL = 256-panR)
     int8_t         inst_ft;            //финтюн активного сэмпла (-8..+7)
+    mod_ghost_t    ghost;              //затухающий старый голос при перезапуске
+    uint8_t        ghost_on;
     //одноразовое на строку / события
     uint32_t       loop_row, loop_count;   //E6x
     uint32_t       retrig_speed;           //E9x (0 = нет)
@@ -399,10 +471,29 @@ static uint8_t  loop_active;          //петля E6 активна: строк
 static uint32_t row_delay;            //EEx: сколько раз повторить строку
 static uint8_t  row_repeat;           //строка повторяется — ноты не трогаем
 static uint8_t  song_ended;
+static uint8_t  song_fading;          //конец трека: каналы переводятся в затухание
 
 static uint32_t out_rate = 44100;     //фактическая частота драйвера
 static uint32_t out_ch = 2;
 static uint32_t master_q8 = 256;      //общая громкость Q8 (256 = 1.0)
+
+//Антиклик: рампа громкости. Длина ~2 мс (минимум 24 кадра — на низких
+//частотах меньше было бы ступенчато), шаг подгоняется под шкалу 64<<8.
+static uint32_t ramp_frames;
+static uint32_t ramp_step;
+
+//Фильтр Amiga (см. шапку): статический RC ~4.9 кГц + LED-каскад ~3.3 кГц.
+//flt_master — общий выключатель (клавиша F, -nofilter); flt_led — LED
+//(E0x: E00 = вкл, E01 = выкл, прочие к выкл). Состояния 3 звеньев на каждый
+//выходной канал ([0..2] L, [3..5] R) считаются всегда — переключение без
+//щелчка, что бы ни происходило со включателями.
+#define FLT_W_STATIC 30788u            //2*pi*4900 — срез статического RC
+#define FLT_W_LED    31969u            //2*pi*5088 = 2*pi*(3275/0.6436)
+static uint32_t flt_master = 1;
+static uint32_t flt_led    = 1;
+static uint32_t flt_k_static_q8;
+static uint32_t flt_k_led_q8;
+static int32_t  flt_s[6];
 
 static uint8_t  opt_loop, opt_info, opt_noviz, opt_recursive, paused;
 static uint8_t  quit_req;             //ESC/Q/Ctrl+C — закончить весь плейлист
@@ -779,6 +870,34 @@ static void chan_set_vol(mod_chan_t *c, uint32_t v)
     update_mixvol(c);
 }
 
+//«Призрак»: сохранить старый голос перед перезапуском, если он был слышен.
+//Затухает в микшере за ramp_frames кадров; тихий канал (rvol == 0) не
+//щелкает, призрак ему не нужен.
+static void spawn_ghost(mod_chan_t *c)
+{
+    mod_ghost_t *g;
+
+    if (!c->data) return;
+    if (!c->playing && !c->dying) return;
+    if (!c->rvol) return;
+
+    g           = &c->ghost;
+    g->data     = c->data;
+    g->len      = c->len;
+    g->loop_start = c->loop_start;
+    g->loop_len   = c->loop_len;
+    g->loop_type  = c->loop_type;
+    g->dir      = c->dir;
+    g->pos      = c->pos;
+    g->frac     = c->frac;
+    g->inc_int  = c->inc_int;
+    g->inc_frac = c->inc_frac;
+    g->vol      = c->rvol;
+    g->panL     = c->panL;
+    g->panR     = c->panR;
+    c->ghost_on = 1;
+}
+
 //Подставить данные сэмпла (без перезапуска позиции — для 3xx)
 static void set_instrument(mod_chan_t *c, uint32_t smpnum)
 {
@@ -798,22 +917,28 @@ static void set_instrument(mod_chan_t *c, uint32_t smpnum)
 static void start_sample(mod_chan_t *c, uint32_t smpnum, uint32_t offset)
 {
     set_instrument(c, smpnum);
-    c->dir = 1;
-    c->frac = 0;
-    c->pos = (int32_t)offset;
+    c->dying = 0;
+    c->rvol  = 0;          //мягкая атака: громкость въезжает рампой (антиклик)
+    c->dir   = 1;
+    c->frac  = 0;
+    c->pos   = (int32_t)offset;
     if (c->len == 0 || offset >= c->len) { c->playing = 0; return; }
     c->playing = 1;
 }
 
 //Новая нота (или ре-триггер тем же инструментом).
-//smpnum 0 = остаётся прежний.
+//smpnum 0 = остаётся прежний (и тогда перезапуска сэмпла нет — призрак не нужен)
 static void trigger(mod_chan_t *c, uint32_t smpnum, int32_t period, uint32_t offset)
 {
     c->period = period;
     c->target_period = 0;
     c->vib_pos = 0;
     c->tre_pos = 0;
-    if (smpnum) start_sample(c, smpnum, offset);
+    if (smpnum)
+    {
+        spawn_ghost(c);
+        start_sample(c, smpnum, offset);
+    }
     update_inc(c);
 }
 
@@ -934,6 +1059,9 @@ static void process_cell(uint32_t ch)
         case 0xE:  //E-семейство
             switch (hi)
             {
+                case 0x0:  //фильтр (LED): E00 — включен, E01 и прочие — выключен
+                    flt_led = lo ? 0u : 1u;
+                    break;
                 case 0x1:  //fine portamento up (мгновенно, раз в строку)
                     c->period = clampi(c->period - (int32_t)lo,
                                        (int32_t)PT_PERIOD_MIN, (int32_t)PT_PERIOD_MAX);
@@ -1006,7 +1134,7 @@ static void process_cell(uint32_t ch)
                 case 0xE:  //pattern delay: повторить строку lo раз
                     if (lo) row_delay = lo;
                     break;
-                default:   //0x0 filter, 0x8, 0xF — игнорируем
+                default:   //0x8, 0xF — игнорируем
                     break;
             }
             break;
@@ -1099,11 +1227,16 @@ static void apply_tick(uint32_t ch)
         c->cut_tick = -1;
     }
 
-    //retrigger (E9x)
+    //retrigger (E9x): перезапуск с crossfade и мягкой атакой
     if (c->retrig_speed && tick_in_row &&
         tick_in_row % c->retrig_speed == 0)
     {
-        if (c->playing && c->len) { c->pos = 0; c->frac = 0; c->dir = 1; }
+        if (c->playing && c->len)
+        {
+            spawn_ghost(c);
+            c->pos = 0; c->frac = 0; c->dir = 1;
+            c->rvol = 0;
+        }
     }
 
     //portamento up/down (1xx/2xx)
@@ -1228,6 +1361,36 @@ static void mod_tick(void)
 
 //  Микшер
 
+//Одно RC-звено фильтра: y += (x - y) * k, k в Q8. Состояние звена
+//обновляется всегда, независимо от включателей — переключение фильтра
+//в любой момент без щелчка.
+static int32_t flt_stage(int32_t x, int32_t *st, uint32_t k_q8)
+{
+    *st += ((x - *st) * (int32_t)k_q8) >> 8;
+    return *st;
+}
+
+//Цепочка фильтра одного выходного канала (3 состояния: static, led1, led2).
+//master выкл — сигнал как есть; master вкл — статический RC ~4.9 кГц плюс
+//(если LED горит) два звена с суммарным срезом ~3.3 кГц.
+static int32_t flt_process(int32_t x, int32_t *st)
+{
+    int32_t s = flt_stage(x, &st[0], flt_k_static_q8);
+    int32_t l = flt_stage(s, &st[1], flt_k_led_q8);
+    l = flt_stage(l, &st[2], flt_k_led_q8);
+    if (!flt_master) return x;
+    return flt_led ? l : s;
+}
+
+//Коэффициент RC-звена для среза, заданного w = 2*pi*fc (Q8):
+//k = 1 - exp(-w/fs). Одно 64/32-деление и ряд на настройку.
+static uint32_t flt_coeff_q8(uint32_t w)
+{
+    uint32_t a_q16 = udiv64((uint64_t)w << 16, out_rate);
+    uint32_t k_q16 = 65536u - exp_neg_q16(a_q16);
+    return (k_q16 + 128u) >> 8;
+}
+
 //Генерация frames кадров в out (чередование out_ch каналов S16_LE)
 static uint32_t mix_frames(int16_t *out, uint32_t frames)
 {
@@ -1235,6 +1398,19 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
     for (f = 0; f < frames; f++)
     {
         int32_t accL = 0, accR = 0;
+
+        if (song_ended && !song_fading)
+        {
+            //Конец трека (естественный или смена по клавише): каналы
+            //переводим в затухание — трек уходит плавно, а не обрывом
+            song_fading = 1;
+            for (ch = 0; ch < song.n_ch; ch++)
+                if (chan[ch].playing)
+                {
+                    chan[ch].playing = 0;
+                    chan[ch].dying = 1;
+                }
+        }
 
         if (!song_ended)
         {
@@ -1249,70 +1425,157 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
         for (ch = 0; ch < song.n_ch; ch++)
         {
             mod_chan_t *c = &chan[ch];
-            int32_t s, cv;
             uint32_t fr;
-            if (!c->playing || !c->data || !c->mixvol) continue;
 
-            s  = (int8_t)c->data[c->pos];
-            cv = s * (int32_t)c->mixvol;
-            accL += (cv * (int32_t)c->panL) >> 8;
-            accR += (cv * (int32_t)c->panR) >> 8;
+            //---- призрак: старый голос затухает поверх нового (crossfade) ----
+            if (c->ghost_on)
+            {
+                mod_ghost_t *g = &c->ghost;
+                int32_t s = (int8_t)g->data[g->pos];
+                int32_t cv = s * (int32_t)g->vol;
+                accL += (cv * (int32_t)g->panL) >> 16;
+                accR += (cv * (int32_t)g->panR) >> 16;
 
-            //Визуализация: Пик канала за интервал (|s| * громкость <= 8192);
-            //Шкала 4096 - Типичный уровень |s|*vol ~ 1500..3000 -> 15..30 из 40
+                //Шаг позиции старого голоса (циклы — те же)
+                fr = g->frac + g->inc_frac;
+                g->pos += (int32_t)g->inc_int + (int32_t)(fr >> 16);
+                g->frac = fr & 0xFFFFu;
+                if (g->loop_len)
+                {
+                    int32_t ls = (int32_t)g->loop_start;
+                    int32_t le = (int32_t)(g->loop_start + g->loop_len);
+                    if (g->pos >= le)
+                        g->pos = ls + ((g->pos - ls) % (int32_t)g->loop_len);
+                }
+                else if (g->pos >= (int32_t)g->len)
+                    g->pos = (int32_t)g->len - 1;   //держим байт до конца затухания
+
+                if (g->vol > ramp_step) g->vol -= ramp_step;
+                else { g->vol = 0; c->ghost_on = 0; }
+            }
+
+            //---- рампа громкости: рабочий уровень едет к цели ----
+            //Шаг ограничен расстоянием до цели — без underflow на беззнаковом
+            //(rvol - ramp_step при малом rvol обернулся бы в ~4e9 и канал
+            //«затухал» бы вечно с инвертированной громкостью)
+            {
+                uint32_t tv = c->playing ? ((uint32_t)c->mixvol << 8) : 0u;
+                if (c->rvol < tv)
+                {
+                    uint32_t d = tv - c->rvol;
+                    c->rvol += (d < ramp_step) ? d : ramp_step;
+                }
+                else if (c->rvol > tv)
+                {
+                    uint32_t d = c->rvol - tv;
+                    c->rvol -= (d < ramp_step) ? d : ramp_step;
+                }
+            }
+
+            //---- основной голос ----
+            if (c->playing && c->data)
+            {
+                if (c->rvol)
+                {
+                    int32_t s = (int8_t)c->data[c->pos];
+                    int32_t cv = s * (int32_t)c->rvol;
+                    accL += (cv * (int32_t)c->panL) >> 16;
+                    accR += (cv * (int32_t)c->panR) >> 16;
+
+                    //Визуализация: Пик канала за интервал (|s| * громкость <= 8192);
+                    //Шкала 4096 - Типичный уровень |s|*vol ~ 1500..3000 -> 15..30 из 40
+                    if (viz_on)
+                    {
+                        int32_t a = (s < 0 ? -s : s) * (int32_t)(c->rvol >> 8);
+                        if ((uint32_t)a > viz_peak[ch]) viz_peak[ch] = (uint32_t)a;
+                    }
+                }
+
+                //Шаг позиции — всегда, даже при нулевой громкости:
+                //молчащий канал в PT продолжает играть, и возврат громкости
+                //слайдом должен подхватить сэмпл с актуальной позиции
+                fr = c->frac + c->inc_frac;
+                c->pos += (int32_t)c->inc_int + (int32_t)(fr >> 16);
+                c->frac = fr & 0xFFFFu;
+
+                //Циклы
+                if (c->loop_len)
+                {
+                    int32_t ls = (int32_t)c->loop_start;
+                    int32_t le = (int32_t)(c->loop_start + c->loop_len);
+                    if (c->loop_type == 2)
+                    {
+                        if (c->dir > 0 && c->pos >= le) { c->pos = le - 1; c->dir = -1; }
+                        else if (c->dir < 0 && c->pos <= ls) { c->pos = ls; c->dir = 1; }
+                    }
+                    else if (c->pos >= le)
+                        c->pos = ls + ((c->pos - ls) % (int32_t)c->loop_len);
+                }
+                else if (c->pos >= (int32_t)c->len)
+                {
+                    //Конец нецикличного сэмпла: не обрываем, а держим последний
+                    //байт и затухаем рампой (обрыв звучал бы щелчком)
+                    c->pos = (int32_t)c->len - 1;
+                    c->playing = 0;
+                    c->dying = 1;
+                }
+            }
+            else if (c->dying && c->rvol && c->data)
+            {
+                //Затухающий хвост: держим байт, громкость едет к нулю
+                int32_t s = (int8_t)c->data[c->pos];
+                int32_t cv = s * (int32_t)c->rvol;
+                accL += (cv * (int32_t)c->panL) >> 16;
+                accR += (cv * (int32_t)c->panR) >> 16;
+            }
+            else if (c->dying && !c->rvol)
+            {
+                c->dying = 0;               //хвост отзвучал — канал свободен
+            }
+        }
+
+        //Вывод: Мастер-громкость, фильтр Amiga и зажим S16.
+        //Визуализация (кольцо моно-суммы, осциллограф + спектр) берется
+        //из сигнала после фильтра — показываем то, что слышно
+        {
+            int32_t oL, oR;
+
+            if (out_ch == 2)
+            {
+                int32_t L = (accL * (int32_t)master_q8) >> 8;
+                int32_t R = (accR * (int32_t)master_q8) >> 8;
+                L = clampi(L, -32768, 32767);
+                R = clampi(R, -32768, 32767);
+                oL = flt_process(L, &flt_s[0]);
+                oR = flt_process(R, &flt_s[3]);
+            }
+            else
+            {
+                int32_t M = ((accL + accR) * (int32_t)master_q8) >> 8;
+                M = clampi(M, -32768, 32767);
+                oL = oR = flt_process(M, &flt_s[0]);
+            }
+
             if (viz_on)
             {
-                int32_t a = (s < 0 ? -s : s) * (int32_t)c->mixvol;
-                if ((uint32_t)a > viz_peak[ch]) viz_peak[ch] = (uint32_t)a;
+                int32_t mv = (oL + oR) >> 6;
+                if (mv > 32767) mv = 32767;
+                else if (mv < -32768) mv = -32768;
+                viz_buf[viz_buf_head & (VIZ_BUF_N - 1u)] = (int16_t)mv;
+                viz_buf_head++;
             }
 
-            //Шаг позиции
-            fr = c->frac + c->inc_frac;
-            c->pos += (int32_t)c->inc_int + (int32_t)(fr >> 16);
-            c->frac = fr & 0xFFFFu;
-
-            //Циклы
-            if (c->loop_len)
+            if (out_ch == 2)
             {
-                int32_t ls = (int32_t)c->loop_start;
-                int32_t le = (int32_t)(c->loop_start + c->loop_len);
-                if (c->loop_type == 2)
-                {
-                    if (c->dir > 0 && c->pos >= le) { c->pos = le - 1; c->dir = -1; }
-                    else if (c->dir < 0 && c->pos <= ls) { c->pos = ls; c->dir = 1; }
-                }
-                else if (c->pos >= le)
-                    c->pos = ls + ((c->pos - ls) % (int32_t)c->loop_len);
+                out[0] = (int16_t)oL;
+                out[1] = (int16_t)oR;
+                out += 2;
             }
-            else if (c->pos >= (int32_t)c->len)
-                c->playing = 0;
-        }
-
-        //Визуализация: Моно-сумма в кольцо (осциллограф + спектр) >>6: полный канал дает +-128,
-        //типичная музыка 20..60 — удобно для фиксированного порога осциллографа
-        if (viz_on)
-        {
-            int32_t mv = (accL + accR) >> 6;
-            if (mv > 32767) mv = 32767;
-            else if (mv < -32768) mv = -32768;
-            viz_buf[viz_buf_head & (VIZ_BUF_N - 1u)] = (int16_t)mv;
-            viz_buf_head++;
-        }
-
-        //Вывод: Мастер-громкость и зажим S16
-        if (out_ch == 2)
-        {
-            int32_t L = (accL * (int32_t)master_q8) >> 8;
-            int32_t R = (accR * (int32_t)master_q8) >> 8;
-            out[0] = (int16_t)clampi(L, -32768, 32767);
-            out[1] = (int16_t)clampi(R, -32768, 32767);
-            out += 2;
-        }
-        else
-        {
-            int32_t M = ((accL + accR) * (int32_t)master_q8) >> 8;
-            out[0] = (int16_t)clampi(M, -32768, 32767);
-            out += 1;
+            else
+            {
+                out[0] = (int16_t)oL;
+                out += 1;
+            }
         }
     }
     return frames;
@@ -2162,6 +2425,15 @@ static void player_init(void)
     frames_per_tick = (out_rate * 5u + tempo) / (tempo * 2u);  //rate*5/(BPM*2)
     if (!frames_per_tick) frames_per_tick = 1;
 
+    //Рампа громкости (антиклик): ~2 мс, минимум 24 кадра
+    ramp_frames = out_rate / 500u;
+    if (ramp_frames < 24u) ramp_frames = 24u;
+    ramp_step = (16384u + ramp_frames - 1u) / ramp_frames;
+
+    //Коэффициенты RC-звеньев фильтра: k = 1 - exp(-2*pi*fc/fs), Q8
+    flt_k_static_q8 = flt_coeff_q8(FLT_W_STATIC);
+    flt_k_led_q8    = flt_coeff_q8(FLT_W_LED);
+
     for (i = 0; i < song.n_ch; i++)
     {
         mod_chan_t *c = &chan[i];
@@ -2194,6 +2466,7 @@ static void player_init(void)
     row_delay = 0;
     row_repeat = 0;
     song_ended = 0;
+    song_fading = 0;
 }
 
 
@@ -2368,6 +2641,12 @@ static void core_poll_keys(void)
             if (viz_on) viz_msg_set(opt_loop ? "Цикл вкл" : "Цикл выкл");
             else tprintf("modplay: Цикл %s\n", opt_loop ? "Вкл" : "Выкл");
             break;
+        case 'f':
+        case 'F':
+            flt_master = flt_master ? 0u : 1u;
+            if (viz_on) viz_msg_set(flt_master ? "Фильтр вкл" : "Фильтр выкл");
+            else tprintf("modplay: Фильтр %s\n", flt_master ? "Вкл" : "Выкл");
+            break;
         case '-':
         case '_':
             if (master_q8 > 64) master_q8 -= 32;
@@ -2513,6 +2792,8 @@ static void print_help(void)
 "  -info       показать информацию о модуле и выйти\n"
 "  -vol N      громкость 25..200 (по умолчанию 100)\n"
 "  -rate N     частота вывода 8000..48000 (по умолчанию 44100)\n"
+"  -nofilter   выключить фильтр Amiga (по умолчанию включен; F в игре\n"
+"              переключает, E0x в модуле управляет LED-каскадом)\n"
 "  -wav FILE   (host-сборка) писать вывод в WAV-файл FILE\n"
 "  -fast       (host-сборка) рендер без выдерживания реального времени\n"
 "  --help, -h  эта справка\n"
@@ -2526,7 +2807,8 @@ static void print_help(void)
 "\n"
 "клавиши:\n"
 "  ESC / Q / Ctrl+C  выход        SPACE / P  пауза\n"
-"  L   цикл трека                 + / -      громкость\n"
+"  L   цикл трека                 F          фильтр Amiga\n"
+"  + / -      громкость\n"
 "  [   предыдущий трек            ]          следующий трек\n"
 "  (стрелки и Enter - только при включенной визуализации)\n");
 }
@@ -2534,7 +2816,7 @@ static void print_help(void)
 static void print_usage_short(void)
 {
     tprintf("Использование: modplay [-noviz] [-r] [-loop] [-info] [-vol N] [-rate N]"
-            " [-wav FILE] [--help] file.mod | dir ...\n");
+            " [-nofilter] [-wav FILE] [--help] file.mod | dir ...\n");
 }
 
 //  Точка входа (main() платформенного модуля вызывает mp_main)
@@ -2560,6 +2842,7 @@ int mp_main(int argc, char *argv[])
         else if (s_eq(a, "-loop") || s_eq(a, "-l")) opt_loop = 1;
         else if (s_eq(a, "-info")) opt_info = 1;
         else if (s_eq(a, "-noviz")) opt_noviz = 1;
+        else if (s_eq(a, "-nofilter")) flt_master = 0;
         else if (s_eq(a, "-r")) opt_recursive = 1;
         else if (s_eq(a, "-fast")) mp_audio_set_fast();
         else if (s_eq(a, "-wav") && i + 1 < argc) opt_wav_path = argv[++i];

@@ -119,6 +119,7 @@ int mp_read_key(void)
         case 0x10: return 'q';                  //Q
         case 0x19: return 'p';                  //P
         case 0x26: return 'l';                  //L
+        case 0x21: return 'f';                  //F — фильтр Amiga
         case 0x0C: return '-';                  //-_ (основной ряд)
         case 0x0D: return '+';                  //=+ (основной ряд)
         case 0x1A: return '[';                  //[
