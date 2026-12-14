@@ -53,6 +53,13 @@
 //   BIOS оставил линк выключенным (GLOB_STA=8700000, кейс CF-18);
 //   (2) SHUT-тоггл без сброса кодека.
 //
+//5) STAC9750/51 (CF-18) — кодек БЕЗ VRA, фиксированный 48 кГц: DMA на 48 кГц
+//   стерео идет и играет (beep), но попытка SET_PARAMS(44100) честно
+//   отклоняется (DRV_ERR_UNSUPPORTED). Поэтому бит EACS.VRA проверяется
+//   пробой записи рег. 2C (AC97_RATE_PROBE, как snd_ac97_determine_rates
+//   в Linux), а Ring 3-клиенты обязаны откатываться на фактическую
+//   частоту из ctl->rate (sine, modplay — делают; beep — просит 48 кГц сразу)
+//
 //Справочная литература: Linux intel8x0, FreeBSD snd_ich, эмуляция QEMU;
 //код писан с оглядкой на Intel ICHx datasheet и AC'97 2.x spec найденные в интернетах.
 //
@@ -181,6 +188,11 @@
 #define AC97_DEFAULT_RATE          48000
 #define AC97_MIN_RATE              8000
 #define AC97_MAX_RATE              48000
+//Проба записываемости DAC-частоты: 8192 Гц. Значение вне штатного ряда
+//(кодек без VRA всегда отвечает на чтение своим дефолтом 0xBB80 = 48000),
+//но внутри допустимого диапазона AC'97, поэтому VRA-кодек его честно
+//запомнит и вернет при чтении (так же пробует Linux snd_ac97_determine_rates)
+#define AC97_RATE_PROBE            0x2000
 //Сколько итераций ждать GS_S0CR после каждой схемы cold reset (одна
 //итерация ~ 1 мкс: io_delay = 8 чтений POST-порта).
 //Реальному кодеку нужно до сотен мс на самотест (FreeBSD snd_ich ждет 600 мс один раз;
@@ -717,12 +729,26 @@ static void ac97_hw_init(void)
     codec_write(AC97_REG_MASTER_VOL,  0x0000);
     codec_write(AC97_REG_PCM_OUT_VOL, 0x0000);
 
-    //7. Variable rate: если поддерживается — включаем VRA и ставим 48 кГц
+    //7. Variable rate: если поддерживается — включаем VRA и ставим 48 кГц.
+    //Биту EACS.VRA верим не на слово, а проверяем делом: часть SigmaTel
+    //(STAC9708/11 и родня) бит VRA выставляет, а частоту не меняет; младшие
+    //STAC97xx (в т.ч. STAC9750/51 — CF-18) VRA не имеют вовсе и фиксированы
+    //на 48 кГц. Проба записываемости рег. 2C: если пробное значение не
+    //читается обратно — st.vra=0, и SND_UOP_SET_PARAMS будет честно
+    //отклонять чужую частоту (DRV_ERR_UNSUPPORTED); Ring 3 в этом случае
+    //берет фактическую из ctl->rate (так уже делают beep и modplay)
     uint16_t eacs = codec_read(AC97_REG_EACS);
     st.vra = (eacs & EACS_VRA) ? 1 : 0;
     if (st.vra)
     {
         codec_write(AC97_REG_EACS, eacs | EACS_VRA);
+        codec_write(AC97_REG_DAC_RATE, AC97_RATE_PROBE);
+        if (codec_read(AC97_REG_DAC_RATE) != AC97_RATE_PROBE)
+        {
+            //разово перепробуем: чтение NAM могло попасть на занятый линк
+            codec_write(AC97_REG_DAC_RATE, AC97_RATE_PROBE);
+            if (codec_read(AC97_REG_DAC_RATE) != AC97_RATE_PROBE) st.vra = 0;
+        }
         codec_write(AC97_REG_DAC_RATE, AC97_DEFAULT_RATE);
     }
     st.rate = AC97_DEFAULT_RATE;

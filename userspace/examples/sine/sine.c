@@ -24,6 +24,9 @@
 //     мертвые комбинации драйвер сам отклоняет через SND_ERR_BADFORMAT после верификации
 //     старта (по IRQ-статусу DSP и движению счетчика 8237), так что попытка либо играет,
 //     либо быстро пропускается.
+//Если драйвер отклоняет частоту (кодек без VRA — SigmaTel STAC9750/51 на CF-18
+//фиксирован на 48 кГц), попытка откатывается на фактическую частоту драйвера
+//(ctl->rate), и только потом уже генерируется и играется.
 //
 //Ожидание места в кольце и хвоста потока — с контролем застила:
 //Если hw_pos не двигается ~1.5 с при непустом потоке, попытка считается неудавшейся
@@ -88,14 +91,23 @@ static int wait_space(uint32_t bytes, uint32_t *last_hw, uint32_t *stall,
     }
 }
 
-//Ожидание доигрывания хвоста: 0 — всё сыграно, -1 — застил
+//Ожидание доигрывания хвоста: 0 — всё сыграно, -1 — застил.
+//Критерий — граница последнего ПОЛНОГО буфера (тот же, что в audio_drain):
+//DMA у AC'97 двигается буферами (hw_pos = armed_bufs * buf_bytes, когда DMA
+//доиграл до LVI), хвост потока короче буфера железо не возьмет никогда.
+//Прежний критерий "hw_pos >= sw_pos" на невыровненном на буфер хвосте был
+//недостижим, и попытка упиралась в 1.5 с таймаут с вердиктом "застряло",
+//хотя звук уже был сыгран целиком (кейс CF-18 и QEMU; beep не спотыкался
+//только потому, что заранее округлял длину потока до целых буферов)
 static int wait_drain(uint32_t *last_hw, uint32_t *stall)
 {
+    snd_uctl_t *cc = audio_ctl();
+    uint32_t target = (cc->sw_pos / cc->buf_bytes) * cc->buf_bytes;
     uint32_t last_progress = get_ticks();
     for (;;)
     {
         snd_uctl_t *c = audio_ctl();
-        if (c->hw_pos >= c->sw_pos) return 0;
+        if (c->hw_pos >= target) return 0;
         uint32_t now = get_ticks();
         if (c->state != SND_UST_RUNNING) return -1;
         if (c->hw_pos != *last_hw)
@@ -175,18 +187,32 @@ static uint32_t gen_s8(int8_t *out, uint32_t frames, uint32_t *phase,
 static int run_stream(uint32_t rate, uint32_t channels, uint32_t format)
 {
     uint32_t fb = frame_bytes(channels, format);
-    uint32_t step  = PHASE_STEP(rate);
-    uint32_t phase = 0;
-    uint32_t total = rate * fb * SECONDS;
+    uint32_t step, total, preload, phase = 0;
     uint32_t done  = 0;
-    uint32_t preload = audio_ctl()->buf_bytes * 4;
     uint32_t last_hw = 0, stall = 0;
     int started = 0;
     //Размер стека возьмем по самому большому чанку:
     //Стерео S16 = GEN_FRAMES * 4 байта (кадр = 2 канала x 2 байта)
     static uint8_t gen_buf[GEN_FRAMES * 4];
 
-    if (audio_configure(rate, channels, format) != 0) return -1;
+    if (audio_configure(rate, channels, format) != 0)
+    {
+        //Кодеки без VRA честно отклоняют чужую частоту (DRV_ERR_UNSUPPORTED):
+        //SigmaTel STAC9750/51 на CF-18 фиксирован на 48 кГц, и попытка
+        //configure(44100) там отказывает мгновенно, еще до DMA.
+        //Откатываемся на фактическую частоту драйвера (ctl->rate) —
+        //шаг фазы PHASE_STEP обязан считаться уже от фактической,
+        //иначе тон уплывет (440 Гц превратится в ~478)
+        uint32_t fixed = audio_ctl()->rate;
+        if (!fixed || fixed == rate) return -1;
+        if (audio_configure(fixed, channels, format) != 0) return -1;
+        rate = fixed;
+    }
+    //После configure: частота известна точно, геометрия кольца (buf_bytes)
+    //соответствует новому формату (моно-буферы вдвое короче стерео)
+    step    = PHASE_STEP(rate);
+    total   = rate * fb * SECONDS;
+    preload = audio_ctl()->buf_bytes * 4;
 
     printf("sine: %d Гц, %d каналов, %s -> проигрывание\n",
            rate, channels, format == SND_FMT_S16_LE ? "S16_LE" : "S8");

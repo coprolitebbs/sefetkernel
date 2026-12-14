@@ -229,10 +229,22 @@ int mp_audio_init(void)
 
 int mp_audio_configure(uint32_t rate, mp_audio_fmt_t *out)
 {
-    //стерео, при отказе — моно
+    //стерео, при отказе — моно; при отказе в частоте — фактическая частота
+    //драйвера (ctl->rate): кодеки без VRA честно отклоняют чужую частоту
+    //(SigmaTel STAC9750/51 на CF-18 фиксирован на 48 кГц, и configure(44100)
+    //там отказывает мгновенно, еще до DMA). Модуль рендерится на частоте
+    //кодека — вся временная арифметика плеера берется из out->rate
     if (audio_configure(rate, 2, SND_FMT_S16_LE) == 0) out->channels = 2;
     else if (audio_configure(rate, 1, SND_FMT_S16_LE) == 0) out->channels = 1;
-    else return -1;
+    else
+    {
+        uint32_t fixed = audio_ctl() ? audio_ctl()->rate : 0;
+        if (!fixed || fixed == rate) return -1;
+        if (audio_configure(fixed, 2, SND_FMT_S16_LE) == 0) out->channels = 2;
+        else if (audio_configure(fixed, 1, SND_FMT_S16_LE) == 0) out->channels = 1;
+        else return -1;
+        rate = fixed;
+    }
 
     g_ctl = audio_ctl();
     out->rate = (g_ctl && g_ctl->rate) ? g_ctl->rate : rate;
