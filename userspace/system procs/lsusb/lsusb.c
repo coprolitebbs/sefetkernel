@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -90,11 +90,11 @@ static void print_list(int n)
         u_usb_dev_t d;
         if (u_usb_get_dev(i, &d) != 0)
         {
-            printf("usbscan: idx %d unavailable\n", i);
+            printf("usbscan: idx %d недоступен\n", i);
             continue;
         }
 
-        printf("Bus 000 Device ");
+        printf("Шина 000 Устройство ");
         print_dec3(i + 1);
         printf(": ID ");
         print_hex4(d.vid);
@@ -109,9 +109,9 @@ static void print_list(int n)
         }
 
         if (d.product[0]) printf(" %s", d.product);
-        printf(" (class ");
+        printf(" (класс ");
         print_hex2(d.dev_class);
-        printf(", port %d)", d.port);
+        printf(", порт %d)", d.port);
 
         if (d.serial[0]) printf(" sn:%s", d.serial);
         if (d.block_id != 0xFFFFFFFF) printf(" [usb%d]", d.block_id);
@@ -119,7 +119,7 @@ static void print_list(int n)
         printf("\n");
     }
 
-    printf("\n%d device%s found.\n", n, (n == 1) ? "" : "s");
+    printf("\n%d устройств найдено.\n", n);
 }
 
 int main(int argc, char *argv[])
@@ -134,7 +134,7 @@ int main(int argc, char *argv[])
         }
         else
         {
-            printf("usage: usbscan [-update]\n");
+            printf("Использование: usbscan [-update]\n");
             printf("  usbscan         показать USB-устройства из реестра ядра\n");
             printf("  usbscan -update пересмотреть порты контроллеров (вставлено/\n");
             printf("                вынуто) и показать свежий список\n");
@@ -147,12 +147,12 @@ int main(int argc, char *argv[])
         int n = u_usb_count();
         if (n < 0)
         {
-            printf("usbscan: kernel returned error\n");
+            printf("usbscan: Ядро вернуло ошибку\n");
             return 1;
         }
         if (n == 0)
         {
-            printf("usbscan: no USB devices registered\n");
+            printf("usbscan: Не найдено USB-устройств\n");
             return 0;
         }
         print_list(n);
@@ -163,13 +163,13 @@ int main(int argc, char *argv[])
 
     int n0 = take_snapshot(snap_before, USB_REGISTRY_MAX);
 
-    printf("usbscan: rescanning USB ports...\n");
+    printf("usbscan: Сканирование USB-портов...\n");
 
     int n = u_usb_rescan();
     if (n < 0)
     {
-        printf("usbscan: rescan failed (%d)\n", n);
-        printf("  (-1: USB driver not loaded, other: enumeration error)\n");
+        printf("usbscan: Сканирование провалилось (%d)\n", n);
+        printf("  (-1: USB-драйвер не загружен, или ошибка энумерации)\n");
         return 1;
     }
 
@@ -186,7 +186,7 @@ int main(int argc, char *argv[])
             print_hex4(snap_after[i].vid);
             printf(":");
             print_hex4(snap_after[i].pid);
-            printf(" new device on port %d (class ",
+            printf(" новое устройство на порту %d (class ",
                    snap_after[i].port);
             print_hex2(snap_after[i].dev_class);
             printf(")\n");
@@ -201,19 +201,19 @@ int main(int argc, char *argv[])
             print_hex4(snap_before[i].vid);
             printf(":");
             print_hex4(snap_before[i].pid);
-            printf(" device removed from port %d\n", snap_before[i].port);
+            printf(" устройство удалено с порта %d\n", snap_before[i].port);
             removed++;
         }
     }
 
     if (added || removed)
-        printf("usbscan: rescan done: +%d -%d\n", added, removed);
+        printf("usbscan: Сканирование завершено: +%d -%d\n", added, removed);
     else
-        printf("usbscan: rescan done: no changes\n");
+        printf("usbscan: Сканирование завершено: Нет изменений\n");
 
     if (n1 == 0)
     {
-        printf("usbscan: no USB devices registered\n");
+        printf("usbscan: Не найдено USB-устройств\n");
         return 0;
     }
 

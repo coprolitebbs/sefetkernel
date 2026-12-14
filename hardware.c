@@ -20,6 +20,8 @@
 #include "include-kernel/comdebug.h"
 #include "include-kernel/pmm.h"
 #include "include-kernel/lib.h"
+#include "include-kernel/isr.h"
+#include "include-kernel/kconsole.h"
 
 //Глобальные переменные, заполняются один раз
 static uint32_t *SMI_CMD;
@@ -569,3 +571,75 @@ int pci_scan_all(void)
     return g_pci_devs_count;
 }
 
+
+
+
+
+void kernel_halt_all(void)
+{
+    kernel_schedule_lock = 1;
+    kprintf("\n=== SEFET Operating System ===\n");
+    kprintf("Initiating structural system shutdown sequences...\n");
+    kprintf("All VFS partitions unmounted safely.\n");
+
+    acpi_poweroff();
+
+    //Прямой выстрел в фиксированные ACPI порты QEMU / Bochs / VirtualBox
+    outw(0x604, 0x2000);  // QEMU ACPI Soft Off
+    outw(0xB004, 0x2000); // Bochs Power Off
+    outw(0x4004, 0x3400); // VirtualBox VBoxVMM
+    //На старых ATX платах Award/AMI BIOS управление питанием по умолчанию
+    //заблокировано в режиме совместимости APM. Чтобы южный мост начал слушать
+    //ACPI-порты, шлём команду 0xAC (Включить ACPI) в порт управления SMI_CMD (0xB2).
+    //com_puts("[KERNEL SHUTDOWN] Enabling ACPI controller via SMI...\n");
+    outb(0xB2, 0xAC);
+    io_wait(); //Небольшая задержка, чтобы логика чипсета перестроилась
+    //Опрашиваем южный мост PIIX4 (Шина 0, Устройство 7, Функция 3, Регистр 0x40)
+    uint32_t pci_addr = (1 << 31) | (0 << 16) | (7 << 11) | (3 << 8) | 0x40;
+
+    outl(0xCF8, pci_addr);
+    uint32_t pmba_val = inl(0xCFC);
+
+    if (pmba_val != 0 && pmba_val != 0xFFFFFFFF)
+    {
+        uint16_t pm_base = (uint16_t)(pmba_val & 0xFFFE);
+        if (pm_base != 0)
+        {
+            kprintf("[ACPI] Detected 86box PMBA base I/O port: 0x%x\n", pm_base);
+            uint16_t pm1_cnt_port = pm_base + 4;
+            kprintf("[ACPI] Target PM1_CNT register port: 0x%x\n", pm1_cnt_port);
+            kprintf("[ACPI] Executing PIIX4 Soft-Off command sequence...\n");
+            //Настоящая аппаратная маска S5 выключения чипсета Intel PIIX4 в 86box:
+            //Бит 10 (0x0400) — это SLP_EN (Sleep Enable).
+            //Биты 11-13 кодируют тип сна SLP_TYP. Для Soft-Off (S5) на платах Award
+            //значение этих битов равно 7 (маска 7 << 10 == 0x1C00).
+            //Итоговая монолитная команда выключения: 0x0400 | 0x1C00 = 0x2000
+            //Также веерно шлём классическую PIIX4-маску Intel PIIX4 (0x3C00)
+            outw(pm1_cnt_port, 0x3C00);          //Монолитная S5 маска (SLP_EN + SLP_TYP)
+            outw(pm1_cnt_port, 0x2000 | 0x1C00); //Вариант 2
+            outw(pm1_cnt_port, 0x0400 | (7 << 2)); //Сдвиг на биты 2-4 (альтернативный VIA)
+        }
+    }
+    //Ковровая бомбардировка портов (Для плат VIA/SIS/ALI)
+    uint16_t pm_commands[] = {0x2000, 0x3400, 0x3C00, 0x1C00, 0x041C};
+    uint16_t pm_ports[] = {0x7004, 0x7304, 0x4004, 0x4304, 0xE004, 0x5004, 0x0FA4, 0xB004};
+    for (int c = 0; c < 5; c++)
+    {
+        for (int p = 0; p < 8; p++)
+        {
+            outw(pm_ports[p], pm_commands[c]);
+        }
+    }
+    //Древний интерфейс APM BIOS
+    outw(0x5307, 0x0003);
+    //Точка полной остановки (Если корпус старый AT с физической кнопкой 220V)
+    kprintf("\nIt is now safe to turn off your computer.\n");
+    //Если запуск на совсем древнем железе (AT-корпус без автовыключения):
+    //Глушим процессор вечной ловушкой hlt.
+    __asm__ __volatile__(
+        "cli\n\t"
+        "1:\n\t"
+        "hlt\n\t"
+        "jmp 1b"
+    );
+}

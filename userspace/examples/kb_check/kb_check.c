@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -50,8 +50,8 @@ int main(int argc, char *argv[])
         {
             iteration_count++; //Посчитали готовую строку лога
             //Выводим данные последовательным потоком
-            printf("[Iter: %d] u_read returned: %d bytes\n", iteration_count, bytes_received);
-            printf("  Raw dump (HEX codes): ");
+            printf("[Iter: %d] u_read вернул: %d bytes\n", iteration_count, bytes_received);
+            printf("  Полный дамп (HEX-коды): ");
             int limit = (bytes_received > 8) ? 8 : bytes_received;
             for (int i = 0; i < limit; i++)
             {
@@ -60,7 +60,7 @@ int main(int argc, char *argv[])
             }
             printf("\n");
 
-            printf("  String text: \"%s\"\n\n", line_buffer);
+            printf("  Текст: \"%s\"\n\n", line_buffer);
 
         }
         else

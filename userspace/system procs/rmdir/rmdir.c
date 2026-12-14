@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,8 +22,8 @@ int main(int argc, char *argv[])
 {
     if (argc < 2)
     {
-        printf("rmdir: missing operand\n");
-        printf("Usage: rmdir [directory_name1] ...\n");
+        printf("rmdir: Потерян аргумент\n");
+        printf("Использование: rmdir [directory_name1] ...\n");
         return -1;
     }
     for (int i = 1; i < argc; i++)
@@ -32,7 +32,7 @@ int main(int argc, char *argv[])
         int res = rmdir(dirname);
         if (res != 0)
         {
-            printf("rmdir: cannot remove '%s': directory not empty or no such folder\n", dirname);
+            printf("rmdir: Нельзя удалить '%s': директория не пуста или не найдена\n", dirname);
             continue;
         }
     }

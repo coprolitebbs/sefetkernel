@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -58,16 +58,16 @@ uint32_t cursor_char = '_';
 //
 //Строка рисуется ядром посимвольно через STDOUT, а позиционирование курсора —
 //абсолютными ANSI-координатами CUP (\x1B[<row>;<col>H) от якоря — ячейки экрана,
-//где начинается промпт
+//где начинается промпт.
 //Перерисовка происходит только по изменению и точечно:
 //   — допечатывается хвост от позиции курсора;
 //   — стирается лишний хвост прежней отрисовки;
 //   — курсор возвращается на свое место.
 //Мигающий курсор рисует ядро (kconsole_update_cursor),
-// Сехмет после каждого изменения сообщает ему якорь и смещение курсора через u_tty_line_edit()
+// Сехмет после каждого изменения сообщает ему позицию и смещение курсора через u_tty_line_edit()
 static uint32_t line_cols = 80;   //ширина консоли в ячейках
-static int      line_anchor_col = 0; //якорь - колонка начала строки (промпта)
-static int      line_anchor_row = 0; //якорь - экранная строка начала строки
+static int      line_anchor_col = 0; //позиция - колонка начала строки (промпта)
+static int      line_anchor_row = 0; //позиция - экранная строка начала строки
 static int      line_last_end_off = 0; //длина прошлой отрисовки от якоря (ячейки)
 static int      line_prompt_v = 0;  //видимая длина промпта текущей строки
 
@@ -145,8 +145,8 @@ static void line_move_cursor(const char *buffer, int curr_idx)
                     (uint32_t)off);
 }
 
-//Определяет, съехал ли экран из-за скролла во время печати, и тянет якорь вверх
-//Ожидаемый конец текста — end_row; если реально курсор выше — было прокручивание
+//Определяет, съехал ли экран из-за скролла во время печати, и тянет позицию курсора вверх
+//Ожидаемый конец текста — end_row, если реально курсор выше — было прокручивание
 static void line_fix_anchor_after_scroll(int end_row, int end_col)
 {
     uint32_t qc = 0, qr = 0;
@@ -447,7 +447,7 @@ static int cmd_alias(int argc, char *args[])
     {
         if (argc < 3)
         {
-            printf("Usage: alias -delete <name>\n");
+            printf("Использование: alias -delete <name>\n");
             return -1;
         }
         int found = -1;
@@ -461,14 +461,14 @@ static int cmd_alias(int argc, char *args[])
         }
         if (found < 0)
         {
-            printf("alias: %s: not found\n", args[2]);
+            printf("alias: %s: не найдена\n", args[2]);
             return -1;
         }
         for (int i = found; i < g_alias_count - 1; i++) g_aliases[i] = g_aliases[i + 1];
         g_alias_count--;
         if (save_aliases_to_config() < 0)
         {
-            printf("alias: failed to write config\n");
+            printf("alias: Ошибка записи конфига\n");
             return -1;
         }
         return 0;
@@ -476,7 +476,7 @@ static int cmd_alias(int argc, char *args[])
 
     if (argc < 3)
     {
-        printf("Usage: alias <name> <command> [args...]\n");
+        printf("Использование: alias <name> <command> [args...]\n");
         return -1;
     }
 
@@ -492,14 +492,14 @@ static int cmd_alias(int argc, char *args[])
     cmd_buf[o] = '\0';
     if (o == 0)
     {
-        printf("alias: empty command\n");
+        printf("alias: Пустая команда\n");
         return -1;
     }
 
     int name_len = strlen(args[1]);
     if (name_len == 0 || name_len >= ALIAS_NAME_LEN)
     {
-        printf("alias: name too long (max %d)\n", ALIAS_NAME_LEN - 1);
+        printf("alias: Имя слишком длинное (макс %d)\n", ALIAS_NAME_LEN - 1);
         return -1;
     }
 
@@ -516,7 +516,7 @@ static int cmd_alias(int argc, char *args[])
     {
         if (g_alias_count >= MAX_ALIASES)
         {
-            printf("alias: too many aliases (max %d)\n", MAX_ALIASES);
+            printf("alias: Слишком много алиасов (макс %d)\n", MAX_ALIASES);
             return -1;
         }
         found = g_alias_count++;
@@ -529,7 +529,7 @@ static int cmd_alias(int argc, char *args[])
 
     if (save_aliases_to_config() < 0)
     {
-        printf("alias: failed to write config\n");
+        printf("alias: Ошибка записи конфига\n");
         return -1;
     }
     return 0;
@@ -779,7 +779,7 @@ static void redraw_line_with_cursor(const char *buffer, int pos, int curr_idx, i
     line_cell_pos(cur_off, &cur_row, &cur_col);
     line_cell_pos(end_off, &end_row, &end_col);
 
-    //1) Печать. Полная отрисовка всегда идет от якоря (промпт + весь текст)
+    //1) Печать. Полная отрисовка всегда идет от позиции курсора (промпт + весь текст)
     if (with_prompt)
     {
         n = line_emit_cup(out, 0, line_anchor_row, line_anchor_col);
@@ -798,7 +798,7 @@ static void redraw_line_with_cursor(const char *buffer, int pos, int curr_idx, i
     u_write(STDOUT, out, n);
 
     //2) Если при печати экран прокрутился (текст уперся в низ экрана) —
-    //якорь уезжает вверх; пересчитываем позиции по скорректированному якорю
+    //позиция курсорауезжает вверх, пересчитываем позиции по скорректированному якорю
     line_fix_anchor_after_scroll(end_row, end_col);
     line_cell_pos(cur_off, &cur_row, &cur_col);
     line_cell_pos(end_off, &end_row, &end_col);
@@ -842,7 +842,7 @@ void sekhmet_read_line(char *buffer, int max_len)
 
     ensure_keymap();
 
-    //Геометрия консоли и якорь
+    //Геометрия консоли и позиция
     uint32_t gc = 0, gr = 0, gw = 0, gh = 0;
     u_get_console_geometry(&gc, &gr, &gw, &gh);
     if (gc > 0) line_cols = gc;
@@ -1026,13 +1026,13 @@ void sekhmet_read_line(char *buffer, int max_len)
             curr_idx = pos;
 
             //Финальное эхо:
-            //Полная отрисовка строки от якоря — гарантирует целостный текст
-            //команды независимо от того, как его правили
+            //Полная отрисовка строки от якоря — гарантирует целостный текст команды
+            //независимо от того, как его правили
             redraw_line_with_cursor(buffer, pos, curr_idx, 0, true);
 
             //Перевод строки под конец текста. Если текст кончился ровно на границе экранной строки,
             // консоль уже перенесла курсор на свежую строку — лишний перевод не нужен.
-            //Смещение считается от якоря (он может быть не в нулевой колонке — см. line_cell_pos)
+            //Смещение считается от позиции курсора (он может быть не в нулевой колонке — см. line_cell_pos)
             int end_off_total = line_prompt_v + get_visible_length(buffer, pos);
             if (!(end_off_total > 0 && line_cols > 0 &&
                     ((line_anchor_col + end_off_total) % (int)line_cols) == 0))
@@ -1041,7 +1041,7 @@ void sekhmet_read_line(char *buffer, int max_len)
                 u_write(STDOUT, &nl, 1);
             }
 
-            //Строка завершена: прячем мигающий курсор ядра на время вывода
+            //Строка завершена: Прячем мигающий курсор ядра на время вывода
             u_tty_line_edit(0, 0, 0);
             line_last_end_off = 0;
 
@@ -1071,14 +1071,14 @@ void sekhmet_read_line(char *buffer, int max_len)
                 pos -= del_bytes;
                 curr_idx -= del_bytes;
                 buffer[pos] = '\0';
-                //Backspace: хвост съезжает влево от курсора — печать от новой curr_idx
+                //Backspace: Хвост съезжает влево от курсора — печать от новой curr_idx
                 redraw_line_with_cursor(buffer, pos, curr_idx, curr_idx, false);
             }
             continue;
         }
         if (scancode == 0x0F)
         {
-            int edit_from = curr_idx; //начало правки до вставки автодополнения
+            int edit_from = curr_idx; //Начало правки до вставки автодополнения
             autocomplete_file(buffer, &pos, &curr_idx);
             redraw_line_with_cursor(buffer, pos, curr_idx, edit_from, false);
             continue;
@@ -1099,7 +1099,7 @@ void sekhmet_read_line(char *buffer, int max_len)
                     }
                     for (int i = 0; i < step; i++)
                         buffer[curr_idx + i] = utf8[i];
-                    int edit_from = curr_idx; //начало правки, здесь теперь новый символ
+                    int edit_from = curr_idx; //Начало правки, здесь теперь новый символ
                     curr_idx += step;
                     pos      += step;
                     buffer[pos] = '\0';
@@ -1262,7 +1262,7 @@ void load_config(void)
         //strcpy(shell_prompt, appname_default);
         strcpy(prompt_format, "$appname:[$cwd]> ");
         strcpy(help_path, "/config/sekhmet/sekhmet.help");
-        printf("%s: %s not found, keeping default parameters.\n",appname,help_path);
+        printf("%s: %s не найден, используем стандартные параметры.\n",appname,help_path);
         strcpy(startup_paths[0], "/bin");
         startup_paths_count = 1;
         cursor_char = '_'; //Дефолтный фолбек
@@ -1270,7 +1270,7 @@ void load_config(void)
         return;
     }
 
-    printf("Loading config, please wait");
+    printf("Загрузка конфига, ожидайте...");
 
     char help_filename[64]= {0};
 

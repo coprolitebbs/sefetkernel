@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,15 +21,14 @@ int main(int argc, char *argv[])
 {
     clear_screen();
 
-    printf("=== SEFETOS Userspace scanf Test ===\n");
+    printf("=== SEFETOS scanf тест ===\n");
     printf("Введите ваш возраст (число) и кодовое имя (строку):\n");
 
     int age = 0;
     char name[64];
 
     //u_read() внутри ustd.c заблокирует поток, дождется ввода строки лога,
-    //а scanf распарсит её по переменным. %63s: name[64] — максимум 63 символа
-    //+ '\0'; без ширины длинный ввод переполнял стек и ронял задачу
+    //а scanf распарсит её по переменным. %63s: name[64] — максимум 63 символа + '\0'
     int scanned = scanf("%d %63s", &age, name);
 
     printf("\nРезолюция scanf (успешных совпадений: %d):\n", scanned);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -99,10 +99,10 @@ static void print_bar(int i, uint32_t bar)
 {
     if (bar == 0) return;
 
-    printf("        Region %d: ", i);
+    printf("        Регион %d: ", i);
     if (bar & 1)
     {
-        printf("I/O ports at ");
+        printf("I/O порты на ");
         print_hex4(bar & 0xFFFC);
         printf("h");
     }
@@ -111,16 +111,16 @@ static void print_bar(int i, uint32_t bar)
         uint32_t type = (bar >> 1) & 3;
         if (type == 1)
         {
-            printf("unknown type at ");
+            printf("неизвестный тип на ");
             print_hex8(bar & 0xFFFFFFF0);
             printf("h");
         }
         else
         {
-            printf("Memory at ");
+            printf("Память на ");
             print_hex8(bar & 0xFFFFFFF0);
-            printf("h (32-bit%s)", (bar & 8) ? ", prefetchable" : "");
-            if (type == 2) printf(" (64-bit)");
+            printf("h (32-бит%s)", (bar & 8) ? ", предварительная выборка" : "");
+            if (type == 2) printf(" (64-бит)");
         }
     }
     printf("\n");
@@ -129,22 +129,22 @@ static void print_bar(int i, uint32_t bar)
 //Дополнительный блок информации об устройстве (pciscan -v)
 static void print_dev_verbose(const u_pci_dev_t *d)
 {
-    printf("        Subsystem: ");
+    printf("        Подсистема: ");
     print_hex4(d->subsys_vendor_id);
     printf(":");
     print_hex4(d->subsys_id);
     printf("\n");
 
     printf("        IRQ: ");
-    if (d->irq == 0xFF) printf("unknown");
+    if (d->irq == 0xFF) printf("неизвестно");
     else printf("%d", d->irq);
     printf("\n");
 
-    printf("        Header: ");
+    printf("        Заголовок: ");
     print_hex2(d->header_type);
-    printf("h  Cmd: ");
+    printf("h  Команда: ");
     print_hex4(d->cmd);
-    printf("h  Status: ");
+    printf("h  Статус: ");
     print_hex4(d->status);
     printf("h\n");
 
@@ -152,14 +152,14 @@ static void print_dev_verbose(const u_pci_dev_t *d)
 
     if (d->rom_base != 0)
     {
-        printf("        Expansion ROM at ");
+        printf("        Расширение ROM на ");
         print_hex8(d->rom_base & 0xFFFF0000);
         printf("h\n");
     }
 
     if (d->header_type == 0x01 && d->bridge_secondary != 0xFF)
     {
-        printf("        Bridge to: bus ");
+        printf("        Мост до: bus ");
         print_hex2(d->bridge_secondary);
         printf("\n");
     }
@@ -180,7 +180,7 @@ static void print_dev_x(const u_pci_dev_t *d)
             uint32_t v = u_pci_read_cfg(bdf, (uint8_t)(row + w * 4));
             if (v == 0xFFFFFFFF)
             {
-                printf("<read failed>\n");
+                printf("<ошибка чтения>\n");
                 return;
             }
             print_hex2(v & 0xFF);
@@ -198,11 +198,11 @@ static void print_dev_x(const u_pci_dev_t *d)
 
 static void usage(const char *prog)
 {
-    printf("Usage: %s [-n] [-v] [-x] [-h]\n", prog);
-    printf("  -n  numeric output only\n");
-    printf("  -v  verbose (subsystem, irq, bars)\n");
-    printf("  -x  hexdump of config space (first 64 bytes)\n");
-    printf("  -h  this help\n");
+    printf("Использование: %s [-n] [-v] [-x] [-h]\n", prog);
+    printf("  -n  только числовой вывод\n");
+    printf("  -v  подробно (подсистема, irq, bars)\n");
+    printf("  -x  шестнадцатиричный дамп конфигурационного пространства (первые 64 байта)\n");
+    printf("  -h  данная помощь\n");
 }
 
 int main(int argc, char *argv[])
@@ -233,7 +233,7 @@ int main(int argc, char *argv[])
                     usage(argv[0]);
                     return 0;
                 default:
-                    printf("pciscan: unknown option '-%c'\n", a[j]);
+                    printf("pciscan: Неизвестный аргумент '-%c'\n", a[j]);
                     usage(argv[0]);
                     return 1;
                 }
@@ -241,7 +241,7 @@ int main(int argc, char *argv[])
         }
         else
         {
-            printf("pciscan: extra argument '%s'\n", a);
+            printf("pciscan: Дополнительный аргумент '%s'\n", a);
             usage(argv[0]);
             return 1;
         }
@@ -250,12 +250,12 @@ int main(int argc, char *argv[])
     int n = u_pci_count();
     if (n < 0)
     {
-        printf("pciscan: kernel returned error\n");
+        printf("pciscan: Ядро вернуло ошибку\n");
         return 1;
     }
     if (n == 0)
     {
-        printf("pciscan: no PCI devices found\n");
+        printf("pciscan: Не найдено устройств PCI\n");
         return 0;
     }
 
@@ -264,7 +264,7 @@ int main(int argc, char *argv[])
         u_pci_dev_t d;
         if (u_pci_get_dev(i, &d) != 0)
         {
-            printf("pciscan: idx %d unavailable\n", i);
+            printf("pciscan: idx %d недоступен\n", i);
             continue;
         }
 
@@ -273,6 +273,6 @@ int main(int argc, char *argv[])
         if (verbose) print_dev_verbose(&d);
     }
 
-    printf("\n%d device%s found.\n", n, (n == 1) ? "" : "s");
+    printf("\n%d устройств найдено.\n", n);
     return 0;
 }

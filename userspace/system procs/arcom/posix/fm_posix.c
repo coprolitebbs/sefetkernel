@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -56,7 +56,8 @@ void fm_platform_shutdown(void)
 void fm_console_write(const void *buf, uint32_t len)
 {
     const char *p = (const char *)buf;
-    while (len > 0) {
+    while (len > 0)
+    {
         ssize_t n = write(1, p, len);
         if (n <= 0) return;
         p += n;
@@ -67,11 +68,15 @@ void fm_console_write(const void *buf, uint32_t len)
 void fm_get_geometry(uint32_t *cols, uint32_t *rows)
 {
     struct winsize ws;
-    if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
+    if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row)
+    {
         *cols = ws.ws_col;
         *rows = ws.ws_row;
-    } else {
-        *cols = 80; *rows = 24;
+    }
+    else
+    {
+        *cols = 80;
+        *rows = 24;
     }
 }
 
@@ -91,10 +96,12 @@ static int read_byte_timeout(unsigned char *out, int ms)
     tcsetattr(0, TCSANOW, &raw);
 
     int r;
-    do {
+    do
+    {
         errno = 0;
         r = (int)read(0, out, 1);
-    } while (r < 0 && errno == EINTR);
+    }
+    while (r < 0 && errno == EINTR);
 
     tcsetattr(0, TCSANOW, &orig);        // TCSANOW, не TCSAFLUSH — иначе теряем хвост ESC-последовательности
     return r > 0 ? 1 : 0;
@@ -109,10 +116,12 @@ static int errno_is_eintr(void)
 int fm_read_key(void)
 {
     unsigned char c;
-    for (;;) {
+    for (;;)
+    {
         if (read(0, &c, 1) != 1) continue;
 
-        if (c == 0x1B) {
+        if (c == 0x1B)
+        {
             unsigned char b1;
             if (!read_byte_timeout(&b1, 30)) return FM_KEY_ESC;
             if (b1 != '[' && b1 != 'O') return FM_KEY_ESC;
@@ -122,63 +131,104 @@ int fm_read_key(void)
 
             // SS3 (application-mode): ESC O P/Q/R/S = F1..F4
             // Некоторые терминалы шлют и ESC O A/B/C/D для стрелок.
-            if (b1 == 'O') {
-                switch (b2) {
-                case 'P': return FM_KEY_F1;
-                case 'Q': return FM_KEY_F2;
-                case 'R': return FM_KEY_F3;
-                case 'S': return FM_KEY_F4;
-                case 'A': return FM_KEY_UP;
-                case 'B': return FM_KEY_DOWN;
-                case 'C': return FM_KEY_RIGHT;
-                case 'D': return FM_KEY_LEFT;
-                case 'H': return FM_KEY_HOME;
-                case 'F': return FM_KEY_END;
+            if (b1 == 'O')
+            {
+                switch (b2)
+                {
+                case 'P':
+                    return FM_KEY_F1;
+                case 'Q':
+                    return FM_KEY_F2;
+                case 'R':
+                    return FM_KEY_F3;
+                case 'S':
+                    return FM_KEY_F4;
+                case 'A':
+                    return FM_KEY_UP;
+                case 'B':
+                    return FM_KEY_DOWN;
+                case 'C':
+                    return FM_KEY_RIGHT;
+                case 'D':
+                    return FM_KEY_LEFT;
+                case 'H':
+                    return FM_KEY_HOME;
+                case 'F':
+                    return FM_KEY_END;
                 }
                 return FM_KEY_ESC;
             }
 
             // CSI letter
-            switch (b2) {
-            case 'A': return FM_KEY_UP;
-            case 'B': return FM_KEY_DOWN;
-            case 'C': return FM_KEY_RIGHT;
-            case 'D': return FM_KEY_LEFT;
-            case 'H': return FM_KEY_HOME;
-            case 'F': return FM_KEY_END;
-            case 'Z': return FM_KEY_ESC;   // Shift-Tab — игнорируем
+            switch (b2)
+            {
+            case 'A':
+                return FM_KEY_UP;
+            case 'B':
+                return FM_KEY_DOWN;
+            case 'C':
+                return FM_KEY_RIGHT;
+            case 'D':
+                return FM_KEY_LEFT;
+            case 'H':
+                return FM_KEY_HOME;
+            case 'F':
+                return FM_KEY_END;
+            case 'Z':
+                return FM_KEY_ESC;   // Shift-Tab — игнорируем
             }
 
             // CSI digit...~ : и однозначные (ESC [ 5 ~), и двузначные (ESC [ 21 ~)
-            if (b2 >= '0' && b2 <= '9') {
+            if (b2 >= '0' && b2 <= '9')
+            {
                 unsigned char b3;
                 if (!read_byte_timeout(&b3, 30)) return FM_KEY_ESC;
                 int code;
-                if (b3 == '~') {
+                if (b3 == '~')
+                {
                     code = b2 - '0';
-                } else {
+                }
+                else
+                {
                     unsigned char b4;
                     if (!read_byte_timeout(&b4, 30)) return FM_KEY_ESC;
                     if (b4 != '~') return FM_KEY_ESC;
                     code = (b2 - '0') * 10 + (b3 - '0');
                 }
-                switch (code) {
-                case 3:  return FM_KEY_DELETE;   // macOS Fn+Delete
-                case 5:  return FM_KEY_PGUP;     // macOS PgUp
-                case 6:  return FM_KEY_PGDN;     // macOS PgDn
-                case 11: return FM_KEY_F1;
-                case 12: return FM_KEY_F2;
-                case 13: return FM_KEY_F3;
-                case 14: return FM_KEY_F4;
-                case 15: return FM_KEY_F5;
-                case 17: return FM_KEY_F6;
-                case 18: return FM_KEY_F7;
-                case 19: return FM_KEY_F8;
-                case 20: return FM_KEY_F9;
-                case 21: return FM_KEY_F10;
-                case 51: return FM_KEY_DELETE;   // Ctrl+Del в xterm
-                case 53: return FM_KEY_PGUP;     // xterm PgUp
-                case 54: return FM_KEY_PGDN;     // xterm PgDn
+                switch (code)
+                {
+                case 3:
+                    return FM_KEY_DELETE;   // macOS Fn+Delete
+                case 5:
+                    return FM_KEY_PGUP;     // macOS PgUp
+                case 6:
+                    return FM_KEY_PGDN;     // macOS PgDn
+                case 11:
+                    return FM_KEY_F1;
+                case 12:
+                    return FM_KEY_F2;
+                case 13:
+                    return FM_KEY_F3;
+                case 14:
+                    return FM_KEY_F4;
+                case 15:
+                    return FM_KEY_F5;
+                case 17:
+                    return FM_KEY_F6;
+                case 18:
+                    return FM_KEY_F7;
+                case 19:
+                    return FM_KEY_F8;
+                case 20:
+                    return FM_KEY_F9;
+                case 21:
+                    return FM_KEY_F10;
+                case 51:
+                    return FM_KEY_DELETE;   // Ctrl+Del в xterm
+                case 53:
+                    return FM_KEY_PGUP;     // xterm PgUp
+                case 54:
+                    return FM_KEY_PGDN;     // xterm PgDn
                 }
             }
             return FM_KEY_ESC;
@@ -193,7 +243,8 @@ int fm_read_key(void)
 
 // -------- ФС --------
 
-struct fm_dir_handle {
+struct fm_dir_handle
+{
     DIR *d;
     char base[FM_PATH_MAX];
 };
@@ -203,7 +254,11 @@ fm_dir_handle_t *fm_opendir(const char *path)
     DIR *d = opendir(path);
     if (!d) return NULL;
     fm_dir_handle_t *h = (fm_dir_handle_t *)malloc(sizeof(*h));
-    if (!h) { closedir(d); return NULL; }
+    if (!h)
+    {
+        closedir(d);
+        return NULL;
+    }
     h->d = d;
     strncpy(h->base, path, FM_PATH_MAX - 1);
     h->base[FM_PATH_MAX - 1] = 0;
@@ -213,7 +268,8 @@ fm_dir_handle_t *fm_opendir(const char *path)
 int fm_readdir(fm_dir_handle_t *h, fm_dirent_t *out)
 {
     struct dirent *e;
-    while ((e = readdir(h->d)) != NULL) {
+    while ((e = readdir(h->d)) != NULL)
+    {
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
             continue;
         strncpy(out->name, e->d_name, FM_NAME_MAX - 1);
@@ -226,7 +282,8 @@ int fm_readdir(fm_dir_handle_t *h, fm_dirent_t *out)
         struct stat st;
         out->size       = 0;
         out->attributes = 0;
-        if (lstat(full, &st) == 0) {
+        if (lstat(full, &st) == 0)
+        {
             out->size = (uint32_t)st.st_size;
             if (S_ISDIR(st.st_mode)) out->attributes |= FM_ATTR_DIRECTORY;
         }
@@ -252,10 +309,22 @@ int fm_stat(const char *path, fm_stat_t *st)
     return FM_OK;
 }
 
-int fm_mkdir(const char *path)  { return mkdir(path, 0755) == 0 ? FM_OK : FM_ERR; }
-int fm_rmdir(const char *path)  { return rmdir(path) == 0 ? FM_OK : FM_ERR; }
-int fm_unlink(const char *path) { return unlink(path) == 0 ? FM_OK : FM_ERR; }
-int fm_rename(const char *o, const char *n) { return rename(o, n) == 0 ? FM_OK : FM_ERR; }
+int fm_mkdir(const char *path)
+{
+    return mkdir(path, 0755) == 0 ? FM_OK : FM_ERR;
+}
+int fm_rmdir(const char *path)
+{
+    return rmdir(path) == 0 ? FM_OK : FM_ERR;
+}
+int fm_unlink(const char *path)
+{
+    return unlink(path) == 0 ? FM_OK : FM_ERR;
+}
+int fm_rename(const char *o, const char *n)
+{
+    return rename(o, n) == 0 ? FM_OK : FM_ERR;
+}
 
 int fm_open(const char *path, uint32_t flags)
 {
@@ -267,9 +336,18 @@ int fm_open(const char *path, uint32_t flags)
     return open(path, f, 0644);
 }
 
-int fm_read(int fd, void *buf, uint32_t size)         { return (int)read(fd, buf, size); }
-int fm_write(int fd, const void *buf, uint32_t size)  { return (int)write(fd, buf, size); }
-int fm_close(int fd)                                  { return close(fd); }
+int fm_read(int fd, void *buf, uint32_t size)
+{
+    return (int)read(fd, buf, size);
+}
+int fm_write(int fd, const void *buf, uint32_t size)
+{
+    return (int)write(fd, buf, size);
+}
+int fm_close(int fd)
+{
+    return close(fd);
+}
 
 // -------- Процессы --------
 
@@ -277,7 +355,8 @@ int fm_spawn(const char *path, const char *cmdline)
 {
     pid_t pid = fork();
     if (pid < 0) return -1;
-    if (pid == 0) {
+    if (pid == 0)
+    {
         char buf[512];
         strncpy(buf, cmdline, sizeof(buf) - 1);
         buf[sizeof(buf) - 1] = 0;
@@ -285,7 +364,8 @@ int fm_spawn(const char *path, const char *cmdline)
         char *argv[32];
         int argc = 0;
         char *p = buf;
-        while (*p && argc < 31) {
+        while (*p && argc < 31)
+        {
             while (*p == ' ') p++;
             if (!*p) break;
             argv[argc++] = p;

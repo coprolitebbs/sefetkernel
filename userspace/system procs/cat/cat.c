@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -34,7 +34,7 @@ int main(int argc, char *argv[])
         fd = open(argv[1], FS_OPEN_READ);
         if (fd < 0)
         {
-            printf("cat: %s: No such file or deity ritual\n", argv[1]);
+            printf("cat: %s: Файл или магический ритуал не обнаружен\n", argv[1]);
             return -1;
         }
         close_after = true;

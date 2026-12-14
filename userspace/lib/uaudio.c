@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,10 +17,10 @@
 
 //uaudio.c — общая аудио-библиотека Ring 3 (см. userspace/include/uaudio.h).
 //
-//Работает с любым DESCR_SOUND_DRIVER, реализующим универсальные op-коды
-//SND_UOP_* и контракт shared-кольца snd_uctl_t. Драйвер ищется по алиасу
-//"sound" (его публикует sound_layer.c для активного драйвера), при отсутствии алиаса —
-//по известным именам железа
+//Работает с любым DESCR_SOUND_DRIVER, реализующим универсальные оп-коды
+//SND_UOP_* и контракт shared-кольца snd_uctl_t.
+//Драйвер ищется по алиасу "sound" (его публикует sound_layer.c для активного драйвера),
+//при отсутствии алиаса — по известным именам железа
 //
 //Библиотека сознательно не знает про AC97/SB16: подмена активного драйвера для программ прозрачна.
 //Пример использования — userspace/examples/sine/sine.c.
@@ -57,15 +57,15 @@ static uint32_t audio_space(void)
     return rb - ahead;
 }
 
-//Подключение к конкретному открытому драйверу: валидация типа, shared-
-//памяти и живости железа
+//Подключение к конкретному открытому драйверу:
+//Валидация типа, расшареной памяти и живости железа
 //0 = подключено (h/ctl/ring заполнены).
 //Кандидат без железа (например ac97 на машине без контроллера) открывается успешно —
 //драйвер регистрируется под своим именем даже без железа, но GET_SHARED у него откажет;
-//caller обязан закрыть его и перейти к следующему имени, а не разваливаться целиком
+//вызывающий процесс обязан закрыть его и перейти к следующему имени, а не разваливаться целиком
 static int audio_connect(int hh)
 {
-    //Проверяем, что это действительно звуковой драйвер с shared-памятью
+    //Проверяем, что это действительно звуковой драйвер с расшареной памятью
     drv_info_t di;
     if (drv_ioctl(hh, DRV_IOCTL_GET_INFO, &di, sizeof(di)) != 0 ||
         di.type != DESCR_SOUND_DRIVER)
@@ -168,14 +168,14 @@ int audio_reserve(uint32_t bytes, void **ptr1, uint32_t *len1,
     uint32_t space = audio_space();
     uint32_t pos   = ctl->sw_pos % rb;
 
-    //первый кусок: до конца кольца
+    //первый кусок: До конца кольца
     uint32_t l1 = rb - pos;
     if (l1 > space) l1 = space;
     if (l1 > bytes) l1 = bytes;
     if (ptr1) *ptr1 = ring + pos;
     if (len1) *len1 = l1;
 
-    //второй кусок: с начала кольца, если первый уперся в конец
+    //второй кусок: С начала кольца, если первый уперся в конец
     if (l1 < bytes && space > l1)
     {
         uint32_t l2 = u_min32(bytes - l1, space - l1);
@@ -189,18 +189,18 @@ int audio_reserve(uint32_t bytes, void **ptr1, uint32_t *len1,
 void audio_commit(uint32_t bytes)
 {
     if (!ctl || !bytes) return;
-    //контракт кольца: данные уже записаны, теперь открываем их железу
+    //Данные уже записаны, теперь открываем их железу
     ctl->sw_pos = ctl->sw_pos + bytes;
 }
 
 int audio_wait(uint32_t bytes)
 {
     if (!ctl) return DRV_ERR_STATE;
-    if (bytes > ctl->ring_bytes) return DRV_ERR_BADARG;  //такого места не будет никогда
+    if (bytes > ctl->ring_bytes) return DRV_ERR_BADARG;  //Такого места не будет никогда
     for (;;)
     {
         if (!ctl->enabled) return DRV_ERR_STATE;
-        //поток стоит, а места нет — ждать неоткуда (DMA не движется)
+        //Поток стоит, а места нет — ждать неоткуда (DMA не движется)
         if (ctl->state != SND_UST_RUNNING && audio_space() < bytes)
             return DRV_ERR_STATE;
         if (audio_space() >= bytes) return 0;
@@ -215,8 +215,7 @@ int audio_play(const void *data, uint32_t bytes)
 
     const uint8_t *src = (const uint8_t *)data;
 
-    //маржа два буфера: не даём DMA догнать запись вплотную,
-    //иначе на границе буфера возможны щелчки/underrun
+    //Не даём DMA догнать запись вплотную, иначе на границе буфера возможны щелчки/underrun
     uint32_t rb      = ctl->ring_bytes;
     uint32_t margin  = 2 * ctl->buf_bytes;
     uint32_t usable  = (rb > margin) ? (rb - margin) : (rb / 2);

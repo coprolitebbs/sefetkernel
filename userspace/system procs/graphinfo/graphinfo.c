@@ -1,4 +1,4 @@
-//Copyright (C) 2026 SEFETOS by Dmitry H
+//Copyright (C) 2012-2026 SEFETOS by Dmitry H
 //
 //This program is free software: you can redistribute it and/or modify
 //it under the terms of the GNU General Public License as published by
@@ -14,12 +14,11 @@
 //along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 //graphinfo — отчет о видеодрайвере и видеорежимах.
-//Через SYS_GRAPH_INFO получает карточку активного драйвера графического
-//слоя, его текущий режим, fix-информацию и полный список доступных
-//разрешений. Для fbdrv (fallback поверх штатного fb_driver) это один
-//boot-режим из bootinfo, для vesa_fb — вся VBE-таблица, собранная
-//загрузчиком. Список режимов соответствует тому, на что драйвер может
-//переключиться (для vesa — через set_mode в gr_ops_t)
+//Через SYS_GRAPH_INFO получает карточку активного драйвера графического слоя, его текущий режим,
+//fix-информацию и полный список доступных разрешений.
+//Для fbdrv (fallback поверх штатного fb_driver) это один boot-режим из bootinfo,
+//для vesa_fb — вся VBE-таблица, собранная загрузчиком.
+//Список режимов соответствует тому, на что драйвер может переключиться (для vesa — через set_mode в gr_ops_t)
 //
 //Ключ -set переключает режим активного драйвера на ходу:
 //  graphinfo -set 3               по индексу в списке режимов
@@ -176,29 +175,29 @@ static const char *gr_err_text(int rc)
     switch (rc)
     {
     case -1:
-        return "generic error";
+        return "Программная ошибка";
     case -2:
-        return "no active graphics driver";
+        return "Нет активного графического драйвера";
     case -3:
-        return "driver cannot change mode";
+        return "Драйвер не может изменить разрешение";
     case -4:
-        return "bad argument";
+        return "Неправильный аргумент";
     case -7:
-        return "io error during modeset";
+        return "Ошибка ввода-вывода во время смены разрешения";
     case -9:
-        return "no such mode index";
+        return "Неподходящий индекс разрешения";
     default:
-        return "unknown error";
+        return "Неизвестная ошибка";
     }
 }
 
 static void print_usage(void)
 {
-    printf("usage: graphinfo [-set N | -set WxHxBPP | -set WxH]\n");
-    printf("  graphinfo                  driver card, current mode, mode list\n");
-    printf("  graphinfo -set 3           switch to mode by index\n");
-    printf("  graphinfo -set 800x600x16  switch by geometry string\n");
-    printf("  graphinfo -set 800x600     switch by resolution, any bpp\n");
+    printf("Использование: graphinfo [-set N | -set WxHxBPP | -set WxH]\n");
+    printf("  graphinfo                  Драйвер, текущий режим, список режимов\n");
+    printf("  graphinfo -set 3           Переключиться в режим по индексу\n");
+    printf("  graphinfo -set 800x600x16  Переключиться в режим по строке геометрии\n");
+    printf("  graphinfo -set 800x600     Переключиться по разрешению\n");
 }
 
 //обработка "graphinfo -set СПЕЦ": смена режима активного драйвера.
@@ -209,12 +208,12 @@ static int cmd_set_mode(const char *spec)
     u_gr_driver_info_t drv;
     if (u_gr_driver_info(&drv) != 0)
     {
-        printf("graphinfo: no active graphics driver\n");
+        printf("graphinfo: Нет активного графического драйвера\n");
         return 1;
     }
     if (drv.mode_count == 0)
     {
-        printf("graphinfo: driver '%s' has no modes\n", drv.name);
+        printf("graphinfo: Драйвер '%s' не может переключать режимы\n", drv.name);
         return 1;
     }
 
@@ -227,7 +226,7 @@ static int cmd_set_mode(const char *spec)
         parse_uint(&p, &v);
         if (v >= drv.mode_count)
         {
-            printf("graphinfo: mode index %d out of range, valid 0..%d\n",
+            printf("graphinfo: Индекс режима %d за пределами разрешенного 0..%d\n",
                    (int)v, (int)drv.mode_count - 1);
             return 1;
         }
@@ -239,13 +238,13 @@ static int cmd_set_mode(const char *spec)
         int have_bpp;
         if (parse_wxh(spec, &w, &h, &bpp, &have_bpp) != 0)
         {
-            printf("graphinfo: bad mode spec '%s'\n", spec);
-            printf("expected: index | WxHxBPP | WxH\n");
+            printf("graphinfo: Неправильная спецификация '%s'\n", spec);
+            printf("Пропущено: Индекс | ШxВxБПП | ШxВ\n");
             return 1;
         }
         if (find_mode_by_geom(w, h, bpp, have_bpp, drv.mode_count, &index) != 0)
         {
-            printf("graphinfo: no mode '%s' in driver list\n", spec);
+            printf("graphinfo: Нет режима '%s' в списке драйвера\n", spec);
             return 1;
         }
     }
@@ -253,7 +252,7 @@ static int cmd_set_mode(const char *spec)
     int rc = u_gr_set_mode((uint32_t)index);
     if (rc != 0)
     {
-        printf("graphinfo: mode set failed: %s\n", gr_err_text(rc));
+        printf("graphinfo: Ошибка установки режима: %s\n", gr_err_text(rc));
         return 1;
     }
 
@@ -270,7 +269,7 @@ static int cmd_set_mode(const char *spec)
     }
     else
     {
-        printf("(current mode unavailable)\n");
+        printf("(установка текущего режима невозможна)\n");
     }
     return 0;
 }
@@ -284,7 +283,7 @@ int main(int argc, char *argv[])
         {
             if (i + 1 >= argc)
             {
-                printf("graphinfo: -set requires an argument\n");
+                printf("graphinfo: -set требует аргумента\n");
                 print_usage();
                 return 1;
             }
@@ -293,7 +292,7 @@ int main(int argc, char *argv[])
         }
         else
         {
-            printf("graphinfo: unknown option '%s'\n", argv[i]);
+            printf("graphinfo: неизвестный аргумент '%s'\n", argv[i]);
             print_usage();
             return 1;
         }
@@ -303,48 +302,48 @@ int main(int argc, char *argv[])
     u_gr_driver_info_t drv;
     if (u_gr_driver_info(&drv) != 0)
     {
-        printf("graphinfo: no active graphics driver\n");
+        printf("graphinfo: Нет активного графического драйвера\n");
         return 1;
     }
 
-    printf("driver  : %s\n", drv.name);
+    printf("Драйвер  : %s\n", drv.name);
     printf("          %s\n", drv.longname);
-    printf("priority: %d, registry: %d, abi: %d\n",
+    printf("Приоритет: %d, реестр: %d, abi: %d\n",
            drv.priority, drv.driver_count, drv.abi_version);
-    printf("modes   : %d, current index: %d\n", drv.mode_count, drv.current_mode);
+    printf("Режимы   : %d, текущий индекс: %d\n", drv.mode_count, drv.current_mode);
 
     //Текущий режим: геометрия, формат пикселя, адрес LFB
     u_gr_mode_info_t cur;
     if (u_gr_current_mode(&cur) == 0)
     {
-        printf("\ncurrent mode:\n");
-        printf("  name %s, res %dx%d (virtual %dx%d)\n",
+        printf("\nТекущий режим:\n");
+        printf("  Назв %s, res %dx%d (virtual %dx%d)\n",
                cur.name, cur.xres, cur.yres, cur.xres_virtual, cur.yres_virtual);
         printf("  bpp %d, pitch %d, lfb 0x", cur.bpp, cur.pitch);
         print_hex8(cur.lfb);
         printf("\n");
-        if (cur.red.length)    printf("  red   len %d off %d\n", cur.red.length, cur.red.offset);
-        if (cur.green.length)  printf("  green len %d off %d\n", cur.green.length, cur.green.offset);
-        if (cur.blue.length)   printf("  blue  len %d off %d\n", cur.blue.length, cur.blue.offset);
-        if (cur.transp.length) printf("  alpha len %d off %d\n", cur.transp.length, cur.transp.offset);
-        printf("  flags: %s\n", (cur.flags & U_GR_MODE_LFB) ? "linear framebuffer" : "banked");
+        if (cur.red.length)    printf("  Красный   len %d off %d\n", cur.red.length, cur.red.offset);
+        if (cur.green.length)  printf("  Зеленый len %d off %d\n", cur.green.length, cur.green.offset);
+        if (cur.blue.length)   printf("  Синий  len %d off %d\n", cur.blue.length, cur.blue.offset);
+        if (cur.transp.length) printf("  Альфа len %d off %d\n", cur.transp.length, cur.transp.offset);
+        printf("  флаги: %s\n", (cur.flags & U_GR_MODE_LFB) ? "линейный фреймбуфер" : "банковая память");
     }
 
     //Fix-информация: неизменяемые свойства драйвера/видеопамяти
     u_gr_fix_info_t fix;
     if (u_gr_fix_info(&fix) == 0)
     {
-        printf("\nfix info:\n");
+        printf("\nФиксированная информация:\n");
         printf("  id %s, type %s, visual %s\n",
                fix.id, u_gr_type_name(fix.type), u_gr_visual_name(fix.visual));
         printf("  smem 0x");
         print_hex8(fix.smem_start);
-        printf(", %d bytes, line_length %d\n", fix.smem_len, fix.line_length);
+        printf(", %d байт, line_length %d\n", fix.smem_len, fix.line_length);
         if (fix.mmio_len)
         {
             printf("  mmio 0x");
             print_hex8(fix.mmio_start);
-            printf(", %d bytes\n", fix.mmio_len);
+            printf(", %d байт\n", fix.mmio_len);
         }
         else
         {
@@ -354,7 +353,7 @@ int main(int argc, char *argv[])
 
     //Полный список режимов активного драйвера
     printf("\n");
-    printf("  [idx] mode        bpp  pitch   lfb        flags\n");
+    printf("  [idx] режим        bpp  pitch   lfb        флаги\n");
     for (uint32_t i = 0; i < drv.mode_count; i++)
     {
         u_gr_mode_info_t m;
@@ -369,7 +368,7 @@ int main(int argc, char *argv[])
         printf("  0x");
         print_hex8(m.lfb);
         printf("  %s", (m.flags & U_GR_MODE_LFB) ? "LFB" : "BANK");
-        if (i == drv.current_mode) printf("  <current>");
+        if (i == drv.current_mode) printf("  <текущий>");
         printf("\n");
     }
 

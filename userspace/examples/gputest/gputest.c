@@ -110,7 +110,7 @@ static void test_fill_bars(const u_gr_mode_info_t *m)
     int bw = (int)m->xres / 8;
     if (bw <= 0) bw = 1;
     for (int i = 0; i < 8; i++)
-        check_rc("fill bar", p_fill(i * bw, 0, bw, (int)m->yres, cols[i]));
+        check_rc("заливка прямоугольника", p_fill(i * bw, 0, bw, (int)m->yres, cols[i]));
     pause_ticks(10);
 }
 
@@ -124,7 +124,7 @@ static void test_fill_gradient(const u_gr_mode_info_t *m)
     {
         uint32_t v = (uint32_t)i * 4;      //0..252
         uint32_t rgb = (v << 16) | ((255 - v) << 8) | v;
-        check_rc("fill grad", p_fill(i * bw, 0, bw + 1, (int)m->yres, rgb));
+        check_rc("заливка градиентом", p_fill(i * bw, 0, bw + 1, (int)m->yres, rgb));
     }
     pause_ticks(10);
 }
@@ -137,18 +137,18 @@ static void test_lines(const u_gr_mode_info_t *m)
 {
     int w = (int)m->xres, h = (int)m->yres;
 
-    check_rc("clear", p_fill(0, 0, w, h, 0x00003050));
+    check_rc("очистка", p_fill(0, 0, w, h, 0x00003050));
     for (int y = 20; y < h - 20 && y < 220; y += 20)
-        check_rc("hline", p_line(10, y, w - 10, y, 0x00FFFFFF));
+        check_rc("горизонтальная линия", p_line(10, y, w - 10, y, 0x00FFFFFF));
     for (int x = 20; x < w - 20 && x < 280; x += 20)
-        check_rc("vline", p_line(x, 10, x, h - 10, 0x0000FF00));
+        check_rc("вертикальная линия", p_line(x, 10, x, h - 10, 0x0000FF00));
 
     //Диагонали: Из углов в противоположные и в центр — обе балки X и Y направлений и все четыре знака шага
-    check_rc("diag 1", p_line(0, 0, w - 1, h - 1, 0x00FFFF00));
-    check_rc("diag 2", p_line(w - 1, 0, 0, h - 1, 0x0000FFFF));
-    check_rc("diag 3", p_line(0, h - 1, w - 1, 0, 0x00FF00FF));
-    check_rc("diag 4", p_line(w / 2, h / 4, w / 4, h / 2, 0x00FF8000));
-    check_rc("diag 5", p_line(w / 4, h / 4, w - w / 4, h - h / 4, 0x000080FF));
+    check_rc("Диаг 1", p_line(0, 0, w - 1, h - 1, 0x00FFFF00));
+    check_rc("Диаг 2", p_line(w - 1, 0, 0, h - 1, 0x0000FFFF));
+    check_rc("Диаг 3", p_line(0, h - 1, w - 1, 0, 0x00FF00FF));
+    check_rc("Диаг 4", p_line(w / 2, h / 4, w / 4, h / 2, 0x00FF8000));
+    check_rc("Диаг 5", p_line(w / 4, h / 4, w - w / 4, h - h / 4, 0x000080FF));
     pause_ticks(25);
 }
 
@@ -167,7 +167,7 @@ static void test_blit(const u_gr_mode_info_t *m)
     uint8_t *img = (uint8_t *)malloc((uint32_t)iw * ih * bytes_pp);
     if (!img)
     {
-        printf("[FAIL] blit: no memory\n");
+        printf("[ОШИБКА] blit: Не хватает памяти\n");
         return;
     }
 
@@ -198,7 +198,7 @@ static void test_blit(const u_gr_mode_info_t *m)
         }
     }
 
-    check_rc("clear", p_fill(0, 0, w, h, 0x00202028));
+    check_rc("очистка", p_fill(0, 0, w, h, 0x00202028));
     check_rc("blit c",  p_blit(w / 2 - iw / 2, h / 2 - ih / 2, iw, ih, img));
     check_rc("blit tl", p_blit(8, 8, iw, ih, img));
     check_rc("blit br", p_blit(w - iw - 8, h - ih - 8, iw, ih, img));
@@ -217,7 +217,7 @@ static void test_copy_area(const u_gr_mode_info_t *m)
     if (bh > h - 4) bh = h - 4;
     if (bw <= 0 || bh <= 0) return;
 
-    check_rc("clear", p_fill(0, 0, w, h, 0x00404040));
+    check_rc("Очистка", p_fill(0, 0, w, h, 0x00404040));
     //эталонный квадрат в левом верхнем углу
     check_rc("src box", p_fill(0, 0, bw, bh, 0x00C04040));
     check_rc("src mark", p_fill(8, 8, bw / 3, bh / 3, 0x0040C040));
@@ -237,7 +237,7 @@ static void test_copy_area(const u_gr_mode_info_t *m)
             ny = y + dys;
         }
         //копия со сдвигом ровно на шаг — перекрытие с источником почти всегда
-        check_rc("copy", p_copy(x, y, bw, bh, nx, ny));
+        check_rc("Копирование", p_copy(x, y, bw, bh, nx, ny));
         x = nx;
         y = ny;
         if ((step & 7) == 0) pause_ticks(1);
@@ -252,21 +252,21 @@ int main(int argc, char *argv[])
 
     if (u_gr_driver_info(&drv) != 0)
     {
-        printf("gputest: no active graphic driver\n");
+        printf("gputest: Нет активного графического драйвера\n");
         return 1;
     }
     if (u_gr_current_mode(&m) != 0 || m.xres == 0 || m.yres == 0)
     {
-        printf("gputest: cannot query current mode\n");
+        printf("gputest: Не получается установить нужный видеорежим\n");
         return 1;
     }
 
-    printf("=== GPU acceleration test ===\n");
-    printf("driver: ");
+    printf("=== Тест графического ускорения ===\n");
+    printf("Драйвер: ");
     printf(drv.name);
-    printf("  modes: ");
+    printf("  режимы: ");
     printf("%d\n", drv.mode_count);
-    printf("mode: ");
+    printf("Режим: ");
     printf(m.name);
     printf("  pitch: ");
     printf("%d\n", m.pitch);
@@ -283,48 +283,48 @@ int main(int argc, char *argv[])
             want = want * 10 + (uint32_t)(*a - '0');
             a++;
         }
-        printf("switching to mode index ");
+        printf("Переключение на режим с индексом ");
         printf("%d", want);
         printf(" ...\n");
         int rc = u_gr_set_mode(want);
         if (rc != 0)
         {
-            printf("[FAIL] set_mode rc=");
+            printf("[ОШИБКА] set_mode rc=");
             printf("%d\n", (uint32_t)rc);
             return 1;
         }
         if (u_gr_current_mode(&m) != 0)
         {
-            printf("[FAIL] mode query after switch\n");
+            printf("[ОШИБКА] Запрос режима после переключения\n");
             return 1;
         }
-        printf("now: ");
+        printf("Сейчас: ");
         printf(m.name);
         printf("\n");
     }
 
-    printf("[1/5] fill bars\n");
+    printf("[1/5] заливка прямоугольников\n");
     test_fill_bars(&m);
-    printf("[2/5] fill gradient\n");
+    printf("[2/5] заливка градиентов\n");
     test_fill_gradient(&m);
-    printf("[3/5] lines + diagonals\n");
+    printf("[3/5] линии + диагонали\n");
     test_lines(&m);
-    printf("[4/5] blit image\n");
+    printf("[4/5] копирование изображения (blit)\n");
     test_blit(&m);
-    printf("[5/5] copy_area bounce\n");
+    printf("[5/5] copy_area установка\n");
     test_copy_area(&m);
-    printf("=== gputest done ===\n");
+    printf("=== Тест закончен ===\n");
 
     //вернуться в исходный режим, если переключались
     if (argc > 1 && m.index != saved_index)
     {
-        printf("restoring mode ");
+        printf("Восстановление режима ");
         printf("%d", saved_index);
         printf("\n");
         int rc = u_gr_set_mode(saved_index);
         if (rc != 0)
         {
-            printf("[FAIL] restore rc=");
+            printf("[ОШМБКА] восстановление rc=");
             printf("%d\n", (uint32_t)rc);
         }
     }

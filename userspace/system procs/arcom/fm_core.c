@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -86,7 +86,7 @@ void ui_clear_eol(void);
   #define BOX_H  "\xE2\x94\x80"   // ─
   #define BOX_V  "\xE2\x94\x82"   // │
   #define BOX_THUMB "\xE2\x96\x88" // █ (U+2588, есть в шрифте — thoth)
-  #define BOX_TRACK "\xE2\x96\x91" // ░ (U+2591, «светлый»)
+  #define BOX_TRACK "\xE2\x96\x91" // ░ (U+2591, "светлый")
 #endif
 
 // ============================================================

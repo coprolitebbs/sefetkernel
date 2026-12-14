@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -51,15 +51,14 @@ static void out_uint(unsigned v)
 
 // -------- Публичный примитив --------
 
-// Не отправляем \x1B[?25l: SEFETOS kconsole не понимает "?" внутри CSI
-// и вывел бы "25l" на экран. Курсор оставляем видимым, но прибиваем
-// его к безопасной позиции в draw-цикле.
+//Не отправляем \x1B[?25l: SEFETOS kconsole не понимает "?" внутри CSI и вывел бы "25l" на экран.
+//Курсор оставляем видимым, но прибиваем его к безопасной позиции в draw-цикле.
 void ui_init(void)
 {
     out_reset();
-    // Явно ставим чёрный фон до очистки: kconsole_clear_screen видит
-    // console_bg_active == true и заливает fill_rect'ом, а не fb_clear
-    // (который при загруженных обоях восстановил бы обои на весь экран).
+    //Явно ставим чёрный фон до очистки:
+    //kconsole_clear_screen видит  console_bg_active == true и заливает fill_rect'ом,
+    //а не fb_clear  (который при загруженных обоях восстановил бы обои на весь экран).
     out_str("\x1B[40m\x1B[2J\x1B[H");
     out_flush();
 }
@@ -104,7 +103,7 @@ void ui_pad(int count) { while (count-- > 0) out_put(' '); }
 void ui_clear_eol(void) { out_str("\x1B[K"); }
 
 // Записать строку, при необходимости обрезав, добить пробелами до max-1.
-// НЕ трогает последнюю ячейку строки — безопасно и для последней строки экрана.
+// Не трогает последнюю ячейку строки — безопасно и для последней строки экрана.
 void ui_putn(const char *s, int max)
 {
     if (max <= 1) return;
@@ -114,10 +113,9 @@ void ui_putn(const char *s, int max)
     while (i < limit) { out_put(' '); i++; }
 }
 
-// Как ui_putn, но добивает остаток строки через \x1B[K, чтобы визуально
-// залить всю ширину цветом фона. Безопасно в самой нижней строке — SEFETOS
-// не сдвигает курсор при K, а вызовы fill_rect/clear_tile проходят по всей
-// строке без wrap'а и без scroll_up.
+//Как ui_putn, но добивает остаток строки через \x1B[K, чтобы визуально залить всю ширину цветом фона.
+//Безопасно в самой нижней строке — SEFET OS  не сдвигает курсор при K, а вызовы
+//fill_rect/clear_tile проходят по всей строке без wrap'а и без scroll_up.
 void ui_putn_eol(const char *s, int max)
 {
     if (max <= 1) { out_str("\x1B[K"); return; }

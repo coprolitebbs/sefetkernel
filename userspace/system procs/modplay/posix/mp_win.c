@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -15,21 +15,20 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//mp_win.c — платформенный модуль modplay для Windows (mingw64,
-//собирается Makefile).
+//mp_win.c — платформенный модуль modplay для Windows (mingw64, собирается Makefile).
 //
-//Консоль: включается обработка ANSI (ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-//Windows 10+), escape-последовательности ядра идут в stdout как есть;
-//кодовая страница вывода принудительно 65001 (UTF-8) — иначе рамки и
-//русские строки в PowerShell превращаются в кракозяблы (как в thoth).
+//Консоль:
+//Включается обработка ANSI (ENABLE_VIRTUAL_TERMINAL_PROCESSING, Windows 10+),
+//escape-последовательности ядра идут в stdout как есть;
 //
-//Клавиатура: _kbhit/_getch; стрелки — через префикс 224; Ctrl+C — через
-//консольный обработчик (ставит флаг) + байт 0x03 + GetAsyncKeyState как
-//резервные пути.
+//Клавиатура:
+//_kbhit/_getch; стрелки — через префикс 224;
+//Ctrl+C — через консольный обработчик (ставит флаг) + байт 0x03 + GetAsyncKeyState как резервные пути.
 //
-//Аудио: waveOut (WinMM, WAVE_MAPPER, очередь из prepared-заголовков —
-//блокирующая запись удерживает реальное время); при отказе устройства
-//или явном -wav — WAV-файл в реальном времени; -fast — ускоренный рендер.
+//Аудио:
+//waveOut (WinMM, WAVE_MAPPER, очередь из prepared-заголовков —
+//блокирующая запись удерживает реальное время);
+//При отказе устройства или явном -wav — WAV-файл в реальном времени; -fast — ускоренный рендер.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -42,13 +41,11 @@
 
 #include "../include/mp_platform.h"
 
-//==========================================================================
 //  Консоль
-//==========================================================================
 
 static HANDLE g_hout;
 static DWORD  g_start_tick;
-static UINT   g_saved_cp;              //кодовая страница консоли до нас
+static UINT   g_saved_cp;              //Кодовая страница консоли до нас
 static int    g_console_out;           //stdout — реальная консоль
 static volatile int g_ctrl_flag;       //Ctrl+C пойман обработчиком
 
@@ -83,9 +80,8 @@ void mp_get_geometry(uint32_t *cols, uint32_t *rows)
     else { *cols = 80; *rows = 25; }
 }
 
-//==========================================================================
+
 //  Клавиатура
-//==========================================================================
 
 //Состояние разбора: 0 обычный, 1 после префикса 224/0xE0, 2 после ESC
 static int  k_state;
@@ -96,8 +92,8 @@ int mp_read_key(void)
     for (;;)
     {
         int c;
-        //Ctrl+C мог прийти обработчиком консоли: ENABLE_PROCESSED_INPUT
-        //глотает 0x03 из буфера, поэтому байта может не быть вовсе
+        //Ctrl+C мог прийти обработчиком консоли:
+        //ENABLE_PROCESSED_INPUT глотает 0x03 из буфера, поэтому байта может не быть вовсе
         if (g_ctrl_flag)
         {
             g_ctrl_flag = 0;
@@ -157,9 +153,7 @@ void mp_kbd_drain(void)
     while (_kbhit()) (void)_getch();
 }
 
-//==========================================================================
 //  Файлы
-//==========================================================================
 
 uint8_t *mp_load_file(const char *path, uint32_t *size)
 {
@@ -206,9 +200,7 @@ mp_dir_t *mp_opendir(const char *path)
     pattern[n++] = '*';
     pattern[n] = '\0';
 
-    //сначала выделяем структуру: FindFirstFileA пишет данные в &h->fd,
-    //писать в неинициализированный указатель нельзя (и это была причина
-    //пустого плейлиста: вызов падал с мусорным адресом)
+    //Сначала выделяем структуру - FindFirstFileA пишет данные в &h->fd
     h = (mp_dir_t *)malloc(sizeof(mp_dir_t));
     if (!h) return 0;
     fh = FindFirstFileA(pattern, &h->fd);
@@ -240,13 +232,11 @@ void mp_closedir(mp_dir_t *h)
     free(h);
 }
 
-//==========================================================================
 //  Аудио: waveOut (WinMM) или WAV-файл
-//==========================================================================
 
-//waveOut: очередь из prepared-заголовков. mp_audio_play() пишет слот за
-//слотом по кругу; когда все заняты — ждет доигрывания ближайшего. Так
-//запись сама удерживает реальное время, отдельный поток не нужен.
+//waveOut: Очередь из prepared-заголовков. mp_audio_play() пишет слот за слотом по кругу;
+//Когда все заняты — ждет доигрывания ближайшего.
+//Так запись сама удерживает реальное время, отдельный поток не нужен.
 #define WO_BUFS   6
 #define WO_BUFSZ  4096u              //байт на слот (~46 мс стерео 44.1 кГц)
 
@@ -268,8 +258,8 @@ void mp_audio_set_fast(void)            { g_fast = 1; }
 
 int mp_audio_init(void) { return 0; }
 
-//Открыть waveOut: S16LE стерео, частоту дает ядро — микшер Windows сам
-//ресемплирует под устройство. 0 = успех.
+//Открыть waveOut: S16LE стерео, частоту дает ядро — микшер Windows сам ресемплирует под устройство.
+//0 = успех.
 static int wo_configure(uint32_t rate)
 {
     WAVEFORMATEX fmt;
@@ -322,8 +312,7 @@ int mp_audio_configure(uint32_t rate, mp_audio_fmt_t *out)
         return 0;
     }
 
-    //WAV: явно заданный путь (-wav) или отказ waveOut (нет устройства,
-    //RDP-сессия без звука и т.п.)
+    //WAV: Явно заданный путь (-wav) или отказ waveOut (нет устройства, RDP-сессия без звука и т.п.)
     g_wav = fopen(g_wav_path ? g_wav_path : "modplay-out.wav", "wb");
     if (!g_wav) return -1;
 
@@ -362,7 +351,7 @@ static int wo_play(const void *buf, uint32_t bytes)
 
         if (h->dwFlags & WHDR_PREPARED)
         {
-            //слот еще звучит — ждем: именно здесь удерживается реальное время
+            //Слот еще звучит — ждем, именно здесь удерживается реальное время
             while (!(h->dwFlags & WHDR_DONE)) Sleep(2);
             waveOutUnprepareHeader(g_hwo, h, sizeof(WAVEHDR));
             h->dwFlags = 0;
@@ -379,7 +368,7 @@ static int wo_play(const void *buf, uint32_t bytes)
             r = waveOutWrite(g_hwo, h, sizeof(WAVEHDR));
             if (r != MMSYSERR_NOERROR)
             {
-                //в очередь не встало: снимаем prepared, слот остается свободен
+                //В очередь не встало, снимаем prepared, слот остается свободен
                 waveOutUnprepareHeader(g_hwo, h, sizeof(WAVEHDR));
                 h->dwFlags = 0;
             }
@@ -395,7 +384,7 @@ static int play_wav(const void *buf, uint32_t bytes)
 {
     if (!g_fast)
     {
-        //реальное время: сколько записано — столько и должно звучать
+        //Реальное время - сколько записано — столько и должно звучать
         DWORD elapsed = GetTickCount() - g_start_tick;
         DWORD should = (DWORD)((uint64_t)g_wav_bytes * 1000u /
                                ((uint64_t)g_wav_rate * g_wav_ch * 2u + 1u));
@@ -420,7 +409,7 @@ void mp_audio_drain(void)
     int i;
     if (g_mode == 1)
     {
-        //ждем доигрывания всех поставленных в очередь слотов
+        //Ждем доигрывания всех поставленных в очередь слотов
         for (i = 0; i < WO_BUFS; i++)
             if (g_hdr[i].dwFlags & WHDR_PREPARED)
                 while (!(g_hdr[i].dwFlags & WHDR_DONE)) Sleep(2);
@@ -435,7 +424,7 @@ void mp_audio_finish(void)
     if (g_mode == 1 && g_hwo)
     {
         mp_audio_drain();
-        waveOutReset(g_hwo);         //гарантия: всё вне очереди и DONE
+        waveOutReset(g_hwo);
         for (i = 0; i < WO_BUFS; i++)
         {
             if (g_hdr[i].dwFlags & WHDR_PREPARED)
@@ -465,16 +454,16 @@ void mp_audio_finish(void)
     }
 }
 
-//==========================================================================
+
 //  Прочее
-//==========================================================================
 
 void *mp_malloc(uint32_t n) { return malloc(n); }
 void  mp_free(void *p)      { free(p); }
 void  mp_yield(void)        { Sleep(3); }
 
-//Консольный обработчик: не даем системе убить процесс, а ставим флаг —
-//его забирает mp_read_key(). Возврат TRUE = событие обработано.
+//Консольный обработчик:
+//Не даем системе убить процесс, а ставим флаг — его забирает mp_read_key().
+//Возврат TRUE = событие обработано.
 static BOOL WINAPI ctrl_handler(DWORD t)
 {
     if (t == CTRL_C_EVENT || t == CTRL_BREAK_EVENT)
@@ -489,12 +478,12 @@ void mp_platform_init(void)
 {
     DWORD mode = 0;
     g_hout = GetStdHandle(STD_OUTPUT_HANDLE);
-    //ANSI-обработка (Windows 10+); на старых системах останется как есть
+    //ANSI-обработка (Windows 10+), на старых системах останется как есть
     if (g_hout && g_hout != INVALID_HANDLE_VALUE && GetConsoleMode(g_hout, &mode))
     {
         g_console_out = 1;
         SetConsoleMode(g_hout, mode | 0x0004u /*ENABLE_VIRTUAL_TERMINAL_PROCESSING*/);
-        //UTF-8 на вывод (65001): иначе рамки и русские строки в
+        //UTF-8 на вывод (65001), иначе рамки и русские строки в
         //PowerShell/cmd с системной 866/1251/437 превращаются в кракозяблы
         g_saved_cp = GetConsoleOutputCP();
         SetConsoleOutputCP(65001);
@@ -507,5 +496,5 @@ void mp_platform_shutdown(void)
 {
     SetConsoleCtrlHandler(ctrl_handler, FALSE);
     if (g_console_out && g_saved_cp)
-        SetConsoleOutputCP(g_saved_cp);       //вернуть кодовую страницу как было
+        SetConsoleOutputCP(g_saved_cp);       //Вернуть кодовую страницу как было
 }

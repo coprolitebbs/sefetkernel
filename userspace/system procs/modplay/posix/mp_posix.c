@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -15,20 +15,23 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//mp_posix.c — платформенный модуль modplay для POSIX-систем
-//(Linux, BSD, macOS; собирается Makefile).
+//mp_posix.c — платформенный модуль modplay для POSIX-систем (Linux, BSD, macOS; собирается Makefile).
 //
-//Консоль: raw-режим termios (ISIG выключен — Ctrl+C приходит байтом 0x03),
+//Консоль:
+//raw-режим termios (ISIG выключен — Ctrl+C приходит байтом 0x03),
 //ANSI-последовательности пишутся в stdout как есть.
 //
-//Клавиатура: неблокирующее чтение; ESC-последовательности (стрелки)
-//разбираются конечным автоматом с таймаутом 40 мс — одиночный ESC
-//доставляется, если продолжение не пришло.
+//Клавиатура:
+//неблокирующее чтение, ESC-последовательности (стрелки) разбираются конечным автоматом
+//с таймаутом 40 мс — одиночный ESC доставляется, если продолжение не пришло.
 //
-//Аудио: OSS /dev/dsp (Linux/BSD) или CoreAudio (macOS, AudioUnit default
-//output: рендер-коллбэк тянет S16LE стерео из кольцевого буфера), при
-//отказе или явном -wav — WAV-файл. WAV пишется в реальном времени
-//(плеер, а не ускоренный рендер); -fast отключает выдерживание темпа.
+//Аудио:
+//OSS /dev/dsp (Linux/BSD) или CoreAudio (macOS, AudioUnit default
+
+//output:
+//Рендер-коллбэк тянет S16LE стерео из кольцевого буфера), при отказе или явном -wav — WAV-файл.
+//WAV пишется в реальном времени (плеер, а не ускоренный рендер)
+//Параметр -fast отключает выдерживание темпа
 
 #include <stdlib.h>
 #include <string.h>
@@ -66,9 +69,7 @@
 
 #include "../include/mp_platform.h"
 
-//==========================================================================
 //  Консоль
-//==========================================================================
 
 static struct termios g_saved_termios;
 static int g_termios_saved = 0;
@@ -96,9 +97,8 @@ void mp_get_geometry(uint32_t *cols, uint32_t *rows)
     else { *cols = 80; *rows = 25; }
 }
 
-//==========================================================================
+
 //  Клавиатура
-//==========================================================================
 
 static long now_ms(void)
 {
@@ -112,7 +112,7 @@ static long now_ms(void)
 static int  k_esc_state;
 static long k_esc_time;
 static int  k_stdin_eof;               //stdin закрыт (pipe/файл кончился) —
-                                       //больше не опрашиваем, иначе busy-spin
+                                       //больше не опрашиваем, иначе будет зацикливание
 
 static int key_from_csi(unsigned char c)
 {
@@ -122,10 +122,10 @@ static int key_from_csi(unsigned char c)
     case 'B': return MPK_DOWN;
     case 'C': return MPK_RIGHT;
     case 'D': return MPK_LEFT;
-    case 'M': return 0;                    //мышь в некоторых терминалах
+    case 'M': return 0;                    //Мышь в некоторых терминалах
     }
     if (c >= '0' && c <= '9') { k_esc_state = 3; return -1; }
-    return 0;                              //прочие CSI не используем
+    return 0;                              //Прочие CSI не используем
 }
 
 int mp_read_key(void)
@@ -135,13 +135,14 @@ int mp_read_key(void)
     if (k_stdin_eof) return MPK_NONE;
     for (;;)
     {
-        //poll вместо прямого read: если stdin — pipe без данных (а терминала
-        //нет, raw-режим не применился), read бы заблокировал намертво
+        //poll вместо прямого чтения:
+        //Если stdin — поток без данных (а терминала нет, raw-режим не применился),
+        //чтение бы заблокировало намертво
         struct pollfd pf = { 0, POLLIN, 0 };
         int pr = poll(&pf, 1, (k_esc_state == 1) ? 40 : 0);
         if (pr <= 0)
         {
-            //нет данных: зависший одиночный ESC доставляем по таймауту
+            //Нет данных - зависший одиночный ESC доставляем по таймауту
             if (k_esc_state == 1 && now_ms() - k_esc_time >= 40)
             {
                 k_esc_state = 0;
@@ -177,7 +178,7 @@ int mp_read_key(void)
         }
         if (k_esc_state == 3)
         {
-            if (c >= '0' && c <= '9') continue;   //хвост "5~", "21~" — игнор
+            if (c >= '0' && c <= '9') continue;   //Хвост "5~", "21~" — игнор
             k_esc_state = 0;
             continue;
         }
@@ -192,9 +193,7 @@ int mp_read_key(void)
 
 void mp_kbd_drain(void) { }
 
-//==========================================================================
 //  Файлы
-//==========================================================================
 
 uint8_t *mp_load_file(const char *path, uint32_t *size)
 {
@@ -253,27 +252,26 @@ void mp_closedir(mp_dir_t *h)
     free(h);
 }
 
-//==========================================================================
 //  Аудио: OSS /dev/dsp или WAV-файл
-//==========================================================================
 
 static const char *g_wav_path;         //0 = не задан явно
 static int         g_fast;             //быстрый рендер без темпа
 static int         g_mode;             //0 нет, 1 OSS, 2 WAV, 3 CoreAudio
 
 #ifdef MP_HAVE_COREAUDIO
-//Кольцевой буфер SPSC: продюсер — mp_audio_play() в главном потоке,
-//потребитель — рендер-коллбэк CoreAudio в realtime-потоке. Позиции
-//монотонно растут, флаги памяти через __atomic (clang/gcc).
+//Кольцевой буфер SPSC:
+//продюсер — mp_audio_play() в главном потоке,
+//потребитель — рендер-коллбэк CoreAudio в realtime-потоке
 #define CA_RING_SIZE (1u << 17)        //128 KiB ~ 0.33 c стерео 48 кГц
 
 static AudioUnit       g_au;                   //default output unit
 static uint8_t         g_ca_ring[CA_RING_SIZE];
-static volatile uint32_t g_ca_rd, g_ca_wr;     //позиции в байтах
+static volatile uint32_t g_ca_rd, g_ca_wr;     //Позиции в байтах
 static uint32_t        g_ca_rate, g_ca_ch;
 
-//Рендер-коллбэк: отдаем из кольца ровно формат, заданный в
-//kAudioUnitProperty_StreamFormat (S16LE, 2 канала); недолёт — тишина.
+//Рендер-коллбэк:
+//Отдаем из кольца ровно формат, заданный в kAudioUnitProperty_StreamFormat (S16LE, 2 канала);
+//Недолёт — тишина.
 static OSStatus ca_render(void *ud, AudioUnitRenderActionFlags *flags,
                           const AudioTimeStamp *ts, UInt32 bus,
                           UInt32 nframes, AudioBufferList *bl)
@@ -300,8 +298,9 @@ static OSStatus ca_render(void *ud, AudioUnitRenderActionFlags *flags,
 }
 
 //Открыть default output unit и запустить его в нашем формате.
-//0 = успех. Частоту берем номинальную устройства — ядро само подстроит
-//частотные таблицы под out->rate (как и с uaudio на SefetOS).
+//0 = успех.
+//Частоту берем номинальную устройства — ядро само подстроит частотные таблицы под out->rate
+//(как и с uaudio на SefetOS).
 static int ca_configure(uint32_t rate)
 {
     AudioComponentDescription cd;
@@ -339,7 +338,7 @@ static int ca_configure(uint32_t rate)
     }
     if (dev_rate <= 0)
     {
-        //запасной путь: формат, который unit сам предлагает на входе
+        //Запасной путь: Формат, который unit сам предлагает на входе
         sz = sizeof(sf);
         if (AudioUnitGetProperty(g_au, kAudioUnitProperty_StreamFormat,
                                  kAudioUnitScope_Input, 0, &sf, &sz) == noErr &&
@@ -347,7 +346,7 @@ static int ca_configure(uint32_t rate)
             dev_rate = sf.mSampleRate;
     }
     if (dev_rate <= 0)
-        dev_rate = rate;         //последний шанс — просить как задумали
+        dev_rate = rate;         //Последний шанс — просить как задумали
 
     //наш клиентский формат: S16LE стерео; конверсию в формат устройства
     //AUHAL делает сам
@@ -388,7 +387,7 @@ static int ca_configure(uint32_t rate)
     return 0;
 }
 
-//блокирующая запись в кольцо (как write() в OSS)
+//Блокирующая запись в кольцо (как write() в OSS)
 static int ca_play(const void *buf, uint32_t bytes)
 {
     const uint8_t *p = (const uint8_t *)buf;
@@ -476,7 +475,7 @@ int mp_audio_configure(uint32_t rate, mp_audio_fmt_t *out)
     }
 #endif
 
-    //WAV: явно заданный путь или запасной modplay-out.wav
+    //WAV: Явно заданный путь или запасной modplay-out.wav
     g_wav = fopen(g_wav_path ? g_wav_path : "modplay-out.wav", "wb");
     if (!g_wav) return -1;
     {
@@ -510,8 +509,8 @@ static int play_wav(const void *buf, uint32_t bytes)
 {
     if (!g_fast)
     {
-        //выдерживаем реальное время: сколько должно быть записано к текущей
-        //секунде — столько и пишем, иначе убегаем от часов на скорость диска
+        //Выдерживаем реальное время: Сколько должно быть записано к текущей секунде —
+        //столько и пишем, иначе убегаем от часов на скорость диска
         long elapsed = now_ms2() - g_wav_t0;
         long should = (long)((uint64_t)g_wav_bytes * 1000u /
                              ((uint64_t)g_wav_rate * g_wav_ch * 2u + 1u));
@@ -619,9 +618,7 @@ void mp_audio_finish(void)
     }
 }
 
-//==========================================================================
 //  Прочее
-//==========================================================================
 
 void *mp_malloc(uint32_t n) { return malloc(n); }
 void  mp_free(void *p)      { free(p); }
@@ -629,8 +626,8 @@ void  mp_yield(void)        { usleep(3000); }
 
 void mp_platform_init(void)
 {
-    //raw-режим: без эха, без канонического ввода, без сигналов (Ctrl+C
-    //приходит байтом 0x03), без блокировки (VMIN=0/VTIME=0)
+    //raw-режим: Без эха, без канонического ввода, без сигналов (Ctrl+C приходит байтом 0x03),
+    //без блокировки (VMIN=0/VTIME=0)
     if (tcgetattr(0, &g_saved_termios) == 0)
     {
         g_termios_saved = 1;

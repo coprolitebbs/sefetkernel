@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -523,7 +523,7 @@ static void sel_get_range(uint32_t *out_sl, uint32_t *out_sb,uint32_t *out_el, u
     }
 }
 
-// загрузка/сохранение
+//Загрузка/сохранение
 
 static int load_file(const char *path)
 {
@@ -1489,7 +1489,8 @@ void sel_clear(void)
 
 
 
-//Универсальный хелпер: извлечь текущее выделение в выделенный malloc буфер
+//Универсальный хелпер:
+//Извлечь текущее выделение в выделенный malloc буфер
 //Возвращает NULL, если выделение пустое или OOM
 static uint8_t *sel_extract_bytes(uint32_t *out_len)
 {
@@ -1563,7 +1564,7 @@ static int sel_delete_range(void)
 
     if (sl == el)
     {
-        //односрочное удаление
+        //Односрочное удаление
         dirty_line_t *d = materialize_dirty(sl, 0);
         if (!d) return -1;
         if (eb > d->len) eb = d->len;
@@ -1576,7 +1577,7 @@ static int sel_delete_range(void)
     }
     else
     {
-        //многострочное: слить sl (до sb) с el (от eb)
+        //Многострочное: Слить sl (до sb) с el (от eb)
         uint32_t sl_len, el_len;
         const char *sl_text = get_line_text(sl, &sl_len);
         const char *el_text = get_line_text(el, &el_len);
@@ -1719,7 +1720,7 @@ static void sel_insert_at_cursor(const uint8_t *buf, uint32_t len)
     }
 }
 
-//F5: копировать выделение в позицию курсора (mcedit Copy)
+//F5: Копировать выделение в позицию курсора (mcedit Copy)
 static int sel_copy_to_cursor(void)
 {
     if (!sel_is_active())
@@ -1759,7 +1760,7 @@ static int sel_copy_to_cursor(void)
     return 0;
 }
 
-//F6: вырезать выделение и вставить в позицию курсора (mcedit Move)
+//F6: Вырезать выделение и вставить в позицию курсора (mcedit Move)
 static int sel_move_to_cursor(void)
 {
     if (!sel_is_active())
@@ -1813,7 +1814,7 @@ static int sel_move_to_cursor(void)
         new_cl = sl;
         new_cb = sb + (cb - eb);
     }
-    //else: курсор до выделения — не меняется
+    //else: Курсор до выделения — не меняется
 
     sel_delete_range();
 
@@ -1832,7 +1833,7 @@ static int sel_move_to_cursor(void)
     return 0;
 }
 
-//F8: удалить выделение (mcedit Delete)
+//F8: Удалить выделение (mcedit Delete)
 static int sel_delete_block(void)
 {
     if (!sel_is_active())
@@ -1868,7 +1869,7 @@ static bool is_edit_action(const thoth_event_t *ev)
         {
             uint32_t cp = ev->cp;
             if (cp >= 'A' && cp <= 'Z') cp = cp - 'A' + 'a';
-            return (cp == 'v' || cp == 'x');   /* paste / cut */
+            return (cp == 'v' || cp == 'x');   // paste / cut
         }
         return true;
     }
@@ -1890,8 +1891,8 @@ static bool is_edit_action(const thoth_event_t *ev)
 
 static void handle_event(const thoth_event_t *ev)
 {
-    // Bracketed paste: целый блок пришёл одним маркер-событием.
-    // Обрабатываем ДО is_edit_action и undo/redo, и возвращаемся.
+    // Bracketed paste: Целый блок пришёл одним маркер-событием.
+    // Обрабатываем до is_edit_action и undo/redo, и возвращаемся.
     if (ev->kind == EV_CHAR && ev->cp == 0xFFFF0000u)
     {
         const uint8_t *pbuf = NULL;
@@ -1952,7 +1953,7 @@ static void handle_event(const thoth_event_t *ev)
     //snapshot перед любым изменением буфера
     if (is_edit_action(ev)) push_undo_snapshot();
 
-    //клавиши
+    //Клавиши
     if (ev->kind == EV_KEY)
     {
         switch (ev->key)
@@ -1982,7 +1983,7 @@ static void handle_event(const thoth_event_t *ev)
         {
             if (sel_state == SEL_TRACKING)
             {
-                //второй F3 — зафиксировать конец выделения
+                //Второй F3 — зафиксировать конец выделения
                 uint32_t sl, sb, el, eb;
                 sel_get_range(&sl, &sb, &el, &eb);
                 if (sl == el && sb == eb)

@@ -11,7 +11,7 @@
 #
 # Пример: ./modplay track2.mod -wav /tmp/out.wav -fast
 #
-# SefetOS собирается не здесь, а build.sh из корня репозитория
+# Sefet OS собирается не здесь, а build.sh из корня репозитория
 # (ядро modplay.c + sefet/mp_sefet.c + sefet/main_sefet.c с -DSEFET_OS).
 
 CC      ?= cc

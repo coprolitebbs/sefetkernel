@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -48,12 +48,12 @@ int main(int argc, char *argv[])
 
     if (u_mouse_get(&x, &y, &b) != 0)
     {
-        printf("SYS_MOUSE_GET: -1 (mouse.drv not loaded or no device)");
+        printf("SYS_MOUSE_GET: -1 (mouse.drv не загружен, или нет устройств)");
         return 1;
     }
 
-    printf("SEFETOS mouse check: move mouse, click buttons. Any key = exit");
-    printf("cursor init: x=%d y=%d buttons=%02x", x, y, b);
+    printf("SEFET OS тест мыши: Двигайте мышть, нажимайте кнопки. Клавиша клавиатуры = Выход");
+    printf("Курсор: x=%d y=%d кнопки=%02x", x, y, b);
 
     for (;;)
     {
@@ -80,7 +80,7 @@ int main(int argc, char *argv[])
             b = nb;
 
             printf(
-                "x=%d y=%d buttons=%x %s%s%s   ",
+                "x=%d y=%d кнопки=%x %s%s%s   ",
                 x, y, b,
                 (b & U_MOUSE_BTN_LEFT)  ? "L" : "-",
                 (b & U_MOUSE_BTN_RIGHT) ? "R" : "-",
@@ -99,6 +99,6 @@ int main(int argc, char *argv[])
     }
 
     if (last_px >= 0) u_clear_tile((uint32_t)last_px, (uint32_t)last_py, COL_BG);
-    printf("mouse check: exit");
+    printf("Тест мыши: выход");
     return 0;
 }

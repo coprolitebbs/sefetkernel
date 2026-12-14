@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -15,12 +15,12 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//sine — демонстрация общей аудио-библиотеки (uaudio) без привязки к железу.
+//sine - демонстрация общей аудио-библиотеки (uaudio) без привязки к железу
 //
 //Попытки воспроизведения (первая удавшаяся выигрывает):
-//  1. 44100 Гц, стерео, S16_LE — основной путь (AC97, SB16 16-bit DMA);
-//  2. 44100 Гц, моно,  S16_LE — запасной;
-//  3. 44100 Гц, стерео, S8     — 8-битный DMA;
+//  1. 44100 Гц, стерео, S16_LE - основной путь (AC97, SB16 16-bit DMA);
+//  2. 44100 Гц, моно,  S16_LE - запасной;
+//  3. 44100 Гц, стерео, S8     - 8-битный DMA;
 //     мертвые комбинации драйвер сам отклоняет через SND_ERR_BADFORMAT после верификации
 //     старта (по IRQ-статусу DSP и движению счетчика 8237), так что попытка либо играет,
 //     либо быстро пропускается.
@@ -132,7 +132,7 @@ static uint32_t gen_s16(int16_t *out, uint32_t frames, uint32_t *phase,
     return frames * 2 * 2;
 }
 
-//Генерация МОНО-кадров S16 (запасной путь при мертвом стерео);
+//Генерация моно-кадров S16 (запасной путь при мертвом стерео);
 //Возврат - кот-во байтов
 static uint32_t gen_s16_mono(int16_t *out, uint32_t frames, uint32_t *phase,
                              uint32_t step)
@@ -188,7 +188,7 @@ static int run_stream(uint32_t rate, uint32_t channels, uint32_t format)
 
     if (audio_configure(rate, channels, format) != 0) return -1;
 
-    printf("sine: %d Hz, %d ch, %s -> playing\n",
+    printf("sine: %d Гц, %d каналов, %s -> проигрывание\n",
            rate, channels, format == SND_FMT_S16_LE ? "S16_LE" : "S8");
 
     last_hw = audio_ctl()->hw_pos;
@@ -222,15 +222,15 @@ int main(int argc, char *argv[])
 {
     (void)argc; (void)argv;
 
-    printf("sine: searching audio driver...\n");
+    printf("sine: Поиск аудио драйвера...\n");
     if (audio_init() != 0)
     {
-        printf("sine: no audio driver (drv_open(\"sound\") failed)\n");
+        printf("sine: Аудио драйвер не обнаружен (drv_open(\"sound\") не удалось)\n");
         return 1;
     }
 
     snd_uctl_t *ctl = audio_ctl();
-    printf("sine: ring=%d bytes, buf=%d x%d\n",
+    printf("sine: ring=%d байт, buf=%d x%d\n",
            ctl->ring_bytes, ctl->buf_bytes, ctl->nbufs);
 
     audio_volume(SND_MIX_CH_MASTER, 80, 80);
@@ -238,7 +238,7 @@ int main(int argc, char *argv[])
     //Попытка 1: S16_LE стерео (основной путь)
     if (run_stream(44100, 2, SND_FMT_S16_LE) == 0)
     {
-        printf("sine: done (S16_LE stereo). underruns=%d\n",
+        printf("sine: Готово (S16_LE стерео). underruns=%d\n",
                audio_ctl()->underruns);
         audio_shutdown();
         return 0;
@@ -246,28 +246,28 @@ int main(int argc, char *argv[])
 
     //Попытка 2: S16_LE моно (запасной путь; мертвую комбинацию драйвер отклонит после
     //верификации старта)
-    printf("sine: S16 stereo stalled, trying mono...\n");
+    printf("sine: S16 стерео застряло (stalled), пробуем моно...\n");
     audio_stop();
     if (run_stream(44100, 1, SND_FMT_S16_LE) == 0)
     {
-        printf("sine: done (S16_LE mono). underruns=%d\n",
+        printf("sine: Готово (S16_LE моно). underruns=%d\n",
                audio_ctl()->underruns);
         audio_shutdown();
         return 0;
     }
 
     //Попытка 3: S8 стерео (8-битный DMA)
-    printf("sine: S16 mono stalled, falling back to S8...\n");
+    printf("sine: S16 моно застряло (stalled), пробуем снова S8...\n");
     audio_stop();
     if (run_stream(44100, 2, SND_FMT_S8) == 0)
     {
-        printf("sine: done (S8 fallback). underruns=%d\n",
+        printf("sine: Готово (S8 fallback). underruns=%d\n",
                audio_ctl()->underruns);
         audio_shutdown();
         return 0;
     }
 
-    printf("sine: playback failed\n");
+    printf("sine: Ошибка проигрывания\n");
     audio_shutdown();
     return 1;
 }

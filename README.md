@@ -1,6 +1,6 @@
-# Sefetkernel
+# Sefet OS
 
-**Sefetkernel** — экспериментальное ядро и загрузчик операционной системы для архитектуры x86.
+**Sefet OS** — экспериментальное ядро и загрузчик операционной системы для архитектуры x86.
 
 Загрузчик написан на NASM Assembly.
 
@@ -258,4 +258,4 @@ qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -vga std -dis
 - Полезные утилиты
 - графическая подсистема с оконным интерфейсом
 
-# sefetkernel
+# Sefet OS

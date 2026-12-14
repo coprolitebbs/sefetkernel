@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -896,7 +896,7 @@ int tp_clipboard_set(const void *buf, uint32_t size)
     if (!OpenClipboard(NULL)) return -1;
     EmptyClipboard();
 
-    // UTF-8 → UTF-16
+    // UTF-8 -> UTF-16
     int wlen = MultiByteToWideChar(CP_UTF8, 0, (const char*)buf, (int)size, NULL, 0);
     if (wlen <= 0)
     {

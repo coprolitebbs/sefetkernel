@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -463,8 +463,8 @@ void kconsole_update_cursor(void)
     if (current_tty->kernel_line_active)
     {
         //Курсор канонического редактора ядра (cooked STDIN)
-        //Позиция уже лежит в kernel_cursor_row/col (пересчитана редактором
-        //от конца строки, переживает переносы и скролл)
+        //Позиция уже лежит в kernel_cursor_row/col (пересчитана редактором от конца строки,
+        //переживает переносы и скролл)
         if (tick_count - current_tty->last_blink_tick >= current_tty->cursor_tick_count)
         {
             current_tty->last_blink_tick = tick_count;
@@ -613,7 +613,7 @@ void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
         current_tty->matrix[cell_y][cell_x].bg = cell_bg;
     }
 
-    //заливка фона до глифа
+    //Заливка фона до глифа
     if (cell_bg != 0xFFFFFFFF && fb && fb->fill_rect)
     {
         fb->fill_rect(current_tty->cursor_x, current_tty->cursor_y,
@@ -692,7 +692,7 @@ void kernel_stdout_write_char(char c, uint32_t color)
 
     //UTF-8 декодирование
     uint32_t cp = utf8_feed_byte(b);
-    if (cp == 0) return;  //ещё не собрано
+    if (cp == 0) return;  //Ещё не собрано
 
     kernel_stdout_write_codepoint(cp, color);
 }

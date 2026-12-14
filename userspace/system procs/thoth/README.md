@@ -32,7 +32,7 @@
   - **Windows** — Win32 API (`OpenClipboard` / `SetClipboardData` с `CF_UNICODETEXT`);
   - **macOS** — `pbcopy` / `pbpaste`;
   - **Linux** — `wl-copy` / `wl-paste` (Wayland) или `xclip` (X11); выбор автоматический по `XDG_SESSION_TYPE`;
-  - **SEFET OS** — системный вызов `SYS_CLIPBOARD`, буфер per-TTY (все процессы одного терминала делят один clipboard).
+  - **Sefet OS** — системный вызов `SYS_CLIPBOARD`, буфер per-TTY (все процессы одного терминала делят один clipboard).
 - **Command на macOS.** Бэкенд `platform_posix.c` активирует Kitty keyboard protocol (`ESC[>1u` в `tp_init`). Терминалы, поддерживающие CSI-u, присылают `Cmd+C` / `Cmd+V` / `Cmd+X` / `Cmd+Z` / `Cmd+Y` как отдельные события с флагом `cmd`; редактор обрабатывает их наравне с `Ctrl+…`. Работает в Kitty, WezTerm, foot, Alacritty 0.13+ из коробки; в iTerm2 — после включения `Enable "CSI u" mode` и переназначения `⌘C`/`⌘V`/`⌘X` на пропуск в приложение. В Terminal.app Cmd-комбинации перехватываются самим эмулятором, используйте `Ctrl+C/V/X`.
 - **Bracketed paste.** Если терминал отправляет маркеры `ESC[200~ … ESC[201~`, вставка приходит из `tp_read_event()` одним событием-маркером (`EV_CHAR` с `cp == 0xFFFF0000u`). Ядро забирает содержимое через `tp_take_paste_buf()` и обрабатывает как единую операцию: выделение корректно заменяется, undo откатывает всю вставку за один шаг. На терминалах без bracketed paste ввод идёт посимвольно.
 - **Любой размер файла**, который влезает на диск, при условии `line_count < 2^32`.
@@ -326,7 +326,7 @@ typedef struct {
 **tp_clipboard_*** — системный буфер обмена:
 
 - **POSIX**: `platform_posix.c` общается с системным clipboard через `popen()` к платформенной утилите (`pbcopy`/`pbpaste` на macOS, `wl-copy`/`wl-paste` на Wayland, `xclip` на X11). Размер буфера кэшируется между вызовами; `tp_clipboard_size()` возвращает сохранённый размер без обращения к внешней утилите.
-- **SEFET OS**: kernel heap через syscall (лимит 1 МБ, per-TTY разделение).
+- **Sefet OS**: kernel heap через syscall (лимит 1 МБ, per-TTY разделение).
 
 ## Ограничения
 

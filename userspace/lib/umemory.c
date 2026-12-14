@@ -1,10 +1,27 @@
+/*
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 #include "../include/umemory.h"
 #include "../include/ustd.h"
 #include "../include/syscall.h"
 #include <stddef.h>
 #include <stdint.h>
 
-//низкоуровневые обёртки над syscall
+//Низкоуровневые обёртки над syscall
 
 void* u_alloc_page(void)
 {
@@ -44,15 +61,15 @@ void* u_sbrk(int32_t increment)
     return (void*)ret;
 }
 
-//аллокатор
+//Аллокатор
 //Формат блока в памяти:
 //    [ u_hdr_t | payload ... ]
 //      8 байт    size
 //hdr.magic == SMALL_MAGIC  ->  hdr.info = индекс класса slab размер слота = 16 << hdr.info
 //hdr.magic == LARGE_MAGIC  ->  hdr.info = сколько contiguous-страниц
 // Для SMALL-пути базовые страницы держатся в slab-пулах до конца процесса
-// (переиспользуются через freelist). Для LARGE-пути страницы освобождаются
-// в PMM при free()
+// (переиспользуются через freelist).
+//Для LARGE-пути страницы освобождаются в PMM при free()
 
 #define SMALL_MAGIC  0x534D4C42u    //"SMLB"
 #define LARGE_MAGIC  0x4C415247u    //"LARG"
@@ -71,7 +88,7 @@ typedef struct u_slot
     struct u_slot *next;
 } u_slot_t;
 
-//список свободных слотов для каждого класса (индекс = класс)
+//Список свободных слотов для каждого класса (индекс = класс)
 static u_slot_t *class_free_list[NUM_CLASSES] = {0};
 
 static inline uint32_t slot_size_for(int cls)
@@ -79,7 +96,7 @@ static inline uint32_t slot_size_for(int cls)
     return 16u << cls;              //16, 32, 64, ... 2048
 }
 
-//индекс класса для запроса size, или -1 если нужен LARGE
+//Индекс класса для запроса size, или -1 если нужен LARGE
 static int class_for(uint32_t size)
 {
     if (size > SMALL_MAX_PAYLOAD) return -1;
@@ -89,7 +106,7 @@ static int class_for(uint32_t size)
     return cls;
 }
 
-//забирает одну страницу у ядра и нарезает на слоты класса
+//Забирает одну страницу у ядра и нарезает на слоты класса
 static void refill_class(int cls)
 {
     uint8_t *page = (uint8_t *)u_alloc_page();
@@ -137,7 +154,7 @@ void *malloc(size_t size)
         void *p = u_alloc_page();
         if (!p)
         {
-            //откат того, что уже выделили
+            //Откат того, что уже выделили
             if (base)
             {
                 for (uint32_t j = 0; j < i; j++)
@@ -163,7 +180,7 @@ void free(void *ptr)
     if (h->magic == SMALL_MAGIC)
     {
         uint32_t cls = h->info;
-        if (cls >= NUM_CLASSES) return; //повреждено — игнорируем
+        if (cls >= NUM_CLASSES) return; //Повреждено — игнорируем
         u_slot_t *s = (u_slot_t *)h;
         s->next = class_free_list[cls];
         class_free_list[cls] = s;
@@ -179,6 +196,6 @@ void free(void *ptr)
         return;
     }
 
-    //неизвестный magic — либо double free, либо чужой указатель.
+    //Неизвестный magic — либо double free, либо чужой указатель.
     //молча игнорируем, чтобы не рвать процесс на ровном месте
 }

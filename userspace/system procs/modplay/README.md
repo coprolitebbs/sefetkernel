@@ -93,7 +93,7 @@ DMA — позиции потока не сбрасываются.
 
 ## Кроссплатформенность
 
-Структура — по образцу arcom: ядро `modplay.c` не знает о платформе и
+Структура — ядро `modplay.c` не знает о платформе и
 зовет только обертки `mp_*` из `include/mp_platform.h` (консоль, клавиши,
 файлы/каталоги, аудио, память, yield):
 
@@ -111,7 +111,7 @@ DMA — позиции потока не сбрасываются.
       posix/main_posix.c  точка входа POSIX/Windows
       Makefile            make / make windows / make windows32
 
-SefetOS-версия собирается `build.sh` (флаг `-DSEFET_OS` уже в
+Sefet OS-версия собирается `build.sh` при сборке самой системы (флаг `-DSEFET_OS` уже в
 `$USER_CCFLAGS_ELF`), попадает в HDD-образ в `/bin/modplay.elf`:
 
     $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/modplay.c" -o bin/u_modplay.o
@@ -138,7 +138,7 @@ POSIX/Windows-сборки (в папке проекта):
 ## Проверка математики без эмулятора
 
 Хостовая сборка — это и есть стенд: тот же код микшера и визуализации,
-что и на SefetOS (WAV/OSS вместо uaudio, termios вместо сканкодов):
+что и на Sefet OS (WAV/OSS вместо uaudio, termios вместо сканкодов):
 
     make
     ./modplay test.mod -fast -wav /tmp/out.wav    # рендер для valgrind/asan

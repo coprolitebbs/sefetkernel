@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,8 +20,8 @@
 //Показывает карточку драйвера (приватный SB16_OP_GET_INFO), читает и пишет
 // /config/drivers/sb16.cfg через VFS, и просит драйвер применить параметры на лету
 //(SB16_OP_APPLY_CONFIG = перечитать конфиг + пере-детект DSP).
-//Штатное применение ioctl-модели: утилита знает о драйвере только op-коды из sb16_user.h,
-//ядро — ничего о SB16.
+//Штатное применение ioctl-модели:
+//Утилита знает о драйвере только op-коды из sb16_user.h, ядро — ничего о SB16.
 //
 //  sbconfig                — карточка драйвера + конфиг
 //  sbconfig apply          — перечитать конфиг, пере-детект DSP
@@ -29,8 +29,8 @@
 //  sbconfig set io=0x220 irq=5 dma=1 hdma=5 probe=0
 //                          — записать конфиг + применить немедленно
 //
-//Типовое применение: посмотреть в BIOS Setup адреса SB16,
-//потом "sbconfig set io=..." "sbconfig probe" — и звук, в теории, заведется.
+//Типовое применение: Посмотреть в BIOS Setup адреса SB16, потом
+//"sbconfig set io=..." "sbconfig probe" — и звук, в теории, заведется.
 
 #include "../../include/ustd.h"
 #include "../../include/fileattrs.h"
@@ -47,10 +47,7 @@
 
 static int srow = ROW0;
 
-//u_printf — variadic; обертка-макрос, чтобы двигать строку вывода
-//#define OUT(color, ...) do { u_printf(16, srow, (color), __VA_ARGS__); srow += ROW_STEP; } while (0)
-
-//---- мини-строки (в ustd их нет, тянуть lib не хочется) ----
+//---- Мини-строки (в ustd их нет, тянуть lib не хочется) ----
 static int s_eq(const char *a, const char *b)
 {
     while (*a && *b) { if (*a != *b) return 0; a++; b++; }
@@ -67,7 +64,7 @@ static int s_prefix(const char *a, const char *b, int n)
     return 1;
 }
 
-// ---- мини-парсер значений (0x.. -> hex, иначе dec) ----
+// ---- Мини-парсер значений (0x.. -> hex, иначе dec) ----
 static uint32_t parse_num(const char *s, int *ok)
 {
     *ok = 0;
@@ -100,21 +97,21 @@ static uint32_t parse_num(const char *s, int *ok)
     return v;
 }
 
-// ---- карточка драйвера ----
+// ---- Карточка драйвера ----
 static int show_card(void)
 {
     int h = drv_open("sb16");
     if (h < 0)
     {
-        printf("sbconfig: drv_open(\"sb16\") failed (%d)\n", h);
-        printf("драйвер не загружен: slot sb16.drv в boot.cfg?\n");
+        printf("sbconfig: drv_open(\"sb16\") вернул ошибку (%d)\n", h);
+        printf("Драйвер не загружен: слот sb16.drv в boot.cfg?\n");
         return 1;
     }
 
     sb16_info_t info;
     if (drv_ioctl(h, SB16_OP_GET_INFO, &info, sizeof(info)) != 0)
     {
-        printf("sbconfig: SB16_OP_GET_INFO failed\n");
+        printf("sbconfig: SB16_OP_GET_INFO вернул ошибку\n");
         drv_close(h);
         return 1;
     }
@@ -125,21 +122,21 @@ static int show_card(void)
             (int)info.dsp_major, (int)info.dsp_minor, info.io,
             info.irq, info.dma, info.hdma);
         if (info.hdma_broken)
-            printf("16-bit DMA ne ozhil: S16 otklonyaetsya, tolko S8/U8\n");
+            printf("16-bit DMA не работает: S16 отклоняется, только S8/U8\n");
     }
     else
-        printf("SB16 not found (diag=%d val=%x) — см. sb16.cfg/BIOS\n",
+        printf("SB16 не найден (diag=%d val=%x) — см. sb16.cfg/BIOS\n",
             (int)info.diag, info.diag_val);
 
     printf("rate=%d ch=%d state=%s hw_pos=%d\n",
         info.rate, info.channels,
-        info.state == SND_UST_RUNNING ? "RUNNING" : "STOPPED",
+        info.state == SND_UST_RUNNING ? "ЗАПУЩЕНО" : "ОСТАНОВЛЕНО",
         info.hw_pos);
 
     //снимок активного потока (универсальный SND_UOP_*), если shared есть
     snd_uctl_t ctl;
     if (drv_ioctl(h, SND_UOP_GET_INFO, &ctl, sizeof(ctl)) == 0)
-        printf("ring=%d bytes (buf %d x %d) sw=%d underruns=%d\n",
+        printf("ring=%d байт (buf %d x %d) sw=%d underruns=%d\n",
             ctl.ring_bytes, ctl.buf_bytes, ctl.nbufs,
             ctl.sw_pos, ctl.underruns);
 
@@ -147,7 +144,7 @@ static int show_card(void)
     return 0;
 }
 
-// ---- дамп текущего конфига ----
+// ---- Дамп текущего конфига ----
 static void show_config(void)
 {
     int fd = open(CFG_PATH, FS_OPEN_READ);
@@ -176,7 +173,7 @@ static void show_config(void)
     }
 }
 
-// ---- запись конфига (без libc: ручное форматирование) ----
+// ---- Запись конфига (без libc: ручное форматирование) ----
 static char *put_str(char *d, const char *s)
 {
     while (*s) *d++ = *s++;
@@ -224,14 +221,14 @@ static int write_config(uint32_t io, uint32_t irq, uint32_t dma,
     int fd = open(CFG_PATH, FS_OPEN_WRITE | FS_OPEN_TRUNCATE | FS_OPEN_CREATE);
     if (fd < 0)
     {
-        printf("sbconfig: cannot open %s for write (%d)\n", CFG_PATH, fd);
+        printf("sbconfig: Не открывается для записи %s (%d)\n", CFG_PATH, fd);
         return 1;
     }
     int w = u_write(fd, buf, n);
     close(fd);
     if (w != n)
     {
-        printf("sbconfig: write failed (%d/%d)\n", w, n);
+        printf("sbconfig: Запись не удалась (%d/%d)\n", w, n);
         return 1;
     }
     printf("%s записан: io=0x%x irq=%d dma=%d hdma=%d probe=%d\n",
@@ -239,30 +236,30 @@ static int write_config(uint32_t io, uint32_t irq, uint32_t dma,
     return 0;
 }
 
-// ---- apply: попросить драйвер перечитать конфиг и пере-детектить ----
+// ---- Попросить драйвер перечитать конфиг и передетектить ----
 static int apply_config(void)
 {
     int h = drv_open("sb16");
     if (h < 0)
     {
-        printf("sbconfig: drv_open(\"sb16\") failed (%d)", h);
+        printf("sbconfig: drv_open(\"sb16\") вернул ошибку (%d)", h);
         return 1;
     }
     int rc = drv_ioctl(h, SB16_OP_APPLY_CONFIG, 0, 0);
     if (rc != 0)
     {
-        printf("sbconfig: APPLY_CONFIG failed (%d) — поток играет?\n", rc);
+        printf("sbconfig: APPLY_CONFIG вернул ошибку (%d) — поток играет?\n", rc);
         drv_close(h);
         return 1;
     }
     drv_close(h);
-    printf("sbconfig: конфиг применен\n");
+    printf("sbconfig: Конфиг применен\n");
     return 0;
 }
 
 int main(int argc, char *argv[])
 {
-    printf("sbconfig: Sound Blaster 16 configuration tool\n");
+    printf("sbconfig: Конфигурационная утилита Sound Blaster 16\n");
 
     if (argc >= 2)
     {
@@ -296,10 +293,10 @@ int main(int argc, char *argv[])
                 else if (s_prefix(a, "dma=", 4))  dma   = parse_num(a + 4, &ok);
                 else if (s_prefix(a, "hdma=", 5)) hdma  = parse_num(a + 5, &ok);
                 else if (s_prefix(a, "probe=", 6)) probe = parse_num(a + 6, &ok);
-                else { printf("sbconfig: unknown key '%s'\n", a); return 1; }
+                else { printf("sbconfig: неизвестный аргумент '%s'\n", a); return 1; }
                 if (!ok)
                 {
-                    printf("sbconfig: bad value in '%s'\n", a);
+                    printf("sbconfig: Неправильное значение в '%s'\n", a);
                     return 1;
                 }
             }
@@ -310,8 +307,8 @@ int main(int argc, char *argv[])
             }
             return 0;
         }
-        printf("sbconfig: unknown command '%s'\n", argv[1]);
-        printf("use: sbconfig [apply|probe|set io=0x220 irq=5 dma=1 hdma=5]\n");
+        printf("sbconfig: Неизвестная команда '%s'\n", argv[1]);
+        printf("Использование: sbconfig [apply|probe|set io=0x220 irq=5 dma=1 hdma=5]\n");
         return 1;
     }
 

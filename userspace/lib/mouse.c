@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,7 +16,7 @@
  */
 
 //mouse.c — пользовательские обертки над системными вызовами мыши
-//(по стилю аналогично ugraph.c). Линкуется в приложение как u_mouse.o.
+//Линкуется в приложение как u_mouse.o.
 
 #include "../include/mouse.h"      //SYS_MOUSE_* тянутся из syscall.h через mouse.h
 

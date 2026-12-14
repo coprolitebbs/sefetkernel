@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,15 +19,15 @@
 
 int main(int argc, char *argv[])
 {
-    printf("\n=== Userspace CLI Arguments Parsing Test ===\n");
-    printf("Total arguments count (argc): %d\n", argc);
+    printf("\n=== Проверка аргументов программы для юзерспейса ===\n");
+    printf("Всего аргументов (argc): %d\n", argc);
 
     for (int i = 0; i < argc; i++)
     {
         printf("  argv[%d] = \"%s\"\n", i, argv[i]);
     }
 
-    printf("=== CLI Parsing Test Completed Successfully ===\n");
+    printf("=== Тест завершен успешно ===\n");
     return 0;
 }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -93,7 +93,7 @@ static void cfg_trim(char *out, const char *in)
 
 
 
-//Конструктор: открытие файла, проверка ограничений 64Кб и аллокация буфера
+//Конструктор: Открытие файла, проверка ограничений 64Кб и аллокация буфера
 cfg_file_t *cfg_open(const char *path, uint32_t flags, bool use_bufferisation)
 {
     int fd = open(path, flags);
@@ -175,7 +175,7 @@ cfg_file_t *cfg_open(const char *path, uint32_t flags, bool use_bufferisation)
 }
 
 
-//Деструктор: автоматическое закрытие дескрипторов и очистка памяти страниц ОЗУ
+//Автоматическое закрытие дескрипторов и очистка памяти страниц ОЗУ
 void cfg_close(cfg_file_t *cfg_file)
 {
     if (!cfg_file) return;

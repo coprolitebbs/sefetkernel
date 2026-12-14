@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -136,7 +136,7 @@ int main(int argc, char *argv[])
     int dir_fd = open(target_dir, 1);
     if (dir_fd < 0)
     {
-        printf("ls: cannot open directory '%s'\n", target_dir[0] == '\0' ? "./" : target_dir);
+        printf("ls: Ошибка открытия директории '%s'\n", target_dir[0] == '\0' ? "./" : target_dir);
         return -1;
     }
 
@@ -165,7 +165,7 @@ int main(int argc, char *argv[])
             print_flags(st.attributes, entry.type);
 
             //Выводим номер Инода (из entry) и точный размер файла (из st)
-            printf("ino: %d  size: %d B  ", (uint32_t)entry.inode, (uint32_t)st.size);
+            printf("ino: %d  размер: %d Б  ", (uint32_t)entry.inode, (uint32_t)st.size);
 
             //Выводим человеческую дату последней модификации из ext2
             print_datetime(st.modify_time);

@@ -111,4 +111,9 @@ int  pci_registry_get(int idx, pci_dev_record_t *out);
 //Возвращает 0 при успехе, -1 если устройство не найдено или offset вне диапазона
 int  pci_registry_read_cfg(uint32_t bdf, uint8_t offset, uint32_t *out_value);
 
+
+
+//Функция завершения ОС
+void kernel_halt_all(void);
+
 #endif

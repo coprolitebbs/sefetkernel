@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,8 +22,8 @@ int main(int argc, char *argv[])
 {
     if (argc < 2)
     {
-        printf("touch: missing file operand\n");
-        printf("Usage: touch [file_path]\n");
+        printf("touch: Неправильный аргумент\n");
+        printf("Использование: touch [file_path]\n");
         return -1;
     }
     for (int i = 1; i < argc; i++)
@@ -32,7 +32,7 @@ int main(int argc, char *argv[])
         int fd = open(filename, FS_OPEN_CREATE);
         if (fd < 0)
         {
-            printf("touch: cannot touch '%s': file generation failed\n", filename);
+            printf("touch: Нельзя создать '%s': Создание файла не удалось\n", filename);
             continue;
         }
         close(fd);

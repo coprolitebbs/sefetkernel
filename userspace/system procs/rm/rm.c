@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,8 +22,8 @@ int main(int argc, char *argv[])
 {
     if (argc < 2)
     {
-        printf("rm: missing operand\n");
-        printf("Usage: rm [file_path1] [file_path2] ...\n");
+        printf("rm: Потерян аргумент\n");
+        printf("Использование: rm [file_path1] [file_path2] ...\n");
         return -1;
     }
     for (int i = 1; i < argc; i++)
@@ -32,7 +32,7 @@ int main(int argc, char *argv[])
         int res = unlink(filename);
         if (res != 0)
         {
-            printf("rm: cannot remove '%s': no such file or access denied, code %d\n", filename,res);
+            printf("rm: Нельзя удалить '%s': Нет файла или доступ запрещен, код %d\n", filename,res);
             continue;
         }
     }

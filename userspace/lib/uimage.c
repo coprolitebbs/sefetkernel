@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -226,7 +226,7 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
 #define UI_PNG_MAX_PIXELS    (16u * 1024u * 1024u)   //предел на w*h
 #define UI_PNG_MAX_FILE      (64u * 1024u * 1024u)   //предел на размер файла
 
-//последняя ошибка (для отладки через printf)
+//Последняя ошибка (для отладки через printf)
 static char ui_png_err[80] = "no error";
 
 const char *uimage_png_last_error(void)
@@ -303,7 +303,7 @@ static uint32_t ui_png_adler32(const uint8_t *buf, uint32_t len)
     return (b << 16) | a;
 }
 
-//побитовый читатель (LSB-first, как в deflate)
+//Побитовый читатель (LSB-first, как в deflate)
 typedef struct
 {
     const uint8_t *data;
@@ -313,7 +313,7 @@ typedef struct
     int            bitcnt;
 } ui_png_bitrd_t;
 
-//возвращает беззнаковое значение need<=16 бит или -1 (данные кончились)
+//Возвращает беззнаковое значение need<=16 бит или -1 (данные кончились)
 static int ui_png_bits(ui_png_bitrd_t *br, int need)
 {
     int val;
@@ -330,11 +330,11 @@ static int ui_png_bits(ui_png_bitrd_t *br, int need)
     return val;
 }
 
-//каноническое дерево Хаффмана
+//Каноническое дерево Хаффмана
 typedef struct
 {
-    uint16_t count[16];    //число кодов каждой длины
-    uint16_t symbol[288];  //символы в порядке (длина, номер)
+    uint16_t count[16];    //Число кодов каждой длины
+    uint16_t symbol[288];  //Символы в порядке (длина, номер)
 } ui_png_huff_t;
 
 //0 - ок, 1 - пустое дерево (нет кодов), -1 - переполнение кодов
@@ -363,7 +363,7 @@ static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
     return 0;
 }
 
-//возвращает символ или -1/-2 (ошибка потока)
+//Возвращает символ или -1/-2 (ошибка потока)
 static int ui_png_huff_decode(ui_png_bitrd_t *br, const ui_png_huff_t *h)
 {
     int code = 0, first = 0, index = 0, len, bit, cnt;
@@ -384,7 +384,7 @@ static int ui_png_huff_decode(ui_png_bitrd_t *br, const ui_png_huff_t *h)
     return -2;
 }
 
-//таблицы длин/дистанций deflate (RFC 1951, раздел 3.2.5)
+//Таблицы длин/дистанций deflate (RFC 1951, раздел 3.2.5)
 static const uint16_t ui_png_lbase[29] =
 {
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
@@ -406,7 +406,7 @@ static const uint8_t ui_png_dext[30] =
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
     7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
 };
-/* порядок длин кода длин (RFC 1951, 3.2.7) */
+//Порядок длин кода длин (RFC 1951, 3.2.7)
 static const uint8_t ui_png_clcidx[19] =
 {
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
@@ -726,9 +726,8 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
 
 //распаковка данных IDAT (RFC 1950)
 //IDAT может содержать несколько склеенных zlib-потоков —
-//при Adam7-интерлейсе каждый проход сжимается отдельным потоком
-//(так пишут libpng, PIL, GIMP). Поэтому после каждого потока
-//читаем его Adler32 и, если изображение распаковано не целиком,
+//при Adam7-интерлейсе каждый проход сжимается отдельным потоком (так пишут libpng, PIL, GIMP).
+//Поэтому после каждого потока читаем его Adler32 и, если изображение распаковано не целиком,
 //продолжаем следующим потоком.
 //Коды ошибок (для switch в ui_png_decode):
 // -1  данные кончились           -2  битый stored-блок
@@ -841,7 +840,7 @@ static int ui_png_unfilter_row(uint8_t *row, const uint8_t *prev,
     return 0;
 }
 
-//геометрия проходов Adam7
+//Геометрия проходов Adam7
 static const uint8_t ui_png_ix0[7] = {0, 4, 0, 2, 0, 1, 0};
 static const uint8_t ui_png_iy0[7] = {0, 0, 4, 0, 2, 0, 1};
 static const uint8_t ui_png_idx[7] = {8, 8, 4, 4, 2, 2, 1};
@@ -877,8 +876,8 @@ static uint32_t ui_png_bit_sample(const uint8_t *row, uint32_t x, uint32_t depth
 static uint8_t ui_png_pal_r[256], ui_png_pal_g[256], ui_png_pal_b[256], ui_png_pal_a[256];
 
 
-//Декодирует PNG из памяти в буфер B,G,R,A (4 байта на пиксель,
-//строки сверху-вниз). Возвращает буфер (malloc) или NULL
+//Декодирует PNG из памяти в буфер B,G,R,A (4 байта на пиксель, строки сверху-вниз).
+//Возвращает буфер (malloc) или NULL
 //ls — необязательные колбэки прогресса (как в TGA)
 static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
                               uint32_t *out_w, uint32_t *out_h,
@@ -1106,8 +1105,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
                 ui_png_fail("PNG: IDAT до IHDR");
                 return NULL;
             }
-            //IDAT считаем все, даже если между ними вклинились
-            //вспомогательные чанки — так же терпимо делает libpng
+            //IDAT считаем все, даже если между ними вклинились вспомогательные чанки — так же терпимо делает libpng
             if (idat_total == 0) idat_pos0 = pos;
             if (ui_png_crc32(t, clen + 4) != ui_png_be32(d + clen))
             {
@@ -1128,7 +1126,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
         }
         else
         {
-            //прочие (вспомогательные) чанки пропускаем
+            //Прочие (вспомогательные) чанки пропускаем
         }
 
         pos += 12 + clen;
@@ -1151,7 +1149,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
     }
     //IEND не обязателен: обрезанный хвост поймает Adler32
 
-    //геометрия
+    //Геометрия
     {
         uint32_t pw[7], ph[7], rowb[7];
         uint32_t x0, y0, dx, dy;
@@ -1175,7 +1173,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
             }
             pw[p] = (w > x0) ? (w - x0 + dx - 1) / dx : 0;
             ph[p] = (h > y0) ? (h - y0 + dy - 1) / dy : 0;
-            //пустой проход (нет пикселей) не даёт ни байта в поток —
+            //Пустой проход (нет пикселей) не даёт ни байта в поток —
             //ни строк, ни фильтр-байтов (так пишут libpng/PIL/GIMP)
             if (pw[p] == 0 || ph[p] == 0)
             {
@@ -1187,11 +1185,11 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
         }
     }
 
-    //проход 2: склейка IDAT
+    //Проход 2: склейка IDAT
     zdata = (uint8_t *)malloc(idat_total);
     if (!zdata)
     {
-        ui_png_fail("PNG: нет памяти под IDAT");
+        ui_png_fail("PNG: Нет памяти под IDAT");
         return NULL;
     }
     {
@@ -1215,7 +1213,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
     if (idat_total < 6)
     {
         free(zdata);
-        ui_png_fail("PNG: короткий zlib-поток");
+        ui_png_fail("PNG: Короткий zlib-поток");
         return NULL;
     }
 
@@ -1223,7 +1221,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
     if (!raw)
     {
         free(zdata);
-        ui_png_fail("PNG: нет памяти под данные");
+        ui_png_fail("PNG: Нет памяти под данные");
         return NULL;
     }
 
@@ -1238,37 +1236,37 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
             switch (rc)
             {
             case -5:
-                ui_png_fail("PNG: распаковка превысила размер");
+                ui_png_fail("PNG: Распаковка превысила размер");
                 break;
             case -2:
-                ui_png_fail("PNG: битый stored-блок");
+                ui_png_fail("PNG: Битый stored-блок");
                 break;
             case -3:
-                ui_png_fail("PNG: запрещённый тип блока");
+                ui_png_fail("PNG: Запрещённый тип блока");
                 break;
             case -6:
-                ui_png_fail("PNG: битые коды Хаффмана");
+                ui_png_fail("PNG: Битые коды Хаффмана");
                 break;
             case -8:
-                ui_png_fail("PNG: ссылка за пределы данных");
+                ui_png_fail("PNG: Ссылка за пределы данных");
                 break;
             case -9:
-                ui_png_fail("PNG: поток оборван");
+                ui_png_fail("PNG: Поток оборван");
                 break;
             case -11:
-                ui_png_fail("PNG: это не deflate");
+                ui_png_fail("PNG: Это не deflate");
                 break;
             case -12:
-                ui_png_fail("PNG: битый заголовок zlib");
+                ui_png_fail("PNG: Битый заголовок zlib");
                 break;
             case -13:
                 ui_png_fail("PNG: zlib-словарь не поддерживается");
                 break;
             case -14:
-                ui_png_fail("PNG: контрольная сумма Adler32");
+                ui_png_fail("PNG: Контрольная сумма Adler32");
                 break;
             default:
-                ui_png_fail("PNG: данные оборваны");
+                ui_png_fail("PNG: Данные оборваны");
                 break;
             }
             return NULL;
@@ -1296,12 +1294,12 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
     if (!canvas)
     {
         free(raw);
-        ui_png_fail("PNG: нет памяти под изображение");
+        ui_png_fail("PNG: Нет памяти под изображение");
         return NULL;
     }
     memset(canvas, 0, w * h * 4);
 
-    //разворачиваем фильтры и раскладываем пиксели
+    //Разворачиваем фильтры и раскладываем пиксели
     {
         uint32_t pw[7], ph[7], rowb[7], poff[7];
         uint32_t x0, y0, dx, dy;
@@ -1325,7 +1323,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
             }
             pw[p] = (w > x0) ? (w - x0 + dx - 1) / dx : 0;
             ph[p] = (h > y0) ? (h - y0 + dy - 1) / dy : 0;
-            //пустой проход не даёт байтов — см. расчёт total_raw
+            //Пустой проход не даёт байтов — см. расчёт total_raw
             if (pw[p] == 0 || ph[p] == 0)
             {
                 pw[p] = 0;
@@ -1340,7 +1338,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
             uint8_t *base;
             uint32_t y;
 
-            //геометрия прохода — берём ЗДЕСЬ, а не из прошлого цикла:
+            //Геометрия прохода — берём здесь, а не из прошлого цикла:
             //скаляры x0/y0/dx/dy должны соответствовать текущему p
             if (interlace)
             {
@@ -1369,7 +1367,7 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
                 {
                     free(raw);
                     free(canvas);
-                    ui_png_fail("PNG: неизвестный фильтр строки");
+                    ui_png_fail("PNG: Неизвестный фильтр строки");
                     return NULL;
                 }
             }
@@ -1481,8 +1479,8 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
 
 
 //Загрузка PNG из файла — аналог load_tga_to_buffer():
-//те же режимы (WP_MODE_CENTER/TILE/STRETCH), те же целевые форматы
-//(32/24/16/8 бит), те же колбэки прогресса
+//Те же режимы (WP_MODE_CENTER/TILE/STRETCH), те же целевые форматы (32/24/16/8 бит),
+//те же колбэки прогресса
 //Возвращает canvas (malloc) или NULL (см. uimage_png_last_error())
 
 uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target_h, uint32_t target_bpp, uint32_t target_pitch, uint32_t mode, img_loading_struct_t *loading_struct)
@@ -1558,7 +1556,7 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
     {
         return NULL;
     }
-    //конверсия в целевой формат — как в load_tga_to_buffer()
+    //Конверсия в целевой формат — как в load_tga_to_buffer()
     uint32_t dest_size_bytes = target_h * target_pitch;
     uint8_t *dest_canvas = (uint8_t *)malloc(dest_size_bytes);
     if (!dest_canvas)
@@ -1653,7 +1651,7 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
 //Параметры, режимы и результат — те же, что у
 //load_tga_to_buffer() / load_png_to_buffer()
 
-//сравнение расширения без учёта регистра ("png" == "PNG" == "Png")
+//Сравнение расширения без учёта регистра ("png" == "PNG" == "Png")
 static int ui_ext_eq(const char *s, const char *ext)
 {
     if (*s == '\0') return 0;
@@ -1709,10 +1707,10 @@ uint8_t* load_image_to_buffer(const char *path, uint32_t target_w, uint32_t targ
             return load_tga_to_buffer(path, target_w, target_h, target_bpp, target_pitch, mode, loading_struct);
     }
 
-    //расширения нет или оно незнакомое — опознаём по содержимому
+    //Расширения нет или оно незнакомое — опознаём по содержимому
     if (ui_file_is_png(path))
         return load_png_to_buffer(path, target_w, target_h, target_bpp, target_pitch, mode, loading_struct);
 
-    //всё прочее отдаём TGA-загрузчику
+    //Всё прочее отдаём TGA-загрузчику
     return load_tga_to_buffer(path, target_w, target_h, target_bpp, target_pitch, mode, loading_struct);
 }

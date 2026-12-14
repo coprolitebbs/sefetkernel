@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,7 +22,7 @@ int main(int argc, char *argv[])
     (void)argc;
     (void)argv;
 
-    printf("Initiating system shutdown sequence...\n");
+    printf("Инициализация последовательности отключения операционной системы...\n");
 
     //Вызываем системный вызов закрытия ОС
     int res = u_halt_os();
@@ -31,16 +31,16 @@ int main(int argc, char *argv[])
     //Анализируем возвращенный ядром код ошибки
     if (res == -1)   // HALT_ERR_OPEN_FILES
     {
-        printf("Halt failed: Target filesystem has active open files!\n");
-        printf("Please close all active tasks and try again.\n");
+        printf("Ошибка: Файловая система имеет открытые файлы!\n");
+        printf("Закройте их и попробуйте еще раз.\n");
     }
     else if (res == -2)   // HALT_ERR_VFS_DENIED
     {
-        printf("Halt failed: Low-level FS driver denied unmount protocol.\n");
+        printf("Ошибка: Драйвер низкоуровневой файловой системы блокирует последовательность размонтирования носителя.\n");
     }
     else
     {
-        printf("Halt failed: Unknown hardware or system error (code %d).\n", res);
+        printf("Ошибка: Неизвестная аппаратная или программная ошибка (Код %d).\n", res);
     }
 
     //Легальный return 0 вернет фокус командной строке Сехмет

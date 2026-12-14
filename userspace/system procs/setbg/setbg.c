@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SEFETOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,8 +24,8 @@ int main(int argc, char *argv[])
 {
     if (argc < 2)
     {
-        printf("setbg: missing file operand\n");
-        printf("Usage: setbg [-t (tile mode)] [-s (stretch mode)] [file.tga]\n");
+        printf("setbg: Не найден файловый аргумент\n");
+        printf("Использование: setbg [-t (tile mode)] [-s (stretch mode)] [file.tga]\n");
         return -1;
     }
     // По умолчанию 0 (Center)
@@ -50,7 +50,7 @@ int main(int argc, char *argv[])
 
     if (!filepath)
     {
-        printf("setbg: no target TGA image specified\n");
+        printf("setbg: Не указано конечное изображение TGA\n");
         return -1;
     }
 
@@ -69,31 +69,31 @@ int main(int argc, char *argv[])
 
     if (mode == 2)
     {
-        printf("Mode: Stretch to screen size.\n");
+        printf("Mode: Растягивание до размеров экрана.\n");
     }
     else if (mode == 1)
     {
-        printf("Mode: Tiled pattern.\n");
+        printf("Mode: Заполнени е шаблоном.\n");
     }
     else
     {
-        printf("Mode: Centered 1:1.\n");
+        printf("Mode: Центрирование 1:1.\n");
     }
 
-    printf("Decoding wallpaper resource: %s...\n", filepath);
+    printf("Декодирование обоев: %s...\n", filepath);
 
     //Загружаем TGA с передачей выбранного численного режима упаковки
     uint8_t *wp_buffer = load_tga_to_buffer(filepath, scr_width, scr_height, scr_bpp, scr_pitch, mode,nullptr);
     if (!wp_buffer)
     {
-        printf("setbg: encoding crash or missing TGA file: %s\n", filepath);
+        printf("setbg: Ошибка декодирования или не найден TGA-файл: %s\n", filepath);
         return -1;
     }
 
     //Вычисляем итоговый размер буфера в байтах на базе ядерного pitch
     uint32_t wp_size_bytes = scr_height * scr_pitch;
 
-    printf("Uploading pixels into Ring 0 video memory registries...\n");
+    printf("Загрузка пикселей в регистры видеопамяти Ring 0...\n");
 
     int res = set_wallpaper(wp_buffer, wp_size_bytes);
 
@@ -102,7 +102,7 @@ int main(int argc, char *argv[])
 
     if (res != 0)
     {
-        printf("setbg: critical driver rejection\n");
+        printf("setbg: Отказ драйвера\n");
         return -1;
     }
 
