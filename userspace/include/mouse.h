@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -54,7 +54,7 @@ int u_mouse_get(int16_t *x, int16_t *y, uint8_t *buttons);
 
 //Дельта с прошлого вызова + текущее состояние. Возвращает 0/-1.
 //Замечание: u_mouse_get и u_mouse_poll читают один и тот же аккумулятор
-//драйвера — используйте в приложении что-то одно.
+//драйвера - нужно использовать в приложении что-то одно.
 int u_mouse_poll(u_mouse_state_t *out);
 
 //Телепорт курсора в заданную точку (кламп в границы экрана на месте)

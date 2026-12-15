@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,11 +22,8 @@
 #include "isr.h"
 #include "vmm.h"
 
-//Kernel heap живёт в отдельном VA-range, а НЕ в identity-mapping
-//Причина: identity heap на VA~2MB+ пересекается с динамическими
-//kernel stack (PA=VA 16MB+), и при росте heap перезаписывает их PTE.
-//VA 0x10000000 = 256MB → PDE 64, вне identity (PDE 0..31 для 128MB)
-//и вне user-range (256..511). Каждая новая PDE -> propagation в user-PD
+//Kernel heap живёт в отдельном VA-range, а не в identity-mapping
+
 
 //#define KERNEL_HEAP_VA_BASE   0x80000000u    //2 GB,  PDE 512
 //#define KERNEL_HEAP_VA_LIMIT  0xC0000000u    //3 GB,  PDE 767 inclusive

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,18 +29,19 @@ void vbe_rm_init(void);
 
 //Вызов функции int 10h (VBE) через возврат в реальный режим.
 //Заполняеся поля regs, результат читаеся там же после возврата.
-//Возвращает 0, если AX == 0x004F (успех VBE); -1 — BIOS ответил отказом
-//(AX != 0x004F); -2 — трамплин затерт и не развернулся заново из эталона;
+//Возвращает 0, если AX == 0x004F (успех VBE);
+//-1 — BIOS ответил отказом (AX != 0x004F);
+//-2 — трамплин затерт и не развернулся заново из эталона;
 //-3 — вектор int 10h в IVT нулевой (звать BIOS некуда).
 //Не вызывать из обработчиков прерываний (маскируются IRQ, стек уходит в RM).
 int vbe_rm_exec(vbe_rm_regs_t *regs);
 
-//Дескриптор on-screen маяков тримплина: адрес видимого LFB, длина строки
-//и байт на пиксель. Стадии смены режима рисуются белыми квадратами в угол
-//экрана (beacon_scr) — отладка на машинах без COM. lfb = 0 выключает маяки.
+//Дескриптор on-screen маяков тримплина:
+//Адрес видимого LFB, длина строки и байт на пиксель.
+//Стадии смены режима рисуются белыми квадратами в угол экрана (beacon_scr)
 int vbe_rm_screen_trace(uint32_t lfb, uint32_t pitch, uint8_t bpp);
 
-//Буфер 1 КБ под структуры VBE (VbeInfoBlock 512 байт, ModeInfoBlock 256 байт).
+//Буфер 1КБ под структуры VBE (VbeInfoBlock 512 байт, ModeInfoBlock 256 байт).
 //Лежит по физическому адресу VBE_RM_INFO_ADDR, identity-mapped, читается напрямую.
 uint8_t *vbe_rm_info_buf(void);
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -56,7 +56,8 @@ extern usb_stack_driver_api_t *usb_driver_api;
 
 
 //Универсальный DMA-аллокатор (uncached, физически непрерывный).
-//Используется USB-стеком; через sound_layer внедряется звуковым драйверам под DMA-кольца
+//Используется USB-стеком;
+//через sound_layer внедряется в звуковым драйвера под DMA-кольца
 void *kernel_usb_dma_alloc(uint32_t size, uint32_t *phys_out);
 void  kernel_usb_dma_free(void *virt, uint32_t size);
 

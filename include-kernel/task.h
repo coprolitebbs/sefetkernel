@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,15 +29,13 @@
 
 #define MAX_PROCESS_FDS 16
 
-//Kernel stack задачи: KERNEL_STACK_PAGES страниц. Одна страница (4KB) не вмещает
-//глубокие syscall-цепочки (spawn = VFS+ext2+ELF-загрузчик, при -O0 кадры большие),
-//даже теперь, когда spawn держит kernel_schedule_lock. Переполнение уходит ВНИЗ
-//в чужую ЖИВУЮ страницу (кто там лежит — решает PMM-ротация: identity-PT, PT/PD
-//другого процесса, метаданные кучи) -> "случайные" Page Fault на ровном месте
-//с CR2 в непредсказуемом месте. 16KB дают запас в ~4 раза.
+//Kernel stack задачи:
+//KERNEL_STACK_PAGES страниц.
+
 #define KERNEL_STACK_PAGES 4
 
-//User stack: единая точка правды для create_user_stack() и лимитов кучи Ring 3
+//User stack:
+//Единая точка входа для create_user_stack() и лимитов кучи Ring 3
 //(systemcall_alloc_page / systemcall_sbrk / systemcall_free_page).
 
 #define USER_STACK_VA_TOP    0x80000000u
@@ -45,16 +43,9 @@
 #define USER_STACK_VA_FLOOR  (USER_STACK_VA_TOP - USER_STACK_PAGES * PAGE_SIZE)
 
 //База пользовательских процессов (flat-бинарники и PIE-ELF).
-//На Geode GX1 низ окна 0x40000000..0x7FFFFFFF занят identity-маппингом ядра:
-//GX_BASE (регистры DC/GP/VID, читается из GCR) сидит на 0x40000000 и мапится
-//драйвером на первую смену режима, LFB лежит на gx_phys+0x800000. Маппинг
-//идет через vmm_map_pages в kernel_directory, а critical-PTE ядра
-//распространяются во все user-PD (task_propagate_kernel_pte) - при базе
-//0x40000000 они затирали страницы кода процессов, и процесс падал на выборке
-//инструкции сразу после возврата из сисколла (page fault ERR=5, CR2==EIP).
 //База поднята выше всего видео-окна: LFB при максимальном режиме
 //1280x1024x16 кончается на 0x40A80000, образ процесса ограничен 1 МБ,
-//куча Ring 3 начинается на 0x50000000 - 0x48000000 ничего не пересекает
+//куча Ring 3 начинается на 0x50000000 - 0x48000000
 #define USER_VA_BASE         0x48000000u
 
 //Состояния

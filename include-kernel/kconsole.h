@@ -91,26 +91,26 @@ typedef struct tty
     uint32_t input_start_y;
 
     //Редактор строки Ring-3 (Сехмет и другие raw-шеллы).
-    //В отличие от input_start_x/y эти поля НЕ трогаются выводом текста:
+    //В отличие от input_start_x/y эти поля не трогаются выводом текста:
     //их задает сам редактор через SYS_TTY_LINE_EDIT, ядро только
     //использует их для мигания курсора (kconsole_update_cursor)
     volatile bool line_edit_active;             //Курсор строки управляется из Ring-3
-    uint32_t line_anchor_x;                     //Якорь: колонка начала строки (в ячейках)
-    uint32_t line_anchor_y;                     //Якорь: экранная строка начала строки ввода
+    uint32_t line_anchor_x;                     //Привязка: колонка начала строки (в ячейках)
+    uint32_t line_anchor_y;                     //Привязка: экранная строка начала строки ввода
     volatile uint32_t line_cursor_off;          //Смещение курсора от якоря, в ячейках
     volatile bool line_cursor_drawn;            //Глиф курсора сейчас нарисован на экране
     uint32_t line_cursor_cell_x;                //Ячейка, где глиф нарисован (для восстановления)
     uint32_t line_cursor_cell_y;
 
     //Канонический редактор строки ядра (cooked STDIN, systemcall_file_read).
-    //Строку до Enter набирает ядро: эхо, Backspace/DEL, стрелки, HOME/END,
+    //Строку до Enter набирает ядро:
+    //Эхо, Backspace/DEL, стрелки, HOME/END,
     //Ctrl+C и мигающий курсор в ячейке kernel_cursor_row/col.
-    //Позиция курсора считается ОТ КОНЦА строки (kernel_end_row/col), поэтому
-    //переносы и скроллы ее не сбивают
+    //Позиция курсора считается от конца строки (kernel_end_row/col)
     volatile bool kernel_line_active;           //Идет набор строки (cooked)
     int32_t kernel_cursor_row;                  //Ячейка курсора набора (для мигания)
     int32_t kernel_cursor_col;
-    int32_t kernel_end_row;                     //Первая свободная ячейка ЗА последним символом строки
+    int32_t kernel_end_row;                     //Первая свободная ячейка за последним символом строки
     int32_t kernel_end_col;
     volatile uint32_t line_sent_bytes;          //Сколько байт готовой строки уже отдано приложению
     bool kernel_ctrl_down;                      //Зажат ли Ctrl (для Ctrl+C)
@@ -151,7 +151,7 @@ void kconsole_update_cursor(void);
 //show рисует глиф в текущей позиции, hide восстанавливает ячейку из матрицы
 void kconsole_line_cursor_show(void);
 void kconsole_line_cursor_hide(void);
-//Нарисовать/стереть глиф курсора в КОНКРЕТНОЙ ячейке (cooked-редактор ядра:
+//Нарисовать/стереть глиф курсора в конкретной ячейке (cooked-редактор ядра:
 //позиция приходит уже пересчитанной от конца строки)
 void kconsole_line_cursor_draw_at(uint32_t cell_x, uint32_t cell_y, bool draw_glyph);
 //Ячейка курсора строки Ring-3 по якорю и смещению (SYS_TTY_LINE_EDIT)
@@ -172,9 +172,8 @@ void kprintf(const char *format, ...);
 void kconsole_init(void);
 void kconsole_reconfigure(cfg_file_t *cfg);
 
-//Пересчет геометрии консолей под текущий режим графического слоя и очистка
-//экрана. Вызывается после успешной смены видеорежима на ходу
-//(SYS_GRAPH_INFO, op GRAPH_INFO_SET_MODE)
+//Пересчет геометрии консолей под текущий режим графического слоя и очистка экрана.
+//Вызывается после успешной смены видеорежима на ходу (SYS_GRAPH_INFO, op GRAPH_INFO_SET_MODE)
 void kconsole_mode_changed(void);
 
 void kconsole_reset_utf8_state(void);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,15 +25,14 @@
 //Вызывается только из кода ядра. Драйверы получают слой неявно:
 //их snd_driver_t регистрируется ядром после загрузки ELF-модуля.
 //
-//Ring 3 с ядром напрямую НЕ работает: пользователи подключаются через
-//drv_open("sound") и универсальные SND_UOP_* (см. userspace/include/uaudio.h) —
-//это интерфейс менеджера drv_user.c, а не слоя. Проходных snd_pcm_* /
-//snd_mixer_* функций в слое больше нет (мёртвый код под ioctl-моделью).
+//Ring 3 с ядром напрямую не работает:
+//Пользователи подключаются через drv_open("sound") и универсальные SND_UOP_*
+//(см. userspace/include/uaudio.h) - это интерфейс менеджера drv_user.c, а не слоя.
 
 void init_sound_layer(void);
 
 //реестр драйверов
-int sound_layer_register_driver(snd_driver_t *drv);     //автопереключение по priority,
+int sound_layer_register_driver(snd_driver_t *drv);     //Автопереключение по priority,
                                                         //публикация алиаса "sound"
 int sound_layer_unregister_driver(const char *name);
 int sound_layer_activate_driver(const char *name);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,7 +23,7 @@
 //
 //Заголовок общий для драйверов и Ring 3-клиентов, чтобы раскладка
 //оп-кодов и shared-структуры совпадали у обеих сторон.
-//Подключается и драйверами (drivers/ac97_driver/ac97_driver.c, будущий sb16), и
+//Подключается и драйверами (drivers/ac97_driver/ac97_driver.c, sb16), и
 //программами (userspace/examples/beep, userspace/examples/sine).
 //
 //Схема работы Ring 3 со звуком (см. drv_format.h, drv_user_api_t):

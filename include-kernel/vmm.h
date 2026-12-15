@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -83,9 +83,10 @@ void vmm_init(/*uint32_t vbe_phys, uint32_t vbe_size*/);
 
 void vmm_map_pages(uint32_t vbe_phys, uint32_t vbe_size);
 
-//Явно пометить PDE как kernel-critical (LFB/MMIO): копируется в user-PD
-//даже из диапазона 256..511. Вызывается автоматически из vmm_map_pages()
-//и vmm_map_pages_uncached(); вручную нужен только для маппинга мимо них
+//Явно пометить PDE как kernel-critical (LFB/MMIO):
+//Копируется в user-PD даже из диапазона 256..511.
+//Вызывается автоматически из vmm_map_pages() и vmm_map_pages_uncached();
+//Вручную нужен только для маппинга мимо них
 void vmm_mark_pde_critical(uint32_t pd_index);
 
 page_directory_t* vmm_create_user_space(void);

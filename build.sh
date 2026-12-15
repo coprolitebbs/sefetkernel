@@ -460,13 +460,8 @@ create_fat_image() {
     mcopy -i "$IMG" bin/arfetch.elf ::/BIN/
     mcopy -i "$IMG" bin/df.elf ::/BIN/
     mcopy -i "$IMG" bin/arcom.elf ::/BIN/
-    #grinfo/mtest (~39K) — тесты графики; после подрастания бинарников
-    #на 720K-дискету не влезают (последний mcopy ловит "Disk full"),
-    #оставляем только на 1440K (на HDD они есть и там, и там)
-    if [ "$SIZE" -eq 1440 ]; then
-        mcopy -i "$IMG" bin/graphinfo.elf ::/BIN/GRINFO.ELF
-        mcopy -i "$IMG" bin/mtest.elf ::/BIN/MTEST.ELF
-    fi
+    mcopy -i "$IMG" bin/graphinfo.elf ::/BIN/GRINFO.ELF
+    mcopy -i "$IMG" bin/mtest.elf ::/BIN/MTEST.ELF
 
     mmd -i "$IMG" ::/CONFIG
     mmd -i "$IMG" ::/CONFIG/BOOT

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,7 +23,7 @@
 //Подключается и драйвером (drivers/sb16_driver/sb16_driver.c), и Ring 3 утилитой sbconfig.
 //Универсальные звуковые операции описаны в uaudio.h (SND_UOP_*, база 0x100) —
 //они обязательны для любого DESCR_SOUND_DRIVER и здесь не повторяются.
-//Приватные op-коды SB16 начинаются с 0x110, как договорились в uaudio.h (0x110+ —
+//Приватные op-коды SB16 начинаются с 0x110, как условлено в uaudio.h (0x110+ —
 //приватная зона драйвера).
 
 #include <stdint.h>

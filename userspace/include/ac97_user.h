@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -55,7 +55,7 @@ typedef snd_uctl_t ac97_ctl_t;
 typedef snd_uparams_t ac97_params_t;
 typedef snd_uvolume_t ac97_volume_t;
 
-//---------------- приватные оп-коды (база 0x110) --------------------------
+//---------------- Приватные оп-коды (база 0x110) --------------------------
 //0x100..0x10F заняты универсальными SND_UOP_* (см. uaudio.h), поэтому
 //приватные AC97-операции начинаются с 0x110.
 //Приватные SET_PARAMS / PREPARE / START / STOP / VOLUME / MUTE упразднены — их покрывают

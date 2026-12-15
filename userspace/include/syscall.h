@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -80,8 +80,9 @@
 //Управление курсором редактора строки из Ring-3 (см. systemcall_tty_line_edit)
 #define SYS_TTY_LINE_EDIT         65
 
-//Графическая подсистема: карточка активного видеодрайвера, его текущий режим,
-//fix-информация и список доступных разрешений (источник — реестр graphic_layer.c:
+//Графическая подсистема:
+//Карточка активного видеодрайвера, его текущий режим, fix-информация и список доступных
+//разрешений (источник — реестр graphic_layer.c:
 //fbdrv-fallback или загруженный vesa_fb и т.п.)
 #define SYS_GRAPH_INFO            66
 
@@ -98,7 +99,7 @@
 
 //Примитивы графического слоя из Ring-3: заливка/линия/копирование/блит.
 //eax = SYS_GR_PRIM, ebx = op (GR_PRIM_*), ecx = указатель задачи на массив int32[6] с
-//параметрами операции (раскладка по op).
+//параметрами операции (раскладка по операциям).
 //Возврат — код GR_ERR_* ядра (0 = успех).
 //Примитивы идут через активный драйвер графического слоя:
 //На Geode это аппаратные fill/copy/вектор GP, на остальных — программные реализации поверх LFB
@@ -110,8 +111,7 @@
 #define SYS_MOUSE_SET_POS         74
 
 //Драйверный ioctl-интерфейс (менеджер drv_user.c):
-//Вместо собственного SYS_XXX_* под каждую операцию каждого драйвера — реестр именованных
-//драйверов и три универсальных вызова.
+//Реестр именованных драйверов и три универсальных вызова.
 //ABI в drv_format.h (drv_user_api_t), пользовательские обертки в userspace/lib/udrv.c.
 #define SYS_DRV_OPEN              75  //ebx = const char *name -> eax = handle
 #define SYS_DRV_IOCTL             76  //ebx = handle, ecx = op, edx = void *uarg,
