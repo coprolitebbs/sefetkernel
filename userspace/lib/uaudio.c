@@ -250,12 +250,26 @@ int audio_drain(void)
     //железо доигрывает до границы последнего полного буфера:
     //hw_pos двигается буферами, хвост меньше buf_bytes он не сыграет
     uint32_t target = (ctl->sw_pos / ctl->buf_bytes) * ctl->buf_bytes;
+    uint32_t last_hw = ctl->hw_pos;
+    uint32_t last_prog = get_ticks();
     for (;;)
     {
         uint32_t hw = ctl->hw_pos;
         if (hw >= target) return 0;
         if (!ctl->enabled || ctl->state != SND_UST_RUNNING)
             return DRV_ERR_STATE;
+        //застил: позиция железа стоит при живом потоке — не виснем навечно
+        //(те же 1.5 с, что и в wait_drain из sine: тики 100 Гц)
+        uint32_t now = get_ticks();
+        if (hw != last_hw)
+        {
+            last_hw   = hw;
+            last_prog = now;
+        }
+        else if (now - last_prog >= 150)
+        {
+            return DRV_ERR_STATE;
+        }
         yield();
     }
 }

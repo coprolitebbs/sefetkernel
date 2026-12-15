@@ -174,9 +174,17 @@ typedef struct
     //на QEMU это "данные приняты аудио-движком", на реальном SB16 — блок передан по DMA.
     //Движение счетчика канала 8237 — резервный признак жизни тракта:
     //он меняется только при фактическом потреблении данных.
-    //hw_pos = блоки + интерполяция по тикам
-    volatile uint32_t hw_pos;       //проиграно байт (монотонно)
-    volatile uint32_t blocks_done;  //завершено блоков (кольцо = 1 блок)
+    //hw_pos = pos_base + блоки + позиция внутри прохода.
+    //Это ПОТРЕБЛЕННАЯ позиция потока; опубликованная c->hw_pos не превышает
+    //sw_pos (перебор в пустоту Ring 3 не видит, см. timer_poll).
+    volatile uint32_t hw_pos;       //потреблено байт потока (монотонно)
+    volatile uint32_t blocks_done;  //завершено блоков с последнего старта тракта
+    uint32_t pos_base;              //позиция потока, отвечающая началу кольца
+                                    //при текущей арм-геометрии (старт/резюм)
+    uint8_t  idle;                  //1 = тракт заглушен после перебора:
+                                    //весь записанный материал проигран, DSP
+                                    //остановлен до новых данных
+    uint32_t idle_pos;              //sw_pos на момент заглушения
     uint32_t start_tick;            //тик старта потока
     uint32_t last_cmpl_tick;        //тик последнего completion
     uint32_t prev_cmpl_tick;        //тик предпоследнего (калибровка темпа)
@@ -228,6 +236,8 @@ static int  sb16_do_set_params(const snd_uparams_t *p);
 static int  sb16_do_prepare(void);
 static int  sb16_do_start(void);
 static int  sb16_do_stop(void);
+static void sb16_stream_arm(uint32_t stream_pos);
+static void sb16_stream_resume(void);
 static int  sb16_do_set_volume(const snd_uvolume_t *v);
 static int  sb16_do_get_volume(snd_uvolume_t *v);
 static int  sb16_do_set_mute(uint32_t channel, int mute);
@@ -642,19 +652,22 @@ static int sb16_detect(void)
         t16 = (uint8_t)((mixer_read(0x82) >> 1) & 1);
     }
     inb(st.io + SB16_DSP_IRQ16);                   //ack 16-бит
-    /*if (st.printf_ptr)
+    //Самодиагностика 0x82 — видна на консоли при загрузке: если на машине
+    //8/16-битный флаг не встал (нестандартный DSP/клон), трекинг позиций
+    //уйдет на резервный путь (счетчик 8237), и это сразу видно здесь
+    if (st.printf_ptr)
         st.printf_ptr("SB16: 0x82 selftest: 8=%d 16=%d%s\n",
                       (int)t8, (int)t16,
-                      (t8 && t16) ? "" : " - POLL BROKEN");*/
+                      (t8 && t16) ? "" : " - POLL BROKEN (трекинг по счетчику DMA)");
 
     st.enabled = 1;
     st.path_dead[0][0] = st.path_dead[0][1] = 0;
     st.path_dead[1][0] = st.path_dead[1][1] = 0;
     st.diag = SND_DIAG_OK;
     st.diag_val = 0;
-    /*if (st.printf_ptr)
+    if (st.printf_ptr)
         st.printf_ptr("SB16: DSP %d.%d @%x irq=%d dma=%d hdma=%d found\n",
-                      (int)maj, (int)min, st.io, st.irq, st.dma, st.hdma);*/
+                      (int)maj, (int)min, st.io, st.irq, st.dma, st.hdma);
     return 0;
 }
 
@@ -760,6 +773,8 @@ static int sb16_do_prepare(void)
 
     st.hw_pos = 0;
     st.blocks_done = 0;
+    st.pos_base = 0;
+    st.idle = 0;
     st.cmpl_seen = 0;
     st.start_retries = 0;
     st.prev_starve = 0;
@@ -776,30 +791,27 @@ static int sb16_do_prepare(void)
     return 0;
 }
 
-static int sb16_do_start(void)
+//Армирование тракта от позиции потока stream_pos.
+//Окно DMA — ВСЕГДА ровно кольцо (ring[0..RING)): 8237_linear-окно длиной
+//RING, стартующее с ring[off], уходит за конец кольца в нулевую память
+//(окно живет внутри 128К-страницы, о кольце контроллер не знает), и
+//кольцо звучит «кусками: данные-затем-тишина». Поэтому канал программируется
+//с нуля кольца, а позиции потока отматываются к границе кольца:
+//pos_base = stream_pos - stream_pos % RING. Хвост длиной до одного прохода
+//(186 мс) после перебора проигрывается повторно — приемлемая цена за
+//корректный непрерывный тракт.
+//Порядок канонический: сначала DMA (до команды DSP — DREQ поднимется
+//на готовый канал), затем 0xB6/0xC6 + режим + размер блока.
+static void sb16_stream_arm(uint32_t stream_pos)
 {
-    if (!st.enabled) return DRV_ERR_STATE;
-    if (!st.prepared) return SND_ERR_NOTOPEN;
-    if (!st.dma_ready && sb16_dma_init()) return DRV_ERR_NOMEM;
-
-    volatile snd_uctl_t *c = ctl();
-
     uint32_t ring_phys = st.dma_phys + st.ring_off;
+    uint32_t off = stream_pos % SB16_RING_BYTES;
+    uint32_t base_pos = stream_pos - off;
 
-    //1. DSP: динамик, частота
-    dsp_write_diag(st.io, SB16_CMD_SPKON, "spkon");
-    dsp_write_diag(st.io, SB16_CMD_RATE, "rate");
-    dsp_write_diag(st.io, (st.rate >> 8) & 0xFF, "rate hi");
-    dsp_write_diag(st.io, st.rate & 0xFF, "rate lo");
-
-    //2. ISA DMA: программируем и размаскируем канал до команды DSP — DREQ от DSP
-    //   поднимется на уже готовый канал (канонический порядок DOS-драйверов;
-    //   в QEMU i8257 обрабатывает DREQ по событию, и замаскированный в момент
-    // hold_DREQ канал передачу не начинает)
+    (void)off;
     isa_dma_program(ring_phys, SB16_RING_BYTES, st.use_hdma);
-    //Базовая линия счетчика:
-    //снята до команды 0xB6/0xC6, когда передача еще не может идти;
-    //любое дальнейшее изменение = потребление данных
+    //Базовая линия счетчика снята до команды 0xB6/0xC6, когда передача
+    //еще не может идти; любое дальнейшее изменение = потребление данных
     st.last_dma_count = isa_dma_count_left(st.use_hdma);
 
     dsp_write_diag(st.io, st.use_hdma ? SB16_CMD_16AUTO : SB16_CMD_8AUTO,
@@ -817,14 +829,56 @@ static int sb16_do_start(void)
     }
 
     st.blocks_done = 0;
-    st.cmpl_seen = 0;
+    st.pos_base = base_pos;
+    st.hw_pos = base_pos;
     st.dma_moving = 0;
-    st.cmpl82_seen = 0;
     st.start_tick = st.get_ticks_ptr ? st.get_ticks_ptr() : 0;
     st.last_cmpl_tick = st.start_tick;
     st.prev_cmpl_tick = st.start_tick;
     st.start_polls = 0;
+}
+
+//Перезапуск тракта после заглушения (перебор): данные появились — DSP
+//запускается от границы кольца, отыгрывая хвост (до одного прохода), затем
+//идет свежий материал. Учет позиций согласован: ring[k] = pos_base + k.
+static void sb16_stream_resume(void)
+{
+    volatile snd_uctl_t *c = ctl();
+
+    //частота переживает HALT, но перешлем для надежности (дешево)
+    dsp_write_diag(st.io, SB16_CMD_RATE, "rate");
+    dsp_write_diag(st.io, (st.rate >> 8) & 0xFF, "rate hi");
+    dsp_write_diag(st.io, st.rate & 0xFF, "rate lo");
+
+    sb16_stream_arm(c->sw_pos);
+
+    st.cmpl_seen = 1;       //верификация старта уже пройдена
+    st.start_ok = 1;
+    st.idle = 0;
+}
+
+static int sb16_do_start(void)
+{
+    if (!st.enabled) return DRV_ERR_STATE;
+    if (!st.prepared) return SND_ERR_NOTOPEN;
+    if (!st.dma_ready && sb16_dma_init()) return DRV_ERR_NOMEM;
+
+    volatile snd_uctl_t *c = ctl();
+
+    //1. DSP: динамик, частота
+    dsp_write_diag(st.io, SB16_CMD_SPKON, "spkon");
+    dsp_write_diag(st.io, SB16_CMD_RATE, "rate");
+    dsp_write_diag(st.io, (st.rate >> 8) & 0xFF, "rate hi");
+    dsp_write_diag(st.io, st.rate & 0xFF, "rate lo");
+
+    //2. Тракт от первого непроигранного байта: после prepare это кольцо с нуля
+    //   (preload), после STOP/START — продолжение с достигнутой позиции
+    st.cmpl_seen = 0;
+    st.cmpl82_seen = 0;
     st.start_ok = 0;
+    st.idle = 0;
+    sb16_stream_arm(st.hw_pos);
+
     c->state = SND_UST_RUNNING;
     return 0;
 }
@@ -839,6 +893,7 @@ static int sb16_do_stop(void)
     dsp_write_at(st.io, st.use_hdma ? SB16_CMD_EXIT16 : SB16_CMD_EXIT8);
     isa_dma_halt(st.use_hdma);
     dsp_write_at(st.io, SB16_CMD_SPKOFF);
+    st.idle = 0;
 
     //ack неотработанных IRQ-битов DSP:
     //чтение 0x0E (8-бит) и 0x0F (16-бит) сбрасывает биты в микшер-регистре 0x82
@@ -871,7 +926,24 @@ static void sb16_timer_poll(void *user_priv)
     {
         st.blocks_done = 0;
         st.cmpl_seen = 0;
+        st.idle = 0;
         return;
+    }
+
+    //0. Перебор (overrun): весь записанный материал проигран, а auto-init
+    //   продолжает крутить старое кольцо — без вмешательства hw_pos убегает
+    //   от sw_pos на миллионы байт, беззнаковая разница sw-hw заворачивается,
+    //   и Ring 3 видит кольцо «полным» навечно (зависание после конца трека).
+    //   Семантика AC97: железо не озвучивает мусор — глушим тракт до новых
+    //   данных, позицию публикуем равной записанной. При появлении данных
+    //   sb16_stream_resume() выравнивает кольцо ровно на sw_pos.
+    if (st.idle)
+    {
+        if ((int32_t)(c->sw_pos - st.idle_pos) > 0)
+            sb16_stream_resume();       //данные пришли — перезапуск тракта
+        else
+            c->hw_pos = c->sw_pos;      //публикуем «все записанное проиграно»
+        return;                         //DMA заглушен — учет не ведем
     }
 
     uint32_t now = st.get_ticks_ptr ? st.get_ticks_ptr() : 0;
@@ -908,7 +980,7 @@ static void sb16_timer_poll(void *user_priv)
         st.last_dma_count = cnt;
     }
 
-    //2. hw_pos = blocks_done * кольцо + доля текущего прохода.
+    //2. hw_pos = pos_base + blocks_done * кольцо + доля текущего прохода.
     //   Байт/тик для номинала (до калибровки): 100 Гц по IRQ0
     uint32_t frame_bytes = (st.channels == 2 ? 2u : 1u) *
                            (st.format == SND_FMT_S16_LE ? 2u : 1u);
@@ -948,10 +1020,28 @@ static void sb16_timer_poll(void *user_priv)
             pos_in_pass = SB16_RING_BYTES - 1;  //ждем первый completion
     }
 
-    uint32_t played = st.blocks_done * SB16_RING_BYTES + pos_in_pass;
+    uint32_t played = st.pos_base + st.blocks_done * SB16_RING_BYTES + pos_in_pass;
     if ((int32_t)(played - st.hw_pos) >= 0)     //монотонность
         st.hw_pos = played;
-    c->hw_pos = st.hw_pos;
+
+    //Перебор обнаружен: потребление ушло за sw_pos — глушим тракт.
+    //HALT+EXIT — та же пара, что в do_stop; биты 0x82 ack’аем, чтобы
+    //после resume старый completion не прибавил фантомный блок.
+    if ((int32_t)(st.hw_pos - c->sw_pos) > 0)
+    {
+        dsp_write_at(st.io, st.use_hdma ? SB16_CMD_HALT16 : SB16_CMD_HALT8);
+        dsp_write_at(st.io, st.use_hdma ? SB16_CMD_EXIT16 : SB16_CMD_EXIT8);
+        isa_dma_halt(st.use_hdma);
+        inb(st.io + (st.use_hdma ? SB16_DSP_IRQ16 : SB16_DSP_STATUS));
+        st.idle = 1;
+        st.idle_pos = c->sw_pos;
+        c->hw_pos = c->sw_pos;
+    }
+    else
+    {
+        //Условие перебора выше ложно — публикуем честную позицию потребления
+        c->hw_pos = st.hw_pos;
+    }
 
     //3. Верификация старта: Если за дедлайн (две длительности блока + 0.2 с, в тиках по номиналу)
     //   ни одного completion — путь не доставляет данные.
@@ -998,7 +1088,7 @@ static void sb16_timer_poll(void *user_priv)
     {
         st.prev_starve = 0;
     }
-}
+
 
 //  Микшер: do_* (busy-обертки в ioctl/snd-ops)
 
