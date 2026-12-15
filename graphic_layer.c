@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,12 +20,13 @@
 //
 //Что здесь есть:
 //  - реестр gr_driver_t с автопереключением активного драйвера по priority
-//  - init_graphic_layer(): если внешних драйверов нет — fb-совместимый fallback
-//    поверх штатного fb_driver (legacy LFB из boot_info)
+//  - init_graphic_layer():
+//    Если внешних драйверов нет — fb-совместимый fallback поверх штатного fb_driver
+//    (legacy LFB из boot_info)
 //  - программные реализации всех примитивов через LFB текущего режима:
 //    если у драйвера какая-то операция отсутствует, слой подставляет свою
-//  - универсальный консольный API (текст/тайлы/обои/скролл): реализация
-//    солянки fb_driver_api_t поверх примитивов слоя
+//  - универсальный консольный API (текст/тайлы/обои/скролл):
+//    Реализация солянки fb_driver_api_t поверх примитивов слоя
 //    После init_graphic_layer() глобальный fb из use_drivers.c указывает на эту таблицу,
 //    поэтому всё ядро рисует через слой при любом активном драйвере —
 //    отдельных проверок gr_active в вызывающем коде не нужно
@@ -320,8 +321,8 @@ static int gr_cache_current_mode(void)
         gr_cur_fix.line_length = gr_cur_mode.pitch;
     }
 
-    //Обои привязаны к размеру и формату конкретного режима: если режим сменён
-    //(другой драйвер, другое разрешение) — сбрасываем несовпадающий
+    //Обои привязаны к размеру и формату конкретного режима:
+    //Если режим сменён (другой драйвер, другое разрешение) — сбрасываем несовпадающий
     //буфер, чтобы не вернуть на экран чужие пиксели
     gr_wallpaper_validate();
     return GR_OK;
@@ -401,7 +402,7 @@ static int fbw_blit(void *priv, int x, int y, int w, int h, const void *src)
 }
 
 //set_mode/get_pixel/copy_area/pan/blank/vsync/palette сознательно NULL:
-//режим фиксирован загрузчиком, get_pixel и copy_area выполняются
+//Режим фиксирован загрузчиком, get_pixel и copy_area выполняются
 //программно слоем поверх того же LFB, остальное — честные заглушки
 
 static void fb_compat_setup(void)
@@ -470,7 +471,7 @@ static void fb_compat_setup(void)
     fb_compat_driver.priv = &fb_compat_ctx;
 
     //Захватываем нативную таблицу fb_driver. Сразу кладём её и в native_driver_api:
-    //это люк в специфичные функции конкретного драйвера, не попавшие в gr_ops_t.
+    //это связь со специфичными функциями конкретного драйвера, не попавшими в gr_ops_t.
     //Каналом совместимости ядра с fb_driver он не является — для этого служит универсальная таблица
     //слоя (см. gr_universal_api)
     fb_native = fb;
@@ -480,21 +481,22 @@ static void fb_compat_setup(void)
 //Универсальный консольный API
 //Текст, тайлы, обои и скролл — это политика консоли, поэтому они реализуются здесь
 //один раз, поверх примитивов слоя (gr_*). Любой драйвер — fb_driver,
-//будущие VESA/Geode — получает их
+//VESA/Geode — получает их
 
 //Состояние цветов слоя: единый источник для uni_scroll_up и get_fg/get_bg
 static uint32_t gr_fg_color = 0x00FFFFFF;
 static uint32_t gr_bg_color = 0x00000000;
 
-//Хранилище обоев слоя: полная копия экрана в формате текущего режима
+//Хранилище обоев слоя:
+//Полная копия экрана в формате текущего режима
 //Сменой режимов и валидацией размера занимается сам слой, драйверу знать
 //об обоях не нужно
 static uint8_t  *gr_wallpaper_raw = 0;
 static uint32_t  gr_wallpaper_size = 0;
 static bool      gr_wallpaper_present = false;
 
-//геометрия и bitfields формата буфера обоев на момент установки: буфер
-//рисуется userspace'ом в формате текущего экрана, и при смене режима
+//геометрия и bitfields формата буфера обоев на момент установки:
+//Буфер рисуется userspace'ом в формате текущего экрана, и при смене режима
 //пересобирается под новый формат (масштаб nearest-neighbor + перепаковка
 //пикселей), поэтому слой обязан помнить, в каком формате лежат пиксели
 static uint32_t gr_wp_w = 0;
@@ -511,9 +513,9 @@ static uint32_t gr_screen_bytes(void)
 }
 
 //Сброс/пересчет обоев, не соответствующих текущему режиму (после смены режима)
-//Буфер обоев хранится в формате режима на момент установки, поэтому
-//при смене разрешения перепаковываем пиксели в новый формат: читаем пиксель
-//в старом bpp, распаковываем в 0x00RRGGBB по bitfields источника, пакуем
+//Буфер обоев хранится в формате режима на момент установки, поэтому, при смене разрешения
+//перепаковываем пиксели в новый формат:
+//Читаем пиксель в старом bpp, распаковываем в 0x00RRGGBB по bitfields источника, пакуем
 //в новый bpp и пишем с масштабом по методу ближайших соседей
 static void gr_wp_forget_format(void)
 {
@@ -574,9 +576,9 @@ static void gr_wp_write_px(uint8_t *row, uint32_t x, uint32_t rgb)
     }
 }
 
-//запоминание формата источника обоев — вызывается после установки
-//источник обязан совпадать по размеру с текущим экраном: setbg строит
-//буфер из данных SYS_GET_FB_INFO, и те теперь всегда актуальны
+//Запоминание формата источника обоев — вызывается после установки
+//Источник обязан совпадать по размеру с текущим экраном:
+//setbg строит буфер из данных SYS_GET_FB_INFO, и те теперь всегда актуальны
 static void gr_wp_capture_format(void)
 {
     if (gr_wallpaper_size != gr_screen_bytes() || gr_cur_mode.bpp < 16)
@@ -601,10 +603,10 @@ static void gr_wallpaper_validate(void)
     if (!gr_wallpaper_present || !gr_wallpaper_raw) return;
     uint32_t need = gr_screen_bytes();
 
-    //совпадение байтового размера не означает совпадения формата:
+    //Совпадение байтового размера не означает совпадения формата:
     //1024x768x16 и 512x384x32 дают одинаковый размер буфера, но разную
     //раскладку пикселей — blit чужого формата дал бы мусорную палитру.
-    //обои остаются без пересчета только при полном совпадении геометрии
+    //Обои остаются без пересчета только при полном совпадении геометрии
     //и формата с текущим режимом
     if (gr_wallpaper_size == need &&
             gr_wp_w == gr_cur_mode.xres && gr_wp_h == gr_cur_mode.yres &&
@@ -635,8 +637,8 @@ static void gr_wallpaper_validate(void)
         return;
     }
 
-    //построчная перепаковка: строка-источник выбирается по пропорции высот,
-    //пиксель в строке — по пропорции ширин (nearest-neighbor)
+    //Построчная перепаковка:
+    //Строка-источник выбирается по пропорции высот, пиксель в строке — по пропорции ширин (nearest-neighbor)
     uint32_t nw = gr_cur_mode.xres;
     uint32_t nh = gr_cur_mode.yres;
     for (uint32_t ny = 0; ny < nh; ny++)
@@ -756,7 +758,8 @@ static void uni_clear(uint32_t color)
     if (gr_wallpaper_present && gr_wallpaper_raw &&
             gr_wallpaper_size >= gr_screen_bytes())
     {
-        //Построчно: буфер обоев хранится с шагом pitch, а gr_blit ждёт упакованные строки без padding
+        //Построчно:
+        //Буфер обоев хранится с шагом pitch, а gr_blit ждёт упакованные строки без padding
         for (uint32_t row = 0; row < gr_cur_mode.yres; row++)
             gr_blit(0, (int)row, (int)gr_cur_mode.xres, 1,
                     gr_wallpaper_raw + row * gr_cur_mode.pitch);
@@ -780,7 +783,7 @@ static int uni_blit(int x, int y, int w, int h, const void *src)
     return (gr_blit(x, y, w, h, src) == GR_OK) ? 0 : -1;
 }
 
-//Обои принимает как есть: приходят из userspace уже в формате экрана
+//Обои принимает как есть: Приходят из userspace уже в формате экрана
 //(setbg декодирует PNG/TGA в raw фреймбуфера)
 static void uni_set_wallpaper(const void *src, uint32_t size)
 {
@@ -809,7 +812,7 @@ static bool uni_has_wallpaper(void)
     return gr_wallpaper_present;
 }
 
-//Тайл 8x8, как в fb_driver: с обоями возвращаем пиксели обоев, без — заливаем цветом фона консоли
+//Тайл 8x8, как в fb_driver: С обоями возвращаем пиксели обоев, без — заливаем цветом фона консоли
 static void uni_clear_tile(int x, int y, uint32_t fallback_color)
 {
     if (x < 0 || y < 0 ||
@@ -846,7 +849,7 @@ static void uni_scroll_up(uint32_t start_y, uint32_t end_y, uint32_t line_height
 }
 
 //Сдвиг прямоугольника по вертикали: dy > 0 — вверх, dy < 0 — вниз;
-//освободившаяся полоса заливается цветом fill. Контракт как в fb_driver
+//освободившаяся полоса заливается цветом fill. Способ как в fb_driver
 static int uni_scroll_rect(int x, int y, int w, int h, int dy, uint32_t fill)
 {
     if (x < 0 || y < 0 || w <= 0 || h <= 0) return -1;
@@ -890,10 +893,10 @@ static uint32_t uni_get_bg(void)
     return gr_bg_color;
 }
 
-//Универсальная таблица вида fb_driver_api_t: единая точка диспетчеризации
-//всего рисования ядра.
+//Универсальная таблица вида fb_driver_api_t:
+//Единая точка диспетчеризации всего рисования ядра.
 //После init_graphic_layer() глобальный fb из use_drivers.c указывает сюда:
-//примитивы уходят в gr_* (нативные операции активного драйвера или программные реализации через LFB), текст/тайлы/
+//Примитивы уходят в gr_* (нативные операции активного драйвера или программные реализации через LFB), текст/тайлы/
 //обои/скролл — в универсальные реализации выше
 static fb_driver_api_t gr_universal_api;
 
@@ -934,7 +937,7 @@ static void gr_universal_api_setup(void)
 
 }
 
-//реестр драйверов
+//Реестр драйверов
 
 static void gr_inject_runtime(gr_driver_t *drv)
 {
@@ -944,13 +947,13 @@ static void gr_inject_runtime(gr_driver_t *drv)
     if (!drv->vmm_map_pages_ptr)          drv->vmm_map_pages_ptr          = vmm_map_pages;
     if (!drv->vmm_map_pages_uncached_ptr) drv->vmm_map_pages_uncached_ptr = vmm_map_pages_uncached;
     if (!drv->printf_ptr) drv->printf_ptr = kprintf;
-    //Сервис вызова BIOS int 10h через real-mode трамплин: нужен драйверам
+    //Сервис вызова BIOS int 10h через real-mode трамплин - нужен драйверам
     //со сменой видеорежима на ходу (vesa_fb -> 4F02), остальным не мешает
     if (!drv->vbe_rm_exec_ptr) drv->vbe_rm_exec_ptr = vbe_rm_exec;
-    //on-screen маяки тримплина: стадии смены режима рисуются в угол
-    //видимого LFB, отладка доступна и без COM-порта (реальные машины)
-    //сразу запрашиваем геометрию у драйвера — до первой смены режима
-    //маркеры уже видны на экране
+    //Экранные маяки трамплина - отображают стадии смены режима, рисуются в угол
+    //видимого LFB,
+    //Сразу запрашиваем геометрию у драйвера — до первой смены режима
+    //Маркеры уже видны на экране
     if (!drv->vbe_rm_screen_trace_ptr)
         drv->vbe_rm_screen_trace_ptr = vbe_rm_screen_trace;
     if (drv->vbe_rm_screen_trace_ptr && drv->ops && drv->ops->get_var)
@@ -983,7 +986,7 @@ int graphic_layer_register_driver(gr_driver_t *drv)
     gr_inject_runtime(drv);
     gr_registry[gr_driver_count++] = drv;
 
-    //Автопереключение: нет активного или новый не менее приоритетный
+    //Автопереключение: Нет активного или новый не менее приоритетный
     if (!gr_active || drv->priority >= gr_active->priority)
     {
         gr_active = drv;
@@ -1115,8 +1118,9 @@ int gr_enum_mode(uint32_t index, gr_mode_info_t *out)
 int gr_set_mode(uint32_t index)
 {
     if (!gr_active) return GR_ERR_NODEV;
-    //трасса смены режима: видно, дошел ли вызов до драйвера и с каким кодом
-    //вышел, тишина после этой строки означает зависание внутри set_mode
+    //Трасса смены режима:
+    //Видно, дошел ли вызов до драйвера и с каким кодом вышел,
+    //пустота после этой строки означает зависание внутри set_mode
     com_puts("[GR] set_mode idx=");
     com_puthex(index);
 
@@ -1165,9 +1169,9 @@ int gr_put_pixel(int x, int y, uint32_t color)
         return GR_ERR_BADARG;
     if (gr_active->ops && gr_active->ops->put_pixel)
         return gr_active->ops->put_pixel(gr_active->priv, x, y, color);
-    //Прямой доступ к LFB: дождаться возможной аппаратной операции
-    //(асинхронный BLT geode может затирать пикселы после того, как
-    //слой их уже записал). Для драйверов без wait_engine_idle — no-op
+    //Прямой доступ к LFB:
+    //Дождаться возможной аппаратной операции.
+    //Для драйверов без wait_engine_idle — не работает
     gr_sync_engine();
     return gr_lfb_put_pixel(x, y, color);
 }
@@ -1192,9 +1196,8 @@ int gr_fill_rect(int x, int y, int w, int h, uint32_t color)
     {
         rc = gr_active->ops->fill_rect(gr_active->priv, x, y, w, h, color);
         if (rc == GR_OK) return rc;
-        //Драйвер отказался (нет движка, pitch не в классе ширины движка,
-        //аргументы) — откат на программную заливку, экран не должен
-        //остаться без прямоугольника
+        //Драйвер отвалился (нет движка, pitch не в классе ширины движка, аргументы) —
+        //откат на программную заливку, экран не должен остаться без прямоугольника
     }
     gr_sync_engine();
     return gr_lfb_fill_rect(x, y, w, h, color);
@@ -1333,7 +1336,7 @@ int gr_set_palette(uint32_t start, uint32_t count, const uint8_t *rgb)
 
 int gr_wait_engine_idle(void *priv)
 {
-    (void)priv; //движок принадлежит активному драйверу, его priv и передаем
+    (void)priv; //движок принадлежит активному драйверу, его указателю priv и передаем
     if (!gr_active) return GR_ERR_NODEV;
     if (!gr_active->ops || !gr_active->ops->wait_engine_idle) return GR_ERR_UNSUPPORTED;
     return gr_active->ops->wait_engine_idle(gr_active->priv);

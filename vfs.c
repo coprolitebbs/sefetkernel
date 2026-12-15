@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 ARHeOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -105,12 +105,13 @@ static int vfs_find_mount_slot(const char *path, uint32_t *out_match_len)
         }
     }
 
-    //Финальная диспетчеризация: если ни одна подпапка не подошла,
-    //но у нас смонтирован корень "/", значит путь относится к корневой ФС
+    //Финальная диспетчеризация:
+    //Если ни одна подпапка не подошла, но у нас смонтирован корень "/",
+    //значит путь относится к корневой ФС
     if (best_slot == -1 && root_found)
     {
         *out_match_len = 1;
-        return root_slot_idx; // Возвращаем слот корня (0)
+        return root_slot_idx; //Возвращаем слот корня (0)
     }
 
     *out_match_len = max_match_len;
@@ -563,7 +564,7 @@ int vfs_init_system(void)
         }
 
         //перебрать все устройства.
-        //ВАЖНО: mount получает реальный id устройства bi.id, а не индекс перечисления —
+        //mount получает реальный id устройства bi.id
         //enum_devices пропускает дырки от unregister_device (USB-hotplug),
         //после них индекс != id
         for (int i = 0; i < 16; i++)
@@ -580,7 +581,7 @@ int vfs_init_system(void)
         }
     }
 
-    //Ни одно блочное устройство не подошло (или block-слой отключён) —
+    //Ни одно блочное устройство не подошло (или block-слой отключён) -
     //последний шанс - legacy-путь драйвера ФС без block API (FDC-дискета / ATA PIO)
     if (!mounted)
     {
@@ -600,8 +601,8 @@ mount_ok:
     vfs_file_table[0].flags = FS_OPEN_READ;
     vfs_file_table[0].mount = &vfs_mount_table[0];
 
-    //Диагностика на загрузочном экране (отладка на реальной машине — экраном):
-    //откуда реально смонтирован корень — fd0/fdu0/usb0/sda и какая ФС
+    //Диагностика на загрузочном экране:
+    //откуда реально смонтирован корень - fd0/fdu0/usb0/sda и какая ФС
     if (mounted)
     {
         load_screen_add_string("Root: %s on '%s' (blk%d)",
@@ -738,13 +739,13 @@ void vfs_resolve_relative_path(const char *user_path, char *out_absolute_path)
         //Анализируем выделенный компонент по значению
         if (strcmp(token_name, ".") == 0 || token_len == 0)
         {
-            //Одиночная точка "." — текущий каталог, просто пропускаем
+            //Одиночная точка "." - текущий каталог, просто пропускаем
             continue;
         }
 
         if (strcmp(token_name, "..") == 0)
         {
-            //Две точки ".." — откатываемся на один каталог назад в out_absolute_path
+            //Две точки ".." - откатываемся на один каталог назад в out_absolute_path
             if (dst_idx > 1)
             {
                 dst_idx--; //Шагаем назад за закрывающий слэш предыдущей папки
@@ -760,7 +761,7 @@ void vfs_resolve_relative_path(const char *user_path, char *out_absolute_path)
             continue;
         }
 
-        //Обычное имя папки/файла — дописываем в результирующий буфер out_absolute_path
+        //Обычное имя папки/файла - дописываем в результирующий буфер out_absolute_path
         if (dst_idx > 1 && out_absolute_path[dst_idx - 1] != '/')
         {
             out_absolute_path[dst_idx++] = '/';

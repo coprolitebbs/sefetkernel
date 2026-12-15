@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 ARHeOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -223,7 +223,7 @@ uint32_t locale_resolve_key(const locale_t *loc, uint8_t scancode, bool shift)
                       : loc->keymap->normal[scancode];
         if (cp != 0) return cp;
     }
-    //Фоллбек: чистая US-раскладка
+    //Фоллбек: Чистая US-раскладка
     return shift ? g_default_keymap.shift[scancode]
            : g_default_keymap.normal[scancode];
 }

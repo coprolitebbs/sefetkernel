@@ -1,5 +1,5 @@
 /*
-* Copyright (C) 2026 SEFETOS by Dmitry H
+* Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -203,7 +203,8 @@ uint32_t enumerate_pci_ven_dev_ids(void)
     return res;
 }
 
-//Это для эмулятора 86box. Поскольку в нем не предусмотрена видеокарта как на плате
+//Это хардкод для эмулятора 86box.
+//Поскольку в нем не предусмотрена видеокарта как на плате
 //с целевым железом (плата TA-NC529V3 со встроенным видео), пришлось добавлять в настройках
 //карту [PCI] S3 Trio64 и делать отдельно поиск ее адреса по PCI и определение адреса
 //фреймбуффера
@@ -334,7 +335,8 @@ void acpi_poweroff(void)
 }
 
 
-//PCI-подсистема ядра: доступ к конфигурационному пространству (механизм #1),
+//PCI-подсистема ядра:
+//Доступ к конфигурационному пространству (механизм #1),
 //сканирование шин (включая PCI-to-PCI мосты) и реестр устройств для userspace
 
 //Доступ к конфигурационному пространству
@@ -465,7 +467,7 @@ static void pci_record_device(uint32_t bus, uint32_t dev, uint32_t func)
         rec.subsys_id        = (uint16_t)(subsys >> 16);
     }
 
-    //Мост: запоминаем номер вторичной шины для рекурсии
+    //Мост: Запоминаем номер вторичной шины для рекурсии
     rec.bridge_secondary = 0xFF;
     if (rec.header_type == PCI_HTYPE_BRIDGE &&
             rec.class_code == PCI_CLASS_BRIDGE &&
@@ -578,9 +580,9 @@ int pci_scan_all(void)
 void kernel_halt_all(void)
 {
     kernel_schedule_lock = 1;
-    kprintf("\n=== SEFET Operating System ===\n");
-    kprintf("Initiating structural system shutdown sequences...\n");
-    kprintf("All VFS partitions unmounted safely.\n");
+    kprintf("\n=== Операционная система Сефет ===\n");
+    kprintf("Инициализация последовательности завершения работы...\n");
+    kprintf("Все разделы VFS отмонтированы.\n");
 
     acpi_poweroff();
 
@@ -605,10 +607,10 @@ void kernel_halt_all(void)
         uint16_t pm_base = (uint16_t)(pmba_val & 0xFFFE);
         if (pm_base != 0)
         {
-            kprintf("[ACPI] Detected 86box PMBA base I/O port: 0x%x\n", pm_base);
+            kprintf("[ACPI] Обнаружен 86box PMBA base I/O порт: 0x%x\n", pm_base);
             uint16_t pm1_cnt_port = pm_base + 4;
             kprintf("[ACPI] Target PM1_CNT register port: 0x%x\n", pm1_cnt_port);
-            kprintf("[ACPI] Executing PIIX4 Soft-Off command sequence...\n");
+            kprintf("[ACPI] Вызов командной последовательности PIIX4 Soft-Off...\n");
             //Настоящая аппаратная маска S5 выключения чипсета Intel PIIX4 в 86box:
             //Бит 10 (0x0400) — это SLP_EN (Sleep Enable).
             //Биты 11-13 кодируют тип сна SLP_TYP. Для Soft-Off (S5) на платах Award
@@ -633,7 +635,7 @@ void kernel_halt_all(void)
     //Древний интерфейс APM BIOS
     outw(0x5307, 0x0003);
     //Точка полной остановки (Если корпус старый AT с физической кнопкой 220V)
-    kprintf("\nIt is now safe to turn off your computer.\n");
+    kprintf("\nТеперь можно отключить питание компьютера.\n");
     //Если запуск на совсем древнем железе (AT-корпус без автовыключения):
     //Глушим процессор вечной ловушкой hlt.
     __asm__ __volatile__(

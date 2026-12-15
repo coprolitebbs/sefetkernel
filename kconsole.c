@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -398,7 +398,7 @@ static void kconsole_line_cursor_render_at(uint32_t cell_x, uint32_t cell_y, boo
         }
 
         //Стирание по правилам консоли:
-        //активный фон — заливаем им ячейку, иначе clear_tile (он возвращает на место пиксели обоев, а без обоев
+        //активный фон — заливаем им ячейку, иначе clear_tile (возвращает на место пиксели обоев, а без обоев
         //заливает тайл цветом фона)
         if (original_bg != 0xFFFFFFFF && fb && fb->fill_rect)
         {

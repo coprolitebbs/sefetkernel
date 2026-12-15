@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -22,7 +22,7 @@
 //  SYS_DRV_IOCTL(h, op, uarg, size) -> диспетчеризация в drv_user_api_t->ioctl
 //  SYS_DRV_CLOSE(h)
 //
-//Драйвер может отдать Ring 3 свою shared-память (DRV_IOCTL_GET_SHARED):
+//Драйвер может отдать Ring 3 свою расшаренную память (DRV_IOCTL_GET_SHARED):
 //менеджер отображает её в адресное пространство задачи в окне
 //USER_MMAP_VA_BASE..USER_MMAP_VA_LIMIT, и программа дальше работает с ней
 //напрямую (пример — AC97: Кольцевой буфер с позициями sw_pos/hw_pos).
@@ -36,7 +36,7 @@
 //    драйвер имеет право читать/писать uarg как обычную память;
 //  - менеджер проверяет, что uarg лежит в диапазоне пользовательского адресного пространства
 //    [USER_VA_BASE, USER_STACK_VA_TOP);
-//  - shared-страницы не попадают в vm_pages задачи (vm_pages_free_all при выходе задачи их не
+//  - расшаренные страницы не попадают в vm_pages задачи (vm_pages_free_all при выходе задачи их не
 //    освобождает) — владелец памяти драйвер.
 
 #include "include-kernel/drv_user.h"
@@ -50,10 +50,10 @@
 #define DRV_REGISTRY_MAX 16
 #define DRV_MMAP_MAX     32
 
-//Окно отображения shared-памяти драйверов в адресном пространстве задач.
+//Окно отображения расшаренной памяти драйверов в адресном пространстве задач.
 //Лежит между кучей Ring 3 (растет от 0x50000000) и user stack
-//(USER_STACK_VA_FLOOR..USER_STACK_VA_TOP). До окна куча не дорастет:
-//для этого нужно 256 MB heap, а всё количество RAM — ориентировочно, должно быть не меньше 128 MB,
+//(USER_STACK_VA_FLOOR..USER_STACK_VA_TOP).
+//До окна куча не дорастет, для этого нужно 256 MB heap, а всё количество RAM — ориентировочно, должно быть не меньше 128 MB,
 //иначе совсем печально. Но, это еще обсуждаемо.
 #define USER_MMAP_VA_BASE   0x60000000u
 #define USER_MMAP_VA_LIMIT  0x70000000u
@@ -152,8 +152,8 @@ void drv_user_unregister(const char *name)
 }
 
 
-// Системный вызов SYS_DRV_OPEN: ebx = const char *name (Ring 3)
-// -> eax = хэндл (>= 0) или DRV_ERR_*
+// Системный вызов SYS_DRV_OPEN:
+//ebx = const char *name (Ring 3) -> eax = хэндл (>= 0) или DRV_ERR_*
 void systemcall_drv_open(struct regs *r)
 {
     const char *uname = (const char *)r->ebx;
@@ -259,8 +259,8 @@ void systemcall_drv_ioctl(struct regs *r)
         return;
     }
 
-    //Отображение shared-памяти: драйвер возвращает phys/size/flags,
-    //маппинг в задачу делает менеджер (драйверы не трогают чужие CR3)
+    //Отображение shared-памяти:
+    //Драйвер возвращает phys/size/flags, маппинг в задачу делает менеджер (драйверы не трогают чужие CR3)
     if (op == DRV_IOCTL_GET_SHARED)
     {
         if (!(e->user_api->flags & DRV_UF_MMAP) || !e->user_api->ioctl)
@@ -308,7 +308,7 @@ void systemcall_drv_ioctl(struct regs *r)
 
         uint32_t pages = size2 / PAGE_SIZE;
 
-        //Idempotency: та же физическая память, уже живая в этой задаче
+        //Если память уже выделена и та же, выходим
         for (uint32_t i = 0; i < DRV_MMAP_MAX; i++)
         {
             if (!drv_mmaps[i].used || drv_mmaps[i].phys != phys ||

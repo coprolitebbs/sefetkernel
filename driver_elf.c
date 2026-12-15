@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -106,7 +106,7 @@ static void *load_driver_elf_common(uint8_t *elf_image, uint32_t file_size,
             ehdr->ident[2] != 'L'  || ehdr->ident[3] != 'F')
     {
         if (free_image) kfree(elf_image);
-        draw_string(10, 200, "BAD ELF MAGIC");
+        //draw_string(10, 200, "BAD ELF MAGIC");
         return NULL;
     }
 
@@ -134,7 +134,7 @@ static void *load_driver_elf_common(uint8_t *elf_image, uint32_t file_size,
     if (!text)
     {
         if (free_image) kfree(elf_image);
-        draw_string(10, 220, "NO .text SECTION");
+        //draw_string(10, 220, "NO .text SECTION");
         return NULL;
     }
 
@@ -217,9 +217,9 @@ static void *load_driver_elf_common(uint8_t *elf_image, uint32_t file_size,
             //Диагностика на случай, если забыли флаг -fno-common при компиляции
             if (sym->st_shndx == 0xFFF2)  //SHN_COMMON
             {
-                com_puts("[LD] WARN: COMMON symbol (нужен -fno-common): ");
-                com_puts(strings + sym->st_name);
-                com_puts("\n");
+                //com_puts("[LD] WARN: COMMON symbol (нужен -fno-common): ");
+                //com_puts(strings + sym->st_name);
+                //com_puts("\n");
                 continue;
             }
 
@@ -293,7 +293,7 @@ static void *load_driver_elf_common(uint8_t *elf_image, uint32_t file_size,
     if (main_offset == 0 || api_offset == 0)
     {
         if (free_image) kfree(elf_image);
-        draw_string(10, 240, "NO DRIVER ENTRY OR API EXPORT");
+        //draw_string(10, 240, "NO DRIVER ENTRY OR API EXPORT");
         return NULL;
     }
 
@@ -341,27 +341,27 @@ void *load_driver_elf_from_disk(const char *path, struct boot_info *boot)
     int stat_res = vfs_stat(path, &st);
     if (stat_res != FS_OK)
     {
-        com_puts("[KERNEL ERROR] load_driver: Cannot stat driver file: ");
-        com_puts(path);
-        com_puts("\n");
+        //com_puts("[KERNEL ERROR] load_driver: Cannot stat driver file: ");
+        //com_puts(path);
+        //com_puts("\n");
         return NULL;
     }
 
     uint32_t file_size = st.size;
     if (file_size == 0 || file_size > 512 * 1024)
     {
-        com_puts("[KERNEL ERROR] load_driver: Invalid ELF file size: ");
-        com_puthex(file_size);
-        com_puts("\n");
+        //com_puts("[KERNEL ERROR] load_driver: Invalid ELF file size: ");
+        //com_puthex(file_size);
+        //com_puts("\n");
         return NULL;
     }
 
     int fd = vfs_open(path, FS_OPEN_READ);
     if (fd < 0)
     {
-        com_puts("[KERNEL ERROR] load_driver: Cannot open file: ");
-        com_puts(path);
-        com_puts("\n");
+        //com_puts("[KERNEL ERROR] load_driver: Cannot open file: ");
+        //com_puts(path);
+        //com_puts("\n");
         return NULL;
     }
 
@@ -369,7 +369,7 @@ void *load_driver_elf_from_disk(const char *path, struct boot_info *boot)
     if (!elf_image)
     {
         vfs_close(fd);
-        com_puts("[KERNEL ERROR] load_driver: Out of memory for ELF buffer\n");
+        //com_puts("[KERNEL ERROR] load_driver: Out of memory for ELF buffer\n");
         return NULL;
     }
     memset(elf_image, 0, file_size);
@@ -388,7 +388,7 @@ void *load_driver_elf_from_disk(const char *path, struct boot_info *boot)
     if (bytes_read < (int)file_size)
     {
         kfree(elf_image);
-        com_puts("[KERNEL ERROR] load_driver: Read error or truncated file\n");
+        //com_puts("[KERNEL ERROR] load_driver: Read error or truncated file\n");
         return NULL;
     }
 

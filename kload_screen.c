@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,7 +24,7 @@
  *   |                                                               |
  *   |             +---------------------------+                     |
  *   |             |                           |                     |
- *   |             |       S E F E T O S       |                     |
+ *   |             |       S e f e t O S       |                     |
  *   |             |                           |                     |
  *   |             | Simple Environment        |                     |
  *   |             | For Every Target          |                     |
@@ -87,8 +87,8 @@ static uint32_t log_count = 0;   //сколько записей реально 
 
 
 //Пауза на n тиков (1 тик PIT = 10 мс, pit_init: 1193180/100 = 100 Гц).
-//Тики не зависят от частоты CPU. Safety-net по итерациям pause — если
-//тики ещё не тикают (PIT/IRQ0 не готовы), выходим по счётчику.
+//Тики не зависят от частоты CPU.
+//Если тики ещё не тикают (PIT/IRQ0 не готовы), выходим по счётчику.
 static void _msleep(uint32_t ticks)
 {
     if (ticks == 0) return;
@@ -212,8 +212,7 @@ static void draw_stars(void)
 
 //Перерисовать область лога из кольцевого буфера
 //Вызывается из draw_static() и из load_screen_add_string()
-//Безопасно, если draw_static ещё не вызывался - тогда panel_y == 0,
-//ничего не рисует и просто выходит
+//Безопасно, если draw_static ещё не вызывался - тогда panel_y == 0, ничего не рисует и просто выходит
 static void redraw_log(void)
 {
     if (panel_y == 0 || bar_w == 0) return;
@@ -272,7 +271,7 @@ static void draw_static(void)
 
     //Заголовок
     {
-        const char *title = "S E F E T O S";
+        const char *title = "S e f e t O S";
         uint32_t tl = 0;
         while (title[tl]) tl++;
         uint32_t tw = tl * 8;
@@ -287,7 +286,7 @@ static void draw_static(void)
     color_string_centered(header_y + 56, "System Bootstrap v0.1", C_TEXT_DIM);
 
     //Панель статуса
-    uint32_t pw = 480;
+    uint32_t pw = 490;
     if (pw > screen_w - 2 * margin) pw = screen_w - 2 * margin;
     uint32_t ph = 170;
     panel_x = (screen_w - pw) / 2;
@@ -314,7 +313,7 @@ static void draw_static(void)
     //Футер
     {
         uint32_t fy = panel_y + ph + 18 + 400;
-        color_string_centered(fy,"SEFET OS 2012 - 2026  -  \x8D\xA0\xA2\xA5\xEF\xAD\xAE \xE1\xE2\xA0\xE0\xEB\xAC\xA8 \x8E\x91", C_TEXT_DIM);
+        color_string_centered(fy,"Sefet OS 2012 - 2026  -  \x8D\xA0\xA2\xA5\xEF\xAD\xAE \xE1\xE2\xA0\xE0\xEB\xAC\xA8 \x8E\x91", C_TEXT_DIM);
         color_string_centered(fy + 14, "\x87\xA0\xA3\xE0\xE3\xA7\xAA\xA0, \xAE\xA6\xA8\xA4\xA0\xA9\xE2\xA5...", C_TEXT_DIM);
     }
 

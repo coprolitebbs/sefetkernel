@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -62,8 +62,8 @@ uint32_t kbd_translate_event(uint32_t packed_event)
     uint32_t cp = locale_resolve_key(loc, sc, shift_active);
     if (cp == 0) return 0;
 
-    //Caps Lock переворачивает регистр букв. Работаем в codepoint-пространстве,
-    //потому что именно так их отдаёт локальный слой.
+    //Caps Lock переворачивает регистр букв.
+    //Работаем в codepoint-пространстве, потому что именно так их отдаёт локальный слой.
     if (caps_active)
     {
         if (cp >= 'a' && cp <= 'z')            cp -= 0x20; //a-z -> A-Z

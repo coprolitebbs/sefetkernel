@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -56,7 +56,8 @@ void gdt_init(void)
     gdt_set_gate(5, (uint32_t)&tss, sizeof(tss)-1, 0x89, 0x00); // TSS
 
     //16-битные дескрипторы для трамплина в реальный режим процессора (vbe_rm_blob.asm для переключения разрешения VESA)
-    //База = адрес блоба: в реальном режиме база CS считается как видимое_значение<<4 = 0x400<<4 = 0x4000,
+    //База = адрес блоба:
+    //В реальном режиме база CS считается как видимое_значение<<4 = 0x400<<4 = 0x4000,
     //поэтому в момент сброса PE выборка команд не разрывается
     //Индексы 128/129 выбраны так, чтобы селекторы (0x0400/0x0408) сразу годились для реального режима
     gdt_set_gate(GDT_IDX_RM_CODE16, VBE_RM_BLOB_ADDR, 0xFFFF, 0x9A, 0x00);

@@ -1,5 +1,5 @@
 /*
-* Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -407,8 +407,8 @@ static int ac97_wait_codec_ready(uint32_t tries)
 //Cold reset кодека — три схемы, детект пробует их по очереди (первая
 //поднявшая AC-link выигрывает, см. ac97_hw_init):
 //
-//Полярность GC_CR (GLOB_CNT.1, "AC'97 cold reset"): 0 = кодек
-//удерживается в ресете, 1 = отпущен и работает.
+//Полярность GC_CR (GLOB_CNT.1, "AC'97 cold reset"): 0 = кодек удерживается в ресете,
+//1 = отпущен и работает.
 //Эталон: Linux intel8x0 (assert: write ~ICH_AC97COLD, udelay(10), release: write
 //ICH_AC97COLD) и FreeBSD snd_ich ich_init (просто пишет COLD=1 и
 //ждет PCR 600 мс).
@@ -423,7 +423,7 @@ static int ac97_wait_codec_ready(uint32_t tries)
 //  затем линк включается обратно.
 //  Так заводятся машины, где BIOS оставил линк выключенным;
 //style 2 — SHUT-тоггл: рестарт линка для кодека, который жив, но
-//  контроллер в «лимп-моде» после BIOS.
+//  контроллер в "лимп-моде" после BIOS.
 //Во всех схемах GC_CR/GC_WR снимаются в начале, маска каналов очищается —
 //BIOS может оставить их в любом состоянии
 static void ac97_cold_reset(int style)
@@ -473,7 +473,7 @@ static void codec_write(uint32_t reg, uint16_t val)
 }
 
 // =====================================================================
-//  Сериализация ioctl (cli/sti test-and-set: драйвер — код Ring 0)
+//  Сериализация ioctl (cli/sti test-and-set: драйвер - код Ring 0)
 // =====================================================================
 
 static int busy_acquire(void)
@@ -729,14 +729,16 @@ static void ac97_hw_init(void)
     codec_write(AC97_REG_MASTER_VOL,  0x0000);
     codec_write(AC97_REG_PCM_OUT_VOL, 0x0000);
 
-    //7. Variable rate: если поддерживается — включаем VRA и ставим 48 кГц.
-    //Биту EACS.VRA верим не на слово, а проверяем делом: часть SigmaTel
-    //(STAC9708/11 и родня) бит VRA выставляет, а частоту не меняет; младшие
-    //STAC97xx (в т.ч. STAC9750/51 — CF-18) VRA не имеют вовсе и фиксированы
-    //на 48 кГц. Проба записываемости рег. 2C: если пробное значение не
-    //читается обратно — st.vra=0, и SND_UOP_SET_PARAMS будет честно
-    //отклонять чужую частоту (DRV_ERR_UNSUPPORTED); Ring 3 в этом случае
-    //берет фактическую из ctl->rate (так уже делают beep и modplay)
+    //7. Variable rate:
+    //Если поддерживается — включаем VRA и ставим 48 кГц.
+    //Биту EACS.VRA верим не на слово, а проверяем делом:
+    //Часть SigmaTel (STAC9708/11 и родня) бит VRA выставляет, а частоту не меняет;
+    //Младшие STAC97xx (в т.ч. STAC9750/51 — CF-18) VRA не имеют вовсе и фиксированы
+    //на 48 кГц.
+    //Проба записываемости рег. 2C:
+    //Если пробное значение не читается обратно — st.vra=0, и SND_UOP_SET_PARAMS будет честно
+    //отклонять чужую частоту (DRV_ERR_UNSUPPORTED);
+    //Ring 3 в этом случае берет фактическую из ctl->rate
     uint16_t eacs = codec_read(AC97_REG_EACS);
     st.vra = (eacs & EACS_VRA) ? 1 : 0;
     if (st.vra)

@@ -384,6 +384,7 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_
 rm -f bin/*.o
 
 # ---- Подготовка содержимого для дискет ----
+# ---- Для дискет собираются только основные утилиты ----
 
 # ---- FAT-образы (дискеты) ----
 create_fat_image() {
@@ -633,11 +634,11 @@ echo -e "${GREEN}Все образы собраны в output/${NC}"
 # ---- Запуск QEMU с дискетой или hdd ----
 #qemu-system-i386 -drive file=output/fat12_720.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 #qemu-system-i386 -drive file=output/fat12_1440.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
-qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device AC97,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
+#qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device AC97,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #Sound blaster
 #qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device sb16,audiodev=snd0 -machine pcspk-audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
-#qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0,out.frequency=44100,out.channels=2,out.format=s16 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9 -d guest_errors,unimp
+qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0,out.frequency=48000,out.channels=2,out.format=s16 -device sb16,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9 -d guest_errors,unimp
 
 
 #USB FLOPPY drive

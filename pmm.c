@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 ARHeOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,7 +17,7 @@
 
 #include "include-kernel/pmm.h"
 #include <stddef.h>
-#include "include-kernel/lib.h"   //вместо <string.h>
+#include "include-kernel/lib.h"
 #include "include-kernel/comdebug.h"
 #include "include-kernel/draw.h"
 #include "include-kernel/debug.h"
@@ -281,7 +281,7 @@ void pmm_free_region(uint32_t addr, uint32_t size)
         uint8_t *byte = &bitmap[idx / 8];
         uint8_t mask  = 1u << (idx % 8);
 
-        if (*byte & mask) continue;  //уже свободна (idempotent)
+        if (*byte & mask) continue;  //уже свободна
 
         *byte |= mask;
         free_pages++;
@@ -368,8 +368,6 @@ void graphics_init_uma_address(uint32_t total_mem, int lfb_available, uint32_t l
 void graphics_init_uma_address(uint32_t total_mem, int lfb_available, uint32_t lfb_addr_from_boot)
 {
     //Доверяем адресу от загрузчика, даже если флаг LFB в graphics_flags не выставлен
-    //Причина: некоторые BIOS (в т.ч. VGABIOS-lgpl в Bochs) успешно активируют LFB,
-    //но не выставляют/неправильно сообщают флаг VBE mode attributes
     //Если lfb_addr от stage2 ненулевой — значит, PhysBasePtr был валидным, и писать туда безопасно
     //Платформы без LFB (VGA text) присылают lfb_addr = 0 — их не задеваем
     if (lfb_addr_from_boot != 0)

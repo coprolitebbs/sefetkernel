@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -37,7 +37,7 @@
 extern const uint8_t vbe_rm_blob_start[];
 extern const uint8_t vbe_rm_blob_end[];
 
-//метка целостности лежит в служебной зоне за кодом блоба:
+//Метка целостности лежит в служебной зоне за кодом блоба:
 //Код занимает 0x4000..~0x4260, вход 0x4300, результат 0x4320, ячейки 0x4340..0x4375,
 //так что 0x4350 никем не трогается.
 //Если младшую память кто-то затер, метка исчезнет и vbe_rm_exec откажется прыгать в чужой код
@@ -187,10 +187,7 @@ int vbe_rm_exec(vbe_rm_regs_t *regs)
     //IDTR обязан быть переключен блобом на IVT:
     //В реальном режиме на 286+ векторы диспетчируются через IDT-механизм,
     //и без переключения int 10h попадал в PM-стаб ядра (шлюз 0x10 IDT -> isr16, селектор 0x08):
-    //В RM селектор 0x08 дает базу 0x80, 32-битный стаб исполнялся как 16-битный мусор с
-    //физического 0x798B, CPU бесконечно ловил #UD и не возвращался из BIOS —
-    //снаружи висение после маяка '6'. сохраняем PM IDTR ядра в
-    //ячейку 0x4360 и кладем RM-указатель {limit 0x3FF, base 0} в 0x4368
+    //сохраняем PM IDTR ядра в ячейку 0x4360 и кладем RM-указатель {limit 0x3FF, base 0} в 0x4368
     struct idtr_cell pm_idt;
     __asm__ __volatile__("sidt %0" : "=m"(pm_idt));
     *(volatile struct idtr_cell *)VBE_RM_PM_IDT_ADDR = pm_idt;

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -44,8 +44,9 @@ void* kmalloc(uint32_t size)
 
     uint32_t eflags = spin_lock_irqsave(&heap_spinlock);
 
-    //Разовый sanity-check при первом вызове: kernel heap VA не должен пересекаться с LFB
-    //(identity VA == PA). иначе kmalloc перезапишет PTE для LFB, и драйвер FB начнёт писать в кучу
+    //Разовая проверка при первом вызове:
+    //kernel heap VA не должен пересекаться с LFB (identity VA == PA).
+    //Иначе kmalloc перезапишет PTE для LFB, и драйвер FB начнёт писать в кучу
     if (heap_next_va == KERNEL_HEAP_VA_BASE)
     {
         //extern uint32_t fb_phys_addr;
@@ -73,8 +74,9 @@ void* kmalloc(uint32_t size)
             if(prev) prev->next = cur->next;
             else free_list = cur->next;
 
-            //Сплиттинг: если блок заметно больше запроса, отрезаем хвост и возвращаем его в
-            //free_list, 64 байта — минимальный остаток, который имеет смысл держать отдельным блоком (заголовок + выравнивание)
+            //Сплиттинг:
+            //Если блок заметно больше запроса, отрезаем хвост и возвращаем его в free_list,
+            //64 байта — минимальный остаток, который имеет смысл держать отдельным блоком (заголовок + выравнивание)
             const uint32_t MIN_SPLIT_TAIL = 64;
             if (cur->size >= size + sizeof(kmem_block_t) + MIN_SPLIT_TAIL)
             {
@@ -85,7 +87,7 @@ void* kmalloc(uint32_t size)
                 cur->size = size;
             }
 
-            //Зануляем ТОЛЬКО запрошенный размер, блок может быть огромным (после kfree 8MB),
+            //Зануляем только запрошенный размер, блок может быть огромным (после kfree 8MB),
             //и memset по cur->size убивает производительность (768×8MB при чтении больших файлов)
             //Хвост блока занулится при следующей выдаче из того же места — он всё равно недоступен вызывающему
             memset((void*)(cur + 1), 0, size);

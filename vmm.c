@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -82,7 +82,7 @@ void vmm_destroy_address_space(page_directory_t *dir)
 //Заполняет один PDE в user-PD из kernel_directory, если тот пуст и не запрещён политикой
 //(user-диапазон без critical).
 //Для critical PDE создаёт свежую PT, чтобы изолировать user-PD от kernel_directory
-//Идемпотентна: если PDE уже непустой — ничего не делает
+//Если PDE уже непустой — ничего не делает
 void vmm_sync_pde_into_user_pd(page_directory_t *user_pd, uint32_t pd_index)
 {
     if (!user_pd || user_pd == kernel_directory) return;
@@ -129,7 +129,8 @@ void vmm_sync_pde_into_user_pd(page_directory_t *user_pd, uint32_t pd_index)
     (*user_pd)[pd_index] = pde & ~PAGE_USER;
 }
 
-//Заполнить все kernel-PDE в user-PD. Используется при создании user-PD и при финальной синхронизации перед enqueue задачи
+//Заполнить все kernel-PDE в user-PD.
+//Используется при создании user-PD и при финальной синхронизации перед enqueue задачи
 void vmm_sync_kernel_pdes(page_directory_t *user_pd)
 {
     if (!user_pd || user_pd == kernel_directory) return;

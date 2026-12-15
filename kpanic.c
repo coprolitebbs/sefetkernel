@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 ARHeOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -70,7 +70,7 @@ void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t 
         if (l + 12 > max_field_len) max_field_len = l + 12;
     }
 
-    const char *footer = "System halted. Power cycle required.";
+    const char *footer = "Работа Операционной системы остановлена.";
     uint32_t footer_len = 0;
     while (footer[footer_len]) footer_len++;
 

@@ -1,5 +1,5 @@
 /*
-* Copyright (C) 2026 SEFETOS by Dmitry H
+* Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -237,15 +237,16 @@ void isr_double_fault(struct regs *r)
 //PAGE FAULT
 void isr_pagefault(struct regs *r)
 {
-    //та же защита окна паники, что в isr_halt13: переключение контекста
-    //из обработчика фолта запрещено до конца работы
+    //Та же защита окна паники, что в isr_halt13:
+    //Переключение контекста из обработчика фолта запрещено до конца работы
     kernel_panic_active = 1;
 
     uint32_t cr2, cr3;
     __asm__ __volatile__("mov %%cr2,%0":"=r"(cr2));
     __asm__ __volatile__("mov %%cr3,%0":"=r"(cr3));
 
-    //Переключаемся на kernel_directory: там LFB точно замаплен (vmm_map_pages добавлял его туда)
+    //Переключаемся на kernel_directory:
+    //Там LFB точно замаплен (vmm_map_pages добавлял его туда)
     //Панику рисуем из гарантированно-валидного адресного пространства
     uint32_t kd_phys = (uint32_t)kernel_directory & 0xFFFFF000;
     if (kd_phys != 0 && (cr3 & 0xFFFFF000) != kd_phys)

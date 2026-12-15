@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -18,11 +18,12 @@
 //uaudio.c — общая аудио-библиотека Ring 3 (см. userspace/include/uaudio.h).
 //
 //Работает с любым DESCR_SOUND_DRIVER, реализующим универсальные оп-коды
-//SND_UOP_* и контракт shared-кольца snd_uctl_t.
+//SND_UOP_* и расшареное из драйвера кольцо snd_uctl_t.
 //Драйвер ищется по алиасу "sound" (его публикует sound_layer.c для активного драйвера),
 //при отсутствии алиаса — по известным именам железа
 //
-//Библиотека сознательно не знает про AC97/SB16: подмена активного драйвера для программ прозрачна.
+//Библиотека сознательно не знает про AC97/SB16:
+//Подмена активного драйвера для программ прозрачна.
 //Пример использования — userspace/examples/sine/sine.c.
 
 #include "../include/ustd.h"
@@ -247,7 +248,7 @@ int audio_drain(void)
 {
     if (!ctl) return DRV_ERR_STATE;
 
-    //железо доигрывает до границы последнего полного буфера:
+    //Железо доигрывает до границы последнего полного буфера:
     //hw_pos двигается буферами, хвост меньше buf_bytes он не сыграет
     uint32_t target = (ctl->sw_pos / ctl->buf_bytes) * ctl->buf_bytes;
     uint32_t last_hw = ctl->hw_pos;
@@ -258,7 +259,8 @@ int audio_drain(void)
         if (hw >= target) return 0;
         if (!ctl->enabled || ctl->state != SND_UST_RUNNING)
             return DRV_ERR_STATE;
-        //застил: позиция железа стоит при живом потоке — не виснем навечно
+        //Застил:
+        //Позиция железа стоит при живом потоке — не виснем навечно
         //(те же 1.5 с, что и в wait_drain из sine: тики 100 Гц)
         uint32_t now = get_ticks();
         if (hw != last_hw)
@@ -336,7 +338,7 @@ uint8_t *audio_ring(void)
 uint32_t audio_frame_bytes(void)
 {
     if (!ctl) return 0;
-    //кадр = каналы * байт на сэмпл: S16_LE — 2 байта, U8/S8 — 1 байт
+    //Кадр = каналы * байт на сэмпл: S16_LE — 2 байта, U8/S8 — 1 байт
     //(с лестницы деградации формат потока может быть и 8-битным)
     uint32_t sample_bytes = (ctl->format == SND_FMT_S16_LE) ? 2u : 1u;
     return ctl->channels * sample_bytes;

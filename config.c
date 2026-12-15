@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -73,7 +73,7 @@ static int cfg_get_line(cfg_file_t *cfg_file, char *buf, int max_len)
 }
 
 
-//Конструктор: Выделение памяти 64КБ под конфиг в куче ядра и кэширование
+//Выделение памяти 64КБ под конфиг в куче ядра и кэширование
 cfg_file_t *cfg_open(const char *path, uint32_t flags, bool use_bufferisation)
 {
     int fd = vfs_open(path, flags);
@@ -145,7 +145,7 @@ cfg_file_t *cfg_open(const char *path, uint32_t flags, bool use_bufferisation)
 }
 
 
-//Деструктор: безопасный сброс дескрипторов и освобождение кучи
+//Безопасный сброс дескрипторов и освобождение кучи
 void cfg_close(cfg_file_t *cfg_file)
 {
     if (!cfg_file) return;
@@ -173,7 +173,7 @@ int cfg_read_string(cfg_file_t *cfg_file, const char *section, const char *key, 
         return 0;
     }
 
-    //Линейный сброс в ОЗУ: начинаем каждый вызов с чистого листа
+    //Линейный сброс в ОЗУ: Начинаем каждый вызов с чистого листа
     cfg_reset_file(cfg_file);
 
     bool section_found = false;

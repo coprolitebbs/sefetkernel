@@ -1,5 +1,5 @@
 /*
-* Copyright (C) 2026 SEFETOS by Dmitry H
+* Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -159,9 +159,9 @@ void schedule(struct regs *r)
     //Вызываем сборщик мусора ядра
     cleanup_tasks();
 
-    //Единый курсор живет внутри mouse.drv (модель Windows), ядро
-    //просто дергает poll(), чтобы AUX-буфер 8042 вычитывался даже тогда, когда
-    //приложения не звали SYS_MOUSE_*. Неблокирующе, вызывается под cli
+    //Единый курсор живет внутри mouse.drv (модель Windows), ядро просто дергает poll(),
+    //чтобы AUX-буфер 8042 вычитывался даже тогда, когда приложения не звали SYS_MOUSE_*.
+    //Неблокирующе, вызывается под cli
     if (mouse_driver_api && mouse_driver_api->enabled && mouse_driver_api->poll)
     {
         mouse_state_t ms;
@@ -347,8 +347,8 @@ void cleanup_tasks(void)
 {
     if(!ready_queue) return;
     //Освобождаем PD текущей задачи -> CR3 не должен на неё указывать
-    //Принудительно переключаемся на kernel_directory: там все page tables ядра
-    //(identity map, LFB/MMIO, kernel heap) гарантированно живы
+    //Принудительно переключаемся на kernel_directory:
+    //Там все page tables ядра (identity map, LFB/MMIO, kernel heap) гарантированно живы
     //switch_task / vmm_switch_directory(next_task) в конце schedule() переключит CR3 на следующую задачу
     uint32_t cur_cr3;
     __asm__ __volatile__("mov %%cr3, %0" : "=r"(cur_cr3) : : "memory");
@@ -779,8 +779,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
     //Базовый адрес (Delta) для релокации PIE-исполняемого файла
     //Если файл статический (ehdr->type == ET_EXEC), load_base будет 0.
     //Если файл позиционно-независимый (ehdr->type == ET_DYN), сажаем на USER_VA_BASE.
-    //0x48000000: на Geode GX1 низ окна 0x40000000 занят
-    //identity-маппингом MMIO/LFB ядра
+    //0x48000000: на Geode GX1 низ окна 0x40000000 занят identity-маппингом MMIO/LFB ядра
     uint32_t load_base = (ehdr->type == 3) ? USER_VA_BASE : 0; //ET_DYN = 3
 
     task_t *task = (task_t*)kmalloc(sizeof(task_t));
@@ -1267,7 +1266,7 @@ void task_propagate_kernel_pte(uint32_t pd_index, uint32_t pt_index, uint32_t pt
             //Свежая PT: копируем PTE
             page_table_t *user_pt = (page_table_t*)(user_pde & 0xFFFFF000);
             //Если по этому VA у процесса своя страница (PAGE_USER), затирать ее kernel-PTE нельзя:
-            //процесс потеряет страницу и упадет на выборке инструкции или чтении с ERR=5
+            //Процесс потеряет страницу и упадет на выборке инструкции или чтении с ERR=5
             //сразу после возврата из сисколла.
             //Нормальная работа механизма предполагает, что identity-окно ядра
             //и user-VA живут в разных PDE
