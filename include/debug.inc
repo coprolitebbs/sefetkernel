@@ -1,4 +1,4 @@
- ; Copyright (C) 2026 SEFETOS by Dmitry H
+ ; Copyright (C) 2012-2026 SefetOS by Dmitry H
  ;
  ; This program is free software: you can redistribute it and/or modify
  ; it under the terms of the GNU General Public License as published by
@@ -16,14 +16,7 @@
 ;Вывод на экран
 
 ;Один символ: AL = символ
-;РЕД. 17: на экран попадают только стандартные символы (0x20-0x7E)
-;и перевод строки (13/10). Прочие байты (мусор в переменных фаз,
-;управляющие коды) печатаются как '?': лог с экрана всегда можно
-;переписать без нестандартных глифов (стрелки и псевдографика
-;неудобно переносить в текст)
-;РЕД. 33: дубль в порт 0xE9 (РЕД. 32) УДАЛЕН — на реальном железе
-;дебаг на экран (teletype int 10h), debugcon в QEMU больше не нужен —
-;там и так работает.
+
 debug_char:
     ;push ax
     ;push bx
@@ -86,12 +79,6 @@ debug_hex_byte:
 print_char:
     push ax
     push bx
-    ;РЕД. 22: BX НЕ задавался — teletype (int 10h AH=0Eh) писал в
-    ;страницу BH, унаследованную от мусора вызывающего кода. На
-    ;реальной машине BH часто != 0: все сообщения (S2 TRUNC, Disk
-    ;error, KERNEL not found) уходили в НЕВИДИМУЮ страницу, и любой
-    ;halt выглядел как тихое зависание без единого знака. BX=0007 —
-    ;страница 0, как у debug_char
     mov bx, 0x0007
     mov ah, 0x0E
     int 0x10

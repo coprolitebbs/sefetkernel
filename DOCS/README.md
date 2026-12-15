@@ -1,6 +1,6 @@
-SEFETOS — документация драйверов
+SefetOS — документация драйверов
 
-Эта директория содержит документацию по драйверам SEFETOS: принцип работы каждого
+Эта директория содержит документацию по драйверам SefetOS: принцип работы каждого
 драйвера, схема взаимодействия с ядром, используемые аппаратные ресурсы и API.
 
 ## Индекс документации
@@ -13,7 +13,7 @@ SEFETOS — документация драйверов
 | Файловая система FAT12 (флоппи) | [fat12_driver/README.md](fat12_driver/README.md) | `drivers/fat12_driver/` | `fs_driver_api_t` |
 | Клавиатура PS/2 (i8042) | [kbd_driver/README.md](kbd_driver/README.md) | `drivers/kbd_driver/` | `kbd_driver_api_t` |
 | USB-стек (UHCI/EHCI/MSC) | [usb_driver/README.md](usb_driver/README.md) | `drivers/usb_driver/` | `usb_stack_driver_api_t` |
-| Загрузчик (stage2 → boot_info) | [loader/README.md](loader/README.md) | `f12ld.asm`, `hddld.asm`, `bootinfo.c` | — |
+| Загрузчик (stage2 -> boot_info) | [loader/README.md](loader/README.md) | `f12ld.asm`, `hddld.asm`, `bootinfo.c` | — |
 
 Общий заголовок ABI всех драйверов: [`drivers/include_drivers/drv_format.h`](../drivers/include_drivers/drv_format.h).
 

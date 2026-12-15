@@ -1,4 +1,4 @@
- ; Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ ; Copyright (C) 2012-2026 SefetOS by Dmitry H
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by
@@ -50,8 +50,7 @@ start:
     mov es, ax
     mov ss, ax
     mov sp, 0x7C00
-    ;Номер диска сохраняем до sti: после sti обработчик IRQ (BIOS)
-    ;может испортить DL (на SeaBIOS/QEMU — DL=0xFC)
+
     mov [drive], dl
     sti
     cld
@@ -111,15 +110,14 @@ start:
     mov si, filename
     mov di, bx
     mov cx, 11
-    repe cmpsb              ;SI/DI одноразовые: пересоздаются на каждом кандидате
+    repe cmpsb              ;SI/DI одноразовые, пересоздаются на каждом кандидате
     pop cx
     jz found
 .next:
     add bx, 32
     loop .search_loop       ;CX до нуля — падаем в .nf (конец каталога)
 .nf:
-    ;F12.LD не найден: тихий halt (S + замерший экран + молчащий мотор;
-    ;дискета без F12.LD видна по отсутствию 'l')
+    ;F12.LD не найден: halt
     jmp haltq
 
 found:
@@ -150,9 +148,7 @@ disk_error:
     call prt
     jmp haltq
 
-; ---- Тихий halt. Мотор ВЫКЛЮЧЕН (DOR=0 константой): замерший экран с
-;молчащим дисководом = осознанный halt по маркеру; замерший экран с
-;вертящимся = мёртвый CPU ----
+; ---- halt  ----
 haltq:
     mov dx, 0x3F2
     mov al, 0x00            ;моторы выкл, RESET# активен, IRQ/DMA выкл
@@ -163,7 +159,6 @@ haltq:
     jmp .haltq_loop
 
 ; ---- Печать AL через BIOS teletype. AH/BX портятся, AX сохраняется ----
-;РЕД. 33: дубль в порт 0xE9 (РЕД. 32) удален — дебаг на экран
 prt:
     push ax
     mov ah, 0x0E
@@ -175,9 +170,9 @@ prt:
 ; ---- Вытеснение всего кэша GX1 чтением 16 КБ чужой памяти ----
 ;0000:1000..4FFF — свободная RAM: IVT/BDA ниже 0x500,
 ;stage1 0x7C00, DMA-приемники (корень 0x80000, stage2 0x7E00+) вне окна.
-;8192 слов = 16 КБ = 1024 строки по 16 Б = 4 прохода по всем наборам при любой
-;геометрии 16-КБ кэша — stale-строки гарантированно вымыты.
-;Флаги и регистры не трогает; DF восстанавливается (BIOS может оставить STD)
+;8192 слов = 16 КБ = 1024 строки по 16 Б = 4 прохода по всем наборам при любой геометрии 16-КБ кэша
+;Флаги и регистры не трогает;
+;DF восстанавливается (BIOS может оставить STD)
 evict_cache:
     push ax
     push cx

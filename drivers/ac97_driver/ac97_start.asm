@@ -1,4 +1,4 @@
-; Copyright (C) 2012-2026 SEFETOS by Dmitry H
+; Copyright (C) 2012-2026 SefetOS by Dmitry H
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by

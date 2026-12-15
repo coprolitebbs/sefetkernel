@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,11 +19,11 @@
 #define THOTH_H
 
 /*
- * Для сборки под SEFETOS — РАСКОММЕНТИРУЙТЕ строку ниже
+ * Для сборки под SefetOS — РАСКОММЕНТИРУЙТЕ строку ниже
  * Для сборки под Linux/macOS — ОСТАВЬТЕ закомментированной
  *
  * Платформенный слой выбирается сборкой:
- *   SEFETOS: build.sh компилирует platform_sefetos.c
+ *   SefetOS: build.sh компилирует platform_sefetos.c
  *   POSIX (Linux/MacOS): Makefile компилирует platform_posix.c
  */
 

@@ -259,7 +259,7 @@ static void draw_static(void)
     kernel_fill_rect(0, screen_h - 2, screen_w, 2, C_ACCENT);
 
     //Заголовочная панель
-    uint32_t hw = 420;
+    uint32_t hw = 440;
     if (hw > screen_w - 2 * margin) hw = screen_w - 2 * margin;
     uint32_t hh = 86;
     uint32_t hx = (screen_w - hw) / 2;

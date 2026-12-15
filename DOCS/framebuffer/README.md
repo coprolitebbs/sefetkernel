@@ -185,4 +185,4 @@ xxd -i fb_driver.elf > include-kernel/fb_driver_elf.h
 
 
 
-# sefetkernel
+# SefetOS

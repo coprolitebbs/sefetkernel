@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -30,8 +30,9 @@
 //-> хэндл (>= 0) или DRV_ERR_*
 int drv_open(const char *name);
 
-//ioctl: op — общий (DRV_IOCTL_GET_INFO / DRV_IOCTL_GET_SHARED) или
-//приватный op-код драйвера (например AC97_OP_*). Возврат — код драйвера.
+//ioctl: оп — общий (DRV_IOCTL_GET_INFO / DRV_IOCTL_GET_SHARED) или
+//приватный оп-код драйвера (например AC97_OP_*).
+//Возврат — код драйвера.
 int drv_ioctl(int handle, uint32_t op, void *arg, uint32_t size);
 
 int drv_close(int handle);

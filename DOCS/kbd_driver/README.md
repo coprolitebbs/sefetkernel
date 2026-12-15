@@ -114,4 +114,4 @@ ld -m elf_i386 --no-warn-rwx-segments --emit-relocs -T drivers/userspace_driver.
 Готовый `kbd_driver.elf` кладётся на диск в каталог `/adrv/`
 (имя указывается в `boot.cfg`).
 
-# sefetkernel
+# SefetOS

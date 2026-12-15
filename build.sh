@@ -453,7 +453,7 @@ create_fat_image() {
     mcopy -i "$IMG" bin/rm.bin ::/BIN/
     mcopy -i "$IMG" bin/mkdir.bin ::/BIN/
     mcopy -i "$IMG" bin/rmdir.bin ::/BIN/
-    mcopy -i "$IMG" bin/setbg.bin ::/BIN/
+    #mcopy -i "$IMG" bin/setbg.bin ::/BIN/
     mcopy -i "$IMG" bin/thoth.elf ::/BIN/
     mcopy -i "$IMG" bin/lsusb.elf ::/BIN/
     mcopy -i "$IMG" bin/lspci.elf ::/BIN/
@@ -461,12 +461,12 @@ create_fat_image() {
     mcopy -i "$IMG" bin/df.elf ::/BIN/
     mcopy -i "$IMG" bin/arcom.elf ::/BIN/
     mcopy -i "$IMG" bin/graphinfo.elf ::/BIN/GRINFO.ELF
-    mcopy -i "$IMG" bin/mtest.elf ::/BIN/MTEST.ELF
+    #mcopy -i "$IMG" bin/mtest.elf ::/BIN/MTEST.ELF
 
     mmd -i "$IMG" ::/CONFIG
     mmd -i "$IMG" ::/CONFIG/BOOT
     mmd -i "$IMG" ::/CONFIG/SEKHMET
-    mmd -i "$IMG" ::/CONFIG/IMG
+    #mmd -i "$IMG" ::/CONFIG/IMG
     mmd -i "$IMG" ::/CONFIG/LOCALES
     mmd -i "$IMG" ::/CONFIG/DRIVERS
 

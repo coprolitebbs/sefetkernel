@@ -1,4 +1,4 @@
- ; Copyright (C) 2026 SEFETOS by Dmitry H
+ ; Copyright (C) 2012-2026 SefetOS by Dmitry H
  ;
  ; This program is free software: you can redistribute it and/or modify
  ; it under the terms of the GNU General Public License as published by
@@ -18,7 +18,7 @@ BITS 16
 GDT_SEG equ 0x1200
 
 ext2_read_group_table:
-    ;Сохранение абсолютно всех регистров процессора
+    ;Сохранение всех регистров процессора
     pusha
     push ds
     push es

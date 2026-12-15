@@ -1,6 +1,6 @@
 # Драйвер файловой системы ext2
 
-Полноценный RW-драйвер ext2 (revision 0/1) для SEFETOS. Через него работает
+Полноценный RW-драйвер ext2 (revision 0/1) для SefetOS. Через него работает
 корневая ФС жёсткого диска (`hdd_ext2.img`): от него зависят спавн программ,
 `ls`, конфиги загрузки и вся пользовательская работа с файлами.
 
@@ -152,4 +152,4 @@ ld -m elf_i386 --no-warn-rwx-segments --emit-relocs -T drivers/userspace_driver.
 `fs_apis[1]` c типом `FS_EXT2`; ядро внедряет `schedule_lock_ptr`,
 `malloc_ptr`, `free_ptr`, `floppy_irq_fired_ptr` и `block`.
 
-# sefetkernel
+# SefetOS

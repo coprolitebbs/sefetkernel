@@ -1,4 +1,4 @@
- ; Copyright (C) 2026 SEFETOS by Dmitry H
+ ; Copyright (C) 2012-2026 SefetOS by Dmitry H
  ;
  ; This program is free software: you can redistribute it and/or modify
  ; it under the terms of the GNU General Public License as published by
@@ -136,7 +136,7 @@ dump_kernel:
     mov al, 10
     call debug_char
 
-    ; --- ДАЛЕЕ ИДЕТ СТАНДАРТНЫЙ ВХОД В UNREAL MODE И ДАМП ПАМЯТИ (без изменений) ---
+    ; --- Далее стандартный вход в UNREAL MODE и дамп памяти ---
     cli
     lgdt [cs:gdtr]
     mov eax, cr0

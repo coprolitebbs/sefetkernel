@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -66,14 +66,16 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
 
 //Загрузка PNG, аналог load_tga_to_buffer(): те же режимы, те же целевые форматы (32/24/16/8 бит)
 // и те же колбэки прогресса.
-//Поддерживаются: цветовые типы 0/2/3/4/6, глубины 1/2/4/8/16 бит, фильтры строк 0..4, Adam7-интерлейс, tRNS-прозрачность
+//Поддерживаются:
+//Цветовые типы 0/2/3/4/6, глубины 1/2/4/8/16 бит, фильтры строк 0..4, Adam7-интерлейс, tRNS-прозрачность
 //inflate реализован
 uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target_h, uint32_t target_bpp, uint32_t target_pitch, uint32_t mode, img_loading_struct_t *loading_struct);
 
 //Универсальный загрузчик: сам выбирает формат по расширению имени файла
-//(.png / .tga, регистр не важен). Если расширения нет или оно незнакомое,
-//формат опознаётся по содержимому (PNG-сигнатура), иначе файл читается
-//как TGA. Параметры, режимы и результат — те же, что у load_tga_to_buffer()
+//(.png / .tga, регистр не важен).
+//Если расширения нет или оно незнакомое, формат опознаётся по содержимому (PNG-сигнатура),
+//иначе файл читается как TGA.
+//Параметры, режимы и результат — те же, что у load_tga_to_buffer()
 uint8_t* load_image_to_buffer(const char *path, uint32_t target_w, uint32_t target_h, uint32_t target_bpp, uint32_t target_pitch, uint32_t mode, img_loading_struct_t *loading_struct);
 
 //Текст последней ошибки PNG-декодера ("ok" после успешной загрузки)

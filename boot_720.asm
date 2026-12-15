@@ -1,4 +1,4 @@
- ; Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ ; Copyright (C) 2012-2026 SefetOS by Dmitry H
  ;
  ; This program is free software: you can redistribute it and/or modify
  ; it under the terms of the GNU General Public License as published by
@@ -43,8 +43,7 @@ FileSystem        db "FAT12   "
 
 ; Макрос отладки — BIOS INT 10h, работает на реальном железе
 %macro DEBUG 1
-    ;int 10h AH=0E портит AX и BX; BX на всех точках вызова не живой —
-    ;сохраняем только AX (экономия байт в boot-секторе)
+    ;int 10h AH=0E портит AX и BX;
     push ax
     mov al, %1
     mov ah, 0x0E

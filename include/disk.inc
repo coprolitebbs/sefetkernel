@@ -1,4 +1,4 @@
- ; Copyright (C) 2026 SEFETOS by Dmitry H
+ ; Copyright (C) 2012-2026 SefetOS by Dmitry H
  ;
  ; This program is free software: you can redistribute it and/or modify
  ; it under the terms of the GNU General Public License as published by
@@ -42,9 +42,6 @@ wait_ticks:
 
 ;Чтение одного сектора по LBA
 ;AX = LBA, ES:BX = destination
-;На реальном FDC (в отличие от USB-FDD и эмуляторов) BIOS иногда даёт
-;разовый AH=0x80 "привод не отвечает": не готов мотор, потерялось IRQ,
-;залип контроллер. Поэтому до 3 попыток с BIOS-сбросом между ними
 disk_read_sector:
     push ax
     push bx

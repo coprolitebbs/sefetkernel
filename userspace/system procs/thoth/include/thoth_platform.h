@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -92,7 +92,8 @@ uint32_t tp_clipboard_size(void);
 int      tp_clipboard_get(void *buf, uint32_t max);
 void     tp_clipboard_clear(void);
 
-//Bracketed paste: если пришёл один крупный paste, вернуть указатель и длину
+//Bracketed paste:
+//Если пришёл один крупный paste, вернуть указатель и длину
 //Возвращает false, если забирать нечего. Указатель действителен до следующего вызова
 bool tp_take_paste_buf(const uint8_t **buf, uint32_t *len);
 

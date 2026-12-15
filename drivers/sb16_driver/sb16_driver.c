@@ -978,6 +978,13 @@ static int sb16_do_start(void)
     st.idle = 0;
     sb16_stream_arm(st.hw_pos);
 
+    //Разовый телеметрический вывод старта тракта
+    /*if (st.printf_ptr)
+        st.printf_ptr("SB16: start %dHz ch%d fmt%02x %sDMA ring@%x blk%d\n",
+                      (int)st.rate, (int)st.channels, (int)st.format,
+                      st.use_hdma ? "H" : "L", st.dma_phys + st.ring_off,
+                      st.use_hdma ? (SB16_RING_BYTES / 2) : SB16_RING_BYTES);
+    */
     c->state = SND_UST_RUNNING;
     return 0;
 }
@@ -1051,6 +1058,13 @@ static void sb16_timer_poll(void *user_priv)
     uint8_t cmpl_bit = st.use_hdma ? 2 : 1;
     if (mix & cmpl_bit)
     {
+        //Первое завершение блока:
+        //Докладываем, чем оно подтверждено (бит 0x82 или ход счетчика 8237) - расхождение с ожидаемым сразу видно на консоли нестандартных реализаций SB16
+        /*if (!st.cmpl_seen && st.printf_ptr)
+            st.printf_ptr("SB16: first block done via %s, cnt_left=%d\n",
+                          (mix & cmpl_bit) ? "mix82" : "cnt",
+                          isa_dma_count_left(st.use_hdma));
+        */
         inb(st.io + (st.use_hdma ? SB16_DSP_IRQ16 : SB16_DSP_STATUS));
         st.prev_cmpl_tick = st.last_cmpl_tick;
         st.last_cmpl_tick = now;
@@ -1069,6 +1083,11 @@ static void sb16_timer_poll(void *user_priv)
         if (!st.cmpl82_seen &&
             cnt > st.last_dma_count + (SB16_RING_BYTES / 2))
         {
+            //Первый ход счетчика без бита 0x82 - путь жив, но IRQ-статус молчит
+            //(важная улика для нестандартных реализаций SB16)
+            /*if (!st.cmpl_seen && st.printf_ptr)
+                st.printf_ptr("SB16: first block done via cnt (no mix82), cnt_left=%d\n",
+                              (int)cnt);*/
             st.blocks_done++;
             st.prev_cmpl_tick = st.last_cmpl_tick;
             st.last_cmpl_tick = now;
