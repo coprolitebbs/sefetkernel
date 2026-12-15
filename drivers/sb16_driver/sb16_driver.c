@@ -96,6 +96,18 @@
 #define SB16_MIX_VOICEL5 0x32       //ЦАП (voice) L
 #define SB16_MIX_VOICER5 0x33       //ЦАП (voice) R
 
+//Нативные регистры выбора IRQ/DMA CT1745: честные реализации микшера
+//(86Box) по ним РАЗМАРШРУТИВАЮТ IRQ-линию и DMA-каналы DSP (пишут их
+//внутрь DSP-структуры), QEMU эти регистры не применяет, реальная железка
+//выбирает среди джамперных опций. 0x80: бит0=IRQ2, 1=IRQ5, 2=IRQ7, 3=IRQ10
+//(несколько бит = несколько IRQ). 0x81: биты 0x01/0x02/0x08 = 8-битный DMA
+//0/1/3, 0x20/0x40/0x80 = 16-битный DMA 5/6/7. Сбросу микшера не подчиняются.
+//Нюанс 86Box: запись 0x81 СНАЧАЛА ставит 16-битный канал в 4 (каскад,
+//недействителен), потом применяет биты - поэтому 16-битные биты включаем
+//всегда, когда hdma задан, за один байт.
+#define SB16_MIX_IRQSEL  0x80       //выбор IRQ
+#define SB16_MIX_DMASEL  0x81       //выбор DMA 8/16 бит
+
 // ---------------- DSP команды ----------------
 #define SB16_CMD_RATE   0x41        //+2 байта: частота hi/lo
 #define SB16_CMD_8AUTO  0xC6        //8-бит, auto-init (bit2), FIFO (bit1)
@@ -500,6 +512,49 @@ static void sb16_mixer_apply(int idx, uint32_t vl, uint32_t vr)
     }
 }
 
+//Маршрутизация IRQ/DMA DSP через микшер - то же самое делает DOS-драйвер
+//Creative (CTCM/SB16SET) при инициализации. Без этого 86Box гоняет DMA DSP
+//через канал, выставленный в настройках карты, а не через тот, что мы
+//запрограммировали в 8237 - при расхождении тракт молчит (карта "plays",
+//динамик тишина). QEMU записи игнорирует, так что на него это не влияет.
+static void sb16_mixer_route(void)
+{
+    uint8_t irqs = 0, dmas = 0;
+
+    switch (st.irq)
+    {
+        case 2:  irqs = 0x01; break;
+        case 5:  irqs = 0x02; break;
+        case 7:  irqs = 0x04; break;
+        case 10: irqs = 0x08; break;
+        default: break;                 //нестандартный IRQ - не трогаем (джампер)
+    }
+
+    if (st.dma != SB16_DMA_NOCHAN)
+    {
+        static const uint8_t dma8_bits[4] = { 0x01, 0x02, 0x04, 0x08 };
+        dmas |= dma8_bits[st.dma & 3];
+    }
+    if (st.hdma != SB16_DMA_NOCHAN)
+    {
+        static const uint8_t dma16_bits[8] = { 0, 0, 0, 0, 0, 0x20, 0x40, 0x80 };
+        dmas |= dma16_bits[st.hdma & 7];
+    }
+
+    if (irqs) mixer_write(SB16_MIX_IRQSEL, irqs);
+    if (dmas) mixer_write(SB16_MIX_DMASEL, dmas);
+
+    //Читаем назад и докладываем: на 86Box/non-PnP читается фактическая
+    //маршрутизация DSP (с учетом наших записей), на PnP-картах (ViBRA,
+    //SB16 PnP) записи игнорируются до активации ISA PnP - расхождение
+    //сразу видно в консоли загрузки.
+    if (st.printf_ptr)
+        st.printf_ptr("SB16: mixer route irq=%d dma=%d hdma=%d -> 0x80=%02x 0x81=%02x\n",
+                      (int)st.irq, (int)st.dma, (int)st.hdma,
+                      (int)mixer_read(SB16_MIX_IRQSEL),
+                      (int)mixer_read(SB16_MIX_DMASEL));
+}
+
 //Человекочитаемая карточка: "SB16 DSP 4.5 @220h DMA1/5 (timer-poll)"
 static void sb16_build_longname(void)
 {
@@ -676,6 +731,11 @@ static int sb16_detect(void)
     sb16_mixer_apply(0, 100, 100);
     sb16_mixer_apply(1, 100, 100);
     for (uint32_t k = 0; k < 3; k++) { st.vol_shadow[k] = 100; st.muted[k] = 0; }
+
+    //4. Маршрутизация IRQ/DMA DSP по нашему конфигу (0x80/0x81):
+    //без этого 86Box гоняет DMA через канал из настроек карты,
+    //а не через тот, что мы программируем в 8237
+    sb16_mixer_route();
 
     //3b. Самотест канала прогресса: DSP 0xF2/0xF3 ставит бит 8/16-бит IRQ
     //в микшер-регистре 0x82 без всякого DMA.
