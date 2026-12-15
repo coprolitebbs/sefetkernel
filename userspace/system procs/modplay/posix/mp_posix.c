@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -57,9 +57,9 @@
 #include <AudioUnit/AudioUnit.h>
 #include <CoreAudio/CoreAudio.h>
 
-//kAudioObjectPropertyElementMain появился в SDK macOS 12; значение то же,
-//что у Master ('mstr'), поэтому на новых SDK используем Main (без
-//-Wdeprecated-declarations), а на старых SDK — Master.
+//kAudioObjectPropertyElementMain появился в SDK macOS 12;
+//Значение то же, что у Master ('mstr'), поэтому на новых SDK используем Main
+//(без -Wdeprecated-declarations), а на старых SDK — Master.
 #if defined(MAC_OS_VERSION_12_0)
 #define MP_AUDIO_ELEMENT kAudioObjectPropertyElementMain
 #else
@@ -187,7 +187,7 @@ int mp_read_key(void)
         if (c == 0x03) return MPK_CTRL_C;         //Ctrl+C (ISIG выключен)
         if (c == '\r' || c == '\n') return MPK_ENTER;
         if (c >= 32 && c < 127) return (int)c;
-        //остальное игнорируем
+        //Остальное игнорируем
     }
 }
 
@@ -260,7 +260,7 @@ static int         g_mode;             //0 нет, 1 OSS, 2 WAV, 3 CoreAudio
 
 #ifdef MP_HAVE_COREAUDIO
 //Кольцевой буфер SPSC:
-//продюсер — mp_audio_play() в главном потоке,
+//Проигрыватель — mp_audio_play() в главном потоке,
 //потребитель — рендер-коллбэк CoreAudio в realtime-потоке
 #define CA_RING_SIZE (1u << 17)        //128 KiB ~ 0.33 c стерео 48 кГц
 
@@ -319,7 +319,7 @@ static int ca_configure(uint32_t rate)
     if (!comp) return -1;
     if (AudioComponentInstanceNew(comp, &g_au) != noErr) return -1;
 
-    //номинальная частота устройства по умолчанию
+    //Номинальная частота устройства по умолчанию
     sz = sizeof(AudioDeviceID);
     {
         AudioDeviceID dev = 0;
@@ -348,8 +348,8 @@ static int ca_configure(uint32_t rate)
     if (dev_rate <= 0)
         dev_rate = rate;         //Последний шанс — просить как задумали
 
-    //наш клиентский формат: S16LE стерео; конверсию в формат устройства
-    //AUHAL делает сам
+    //Клиентский формат: S16LE стерео;
+    //конверсию в формат устройства AUHAL делает сам
     memset(&sf, 0, sizeof(sf));
     sf.mSampleRate       = dev_rate;
     sf.mFormatID         = kAudioFormatLinearPCM;

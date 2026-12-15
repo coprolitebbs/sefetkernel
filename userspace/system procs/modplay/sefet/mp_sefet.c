@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 SEFETOS by Dmitry H
+ * Copyright (C) 2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,11 +17,12 @@
 
 //mp_sefet.c — платформенный модуль modplay для SefetOS.
 //
-//Собирается build.sh вместе с ядром (modplay.c) с -DSEFET_OS; здесь
-//системные вызовы ustd (консоль, файлы, сканкоды), аудио через общую
-//библиотеку uaudio (AC97/SB16). Клавиатура в RAW-режиме: модификаторы
-//не переводятся, Ctrl отслеживаем сами; префикс расширения 0xE0 идет
-//отдельным событием, за ним — сканкод стрелки.
+//Собирается build.sh вместе с ядром (modplay.c) с -DSEFET_OS;
+//здесь системные вызовы ustd (консоль, файлы, сканкоды), аудио через общую
+//библиотеку uaudio (AC97/SB16).
+//Клавиатура в RAW-режиме:
+//Модификаторы не переводятся, Ctrl отслеживаем сами; префикс расширения 0xE0 идет
+//отдельным событием, за ним - сканкод стрелки.
 
 #include <stdint.h>
 
@@ -229,11 +230,12 @@ int mp_audio_init(void)
 
 int mp_audio_configure(uint32_t rate, mp_audio_fmt_t *out)
 {
-    //стерео, при отказе — моно; при отказе в частоте — фактическая частота
-    //драйвера (ctl->rate): кодеки без VRA честно отклоняют чужую частоту
+    //Стерео, при отказе — моно;
+    //При отказе в частоте — фактическая частота драйвера (ctl->rate):
+    //Кодеки без VRA честно отклоняют чужую частоту
     //(SigmaTel STAC9750/51 на CF-18 фиксирован на 48 кГц, и configure(44100)
-    //там отказывает мгновенно, еще до DMA). Модуль рендерится на частоте
-    //кодека — вся временная арифметика плеера берется из out->rate
+    //там отказывает мгновенно, еще до DMA).
+    //Модуль рендерится на частоте кодека — вся временная арифметика плеера берется из out->rate
     if (audio_configure(rate, 2, SND_FMT_S16_LE) == 0) out->channels = 2;
     else if (audio_configure(rate, 1, SND_FMT_S16_LE) == 0) out->channels = 1;
     else

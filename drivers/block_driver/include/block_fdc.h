@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -115,9 +115,8 @@ typedef struct
 } floppy_priv_t;
 
 //Ленивая регистрация всех дискет-приводов, найденных по CMOS.
-//Определение в block_floppy.c; block_driver.c вызывает из всех
-//внешних API-методов (driver_main выполняется до пришивки ядром
-//floppy_irq_fired_ptr, поэтому детект нельзя делать там)
+//Определение в block_floppy.c; block_driver.c вызывает из всех внешних API-методов
+//(driver_main выполняется до пришивки ядром floppy_irq_fired_ptr, поэтому детект нельзя делать там)
 void floppy_ensure_init(void);
 
 //Чтение/запись секторов дискеты (обёртки для block_dev_entry_t)

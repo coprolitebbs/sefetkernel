@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -36,9 +36,9 @@ uint32_t kbd_translate_event(uint32_t packed_event);
 // Сбросить модификаторы (например, при переключении TTY/задачи)
 void kbd_translate_reset(void);
 
-//Обработка скан-кода хоткеем смены раскладки. Вызывается из irq33_handler
-//первой, до передачи скан-кода в драйвер клавы. Читает только состояние
-//модификаторов, сам скан-код не поглощает и не меняет.
+//Обработка скан-кода хоткеем смены раскладки. Вызывается из irq33_handler первой,
+//до передачи скан-кода в драйвер клавы.
+//Читает только состояние модификаторов, сам скан-код не поглощает и не меняет.
 void kbd_hotkey_process(uint8_t scancode);
 
 #endif

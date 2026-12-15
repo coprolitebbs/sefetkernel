@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -26,8 +26,7 @@
 //Ctrl+C — через консольный обработчик (ставит флаг) + байт 0x03 + GetAsyncKeyState как резервные пути.
 //
 //Аудио:
-//waveOut (WinMM, WAVE_MAPPER, очередь из prepared-заголовков —
-//блокирующая запись удерживает реальное время);
+//waveOut (WinMM, WAVE_MAPPER, очередь из prepared-заголовков - блокирующая запись удерживает реальное время);
 //При отказе устройства или явном -wav — WAV-файл в реальном времени; -fast — ускоренный рендер.
 
 #define WIN32_LEAN_AND_MEAN

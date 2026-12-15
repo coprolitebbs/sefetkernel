@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,14 +24,13 @@
 //  У каждого .drv-модуля может быть текстовый конфиг
 //      /config/drivers/<имя>.cfg
 //  например /config/drivers/sb16.cfg
-//  в формате ядерного парсера config.c: секции {main}, ключ=значение,
-//  комментарии // и переносимые значения (int/hex/bool/float/string).
+//  в формате ядерного парсера config.c:
+//  секции {main}, ключ=значение, комментарии // и переносимые значения (int/hex/bool/float/string).
 //  boot.cfg при этом остается чистым списком, что грузить ([driver_N] name=...),
 //  а все параметры конкретного драйвера живут в его собственном файле
 //
 //Как драйвер получает доступ
-//  VFS и парсер живут в ядре, драйверу (Ring 0 ELF-модулю) они доступны
-//  только через пришитые указатели.
+//  VFS и парсер живут в ядре, драйверу (Ring 0 ELF-модулю) они доступны только через пришитые указатели.
 //  Слой (sound_layer.c и в будущем остальные) пришивает драйверу drv_cfg_api_t —
 //  тонкие обертки над config.c.
 //  Драйвер сам открывает свой файл и читает ключи с дефолтами:
@@ -42,8 +41,8 @@
 //  Указатель появляется только после пришивки рантайма, поэтому читать конфиг в driver_main нельзя.
 //  Правильное место — late_init() (snd_driver_t->late_init):
 //  sound_layer вызывает его при регистрации, когда malloc/yield/DMA/cfg_api уже пришиты,
-//  а в реестр драйвер еще не попал. Живое применение после правки конфига — приватный оп-код
-//  драйвера (у SB16 — SB16_OP_APPLY_CONFIG, см. sb16_user.h).
+//  а в реестр драйвер еще не попал.
+//  Живое применение после правки конфига — приватный оп-код драйвера (у SB16 — SB16_OP_APPLY_CONFIG, см. sb16_user.h).
 //
 //Кто пишет конфиг
 //  Ring 3: утилита (sbconfig для SB16) собирает текст файла и пишет его через VFS
@@ -61,8 +60,9 @@ typedef struct drv_cfg_api
     uint32_t version;                       //= DRV_CFG_ABI_VERSION
     void *priv;                             //основная служебная стуктура
 
-    //Тонкие обертки над config.c/VFS: семантика в точности как у cfg_*
-    //из include-kernel/config.h. Отсутствующий файл/ключ — default_val.
+    //Тонкие обертки над config.c/VFS:
+    //Семантика в точности как у cfg_* из include-kernel/config.h.
+    //Отсутствующий файл или ключ даст default_val.
     cfg_file_t *(*open)(const char *path, uint32_t flags, bool use_bufferisation);
     void        (*close)(cfg_file_t *cfg_file);
     int         (*read_string)(cfg_file_t *cfg, const char *section, const char *key,

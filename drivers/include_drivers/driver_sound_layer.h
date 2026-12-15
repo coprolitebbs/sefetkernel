@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -27,17 +27,17 @@
 //   - Sound Blaster 16 (плата Geode): DSP + 8/16-бит DMA, те же структуры.
 //
 //Поток звука описывается параметрами snd_pcm_params_t (аналог hw_params в ALSA):
-//частота, каналы, формат, период и размер буфера.
+//Частота, каналы, формат, период и размер буфера.
 //Драйвер может работать как через DMA-кольцо (реализует pointer()),
 //так и через PIO (реализует transfer()).
 //
-//Заголовок общий для ядра и драйверов, чтобы описания структур совпадалиу обеих сторон.
+//Заголовок общий для ядра и драйверов, чтобы описания структур совпадали у обеих сторон.
 //Драйвер заполняет snd_driver_t и отдаёт его ядру через description_driver_api_t
 //(type = DESCR_SOUND_DRIVER, см. drv_format.h).
 //Регистрацией и выбором активного драйвера ведает sound_layer.c (В ядре).
 //
 //Функции snd_* объявлены здесь для общности, но драйверы их не линкуют:
-//они вызываются только из кода ядра.
+//Они вызываются только из кода ядра.
 
 #include <stdint.h>
 #include <stddef.h>
@@ -48,20 +48,20 @@
 //---------------- ABI ----------------
 #define SND_LAYER_ABI_VERSION 1
 
-//---------------- алиас активного звукового драйвера ----------------------
+//---------------- Алиас активного звукового драйвера ----------------------
 //sound_layer.c публикует активный (по priority) драйвер с user_api в реестре менеджера drv_user.c
 //под именем "sound".
-//Ring 3 подключается через drv_open("sound"), не зная, какое железо под ним; конкретный
-//контроллер можно открыть и по имени ("ac97", "sb16", ...).
+//Ring 3 подключается через drv_open("sound"), не зная, какое железо под ним;
+//конкретный контроллер можно открыть и по имени ("ac97", "sb16", ...).
 #define SND_ACTIVE_NAME "sound"
 
-//---------------- коды причин неудачи детекта (snd_driver_t->debug1) -------
+//---------------- Коды причин неудачи детекта (snd_driver_t->debug1) -------
 //Единая расшифровка для всех DESCR_SOUND_DRIVER:
 //use_drivers.c печатает текст на загрузочном экране.
 //debug2 — значение-причина (адрес/ID/версия).
 //debug1 == 0 означает "железо найдено":
 //sound_layer активирует такой драйвер по priority автоматически;
-//драйвер с ненулевым debug1 остается в реестре (его можно открыть по имени и спросить
+//Драйвер с ненулевым debug1 остается в реестре (его можно открыть по имени и спросить
 //DRV_IOCTL_GET_INFO / приватную карточку), но алиас "sound" он не получает.
 #define SND_DIAG_OK            0   //железо найдено
 #define SND_DIAG_NO_HW         1   //контроллер/кодек не найден (debug2 = адрес)
@@ -69,7 +69,7 @@
 #define SND_DIAG_NOT_READY     3   //не дождались готовности железа
 #define SND_DIAG_PROBE_FAILED  4   //железо не ответило на идентификацию
 
-//---------------- коды ошибок ----------------
+//---------------- Коды ошибок ----------------
 #define SND_OK               0
 #define SND_ERR_GENERIC    (-1)
 #define SND_ERR_NODEV      (-2)   //нет активного драйвера
@@ -137,7 +137,7 @@
 #define SND_MIX_CH_SPKR    0x40
 #define SND_MIX_CH_REC     0x80  //общий уровень записи
 
-//---------------- ограничения аппаратуры (аналог snd_pcm_hardware) ---
+//---------------- Ограничения аппаратуры (аналог snd_pcm_hardware) ---
 typedef struct snd_pcm_hw_info
 {
     uint32_t formats;       //маска SND_FMT_*
@@ -149,7 +149,7 @@ typedef struct snd_pcm_hw_info
     uint32_t features;      //SND_FEAT_*
 } snd_pcm_hw_info_t;
 
-//---------------- параметры потока (аналог hw_params) ----------------
+//---------------- Параметры потока (аналог hw_params) ----------------
 typedef struct snd_pcm_params
 {
     uint32_t rate;          // Гц
@@ -159,7 +159,7 @@ typedef struct snd_pcm_params
     uint32_t buffer_size;   // кадров в кольцевом буфере
 } snd_pcm_params_t;
 
-//---------------- операции PCM (аналог snd_pcm_ops) ------------------
+//---------------- Операции PCM (аналог snd_pcm_ops) ------------------
 //Первый аргумент — priv из snd_driver_t. stream = SND_STREAM_*
 typedef struct snd_pcm_ops
 {
@@ -186,7 +186,7 @@ typedef struct snd_pcm_ops
     int (*transfer)(void *priv, uint32_t stream, const void *buf, uint32_t bytes);
 } snd_pcm_ops_t;
 
-//---------------- микшер (аналог OSS-микшера, 0..100 на канал) -------
+//---------------- Микшер (аналог OSS-микшера, 0..100 на канал) -------
 typedef struct snd_mixer_ops
 {
     uint32_t version;   //= SND_LAYER_ABI_VERSION
@@ -199,7 +199,7 @@ typedef struct snd_mixer_ops
     int (*set_rec_source)(void *priv, uint32_t channel);
 } snd_mixer_ops_t;
 
-//---------------- дескриптор драйвера (аналог snd_card) --------------
+//---------------- Дескриптор драйвера (аналог snd_card) --------------
 typedef struct snd_driver
 {
     uint32_t version;       //= SND_LAYER_ABI_VERSION
@@ -218,7 +218,7 @@ typedef struct snd_driver
     void  (*free_ptr)(void *ptr);
     void  (*yield_ptr)(void);
     uint32_t (*get_ticks_ptr)(void);
-    //физически непрерывная uncached-память под DMA-кольца (то же, что использует USB-стек:
+    //Физически непрерывная uncached-память под DMA-кольца (то же, что использует USB-стек:
     //pmm + vmm_map_pages_uncached + wbinvd)
     void *(*dma_alloc_ptr)(uint32_t size, uint32_t *phys_out);
     void  (*dma_free_ptr)(void *virt, uint32_t size);
@@ -229,18 +229,19 @@ typedef struct snd_driver
     //При регистрации в sound_layer_register_driver() ядро заводит такой драйвер в реестре
     //менеджера драйверов (drv_user.c) — Ring 3 открывает его через
     //SYS_DRV_OPEN(<name>) и работает через SYS_DRV_IOCTL / DRV_IOCTL_GET_SHARED.
-    //Поле в хвосте структуры: старые драйверы, не знающие о нём, считаются не имеющими
-    //пользовательского интерфейса.
+    //Поле в хвосте структуры:
+    //старые драйверы, не знающие о нём, считаются не имеющими пользовательского интерфейса.
     const drv_user_api_t *user_api;
 
     //Диагностика детекта драйвера:
     //debug1 — код шага, на котором драйвер остановился (SND_DIAG_*),
-    //debug2 — значение-причина. У драйверов без диагностики — 0.
+    //debug2 — значение-причина.
+    //У драйверов без диагностики — 0.
     //Отдельно от debug1 зависит автопереключение активного драйвера
     uint32_t debug1;
     uint32_t debug2;
 
-    //====== хвост ABI (поля ниже старым драйверам не видны) ============
+    //====== Хвост ABI (поля ниже старым драйверам не видны) ============
 
     //Поздняя инициализация:
     //sound_layer_register_driver() вызывает её после пришивки рантайма

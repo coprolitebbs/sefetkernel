@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -119,9 +119,9 @@ typedef struct
     void *hc;   //uhci_hc_t* или ehci_hc_t*
 } usb_hc_t;
 
-//Путь к порту устройства: либо корневой порт HC, либо порт вниз по хабу
-//(один уровень вложенности — QEMU втыкает авто-хаб, когда устройств больше,
-//чем корневых портов, реальный хаб — так же)
+//Путь к порту устройства:
+//Либо корневой порт HC, либо порт вниз по хабу (один уровень вложенности -
+//QEMU втыкает авто-хаб, когда устройств больше, чем корневых портов, реальный хаб — так же)
 //Транзакции control/bulk до устройства за хабом идут прозрачно — хаб их повторяет
 //Через хаб делаются только port-reset/status/speed
 typedef struct

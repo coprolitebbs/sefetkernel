@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,8 +20,8 @@
 
 //drv_user.c — менеджер драйверов для Ring 3 (ioctl-подобная система).
 //
-//Реестр именованных драйверов + единые системные вызовы SYS_DRV_OPEN /
-//SYS_DRV_IOCTL / SYS_DRV_CLOSE (номера в userspace/include/syscall.h) +
+//Реестр именованных драйверов + единые системные вызовы
+//SYS_DRV_OPEN / SYS_DRV_IOCTL / SYS_DRV_CLOSE (номера в userspace/include/syscall.h) +
 //таймерный опрос timer_poll() из IRQ0.
 //ABI описан в drivers/include_drivers/drv_format.h (drv_user_api_t).
 
@@ -39,18 +39,18 @@ void drv_user_init(void);
 //user_api может быть NULL: драйвер виден (DRV_IOCTL_GET_INFO работает),
 //но ioctl возвращает DRV_ERR_NOIF.
 //Повторная регистрация того же имени обновляет запись.
-//Возврат: индекс в реестре (>= 0) или DRV_ERR_*.
+//Возврат: Индекс в реестре (>= 0) или DRV_ERR_*.
 int drv_user_register(const char *name, uint8_t type,
                       const drv_user_api_t *user_api);
 
-//Снять драйвер с регистрации (выгружающихся драйверов пока нет, API —
-//на будущее; открытые хэндлы при этом продолжают отвечать DRV_ERR_NOIF).
+//Снять драйвер с регистрации (выгружающихся драйверов пока нет, API - на будущее;
+//Открытые хэндлы при этом продолжают отвечать DRV_ERR_NOIF).
 void drv_user_unregister(const char *name);
 
 int drv_user_count(void);
 
 //Таймерный опрос всех драйверов:
-//вызывается из обработчика IRQ0 (isr.c) при kernel_schedule_lock == 0, до schedule().
+//Вызывается из обработчика IRQ0 (isr.c) при kernel_schedule_lock == 0, до schedule().
 void drv_timer_poll(void);
 
 //Системные вызовы (регистрируются в syscalls_table_init)

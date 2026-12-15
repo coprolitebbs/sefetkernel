@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -494,15 +494,14 @@ typedef struct{
     uint32_t version;  //= MOUSE_ABI_VERSION
     uint8_t  enabled;  //1 — хотя бы одно устройство найдено и инициализировано
 
-    //Единый опрос: суммирует дельты всех провайдеров, двигает курсор,
+    //Единый опрос: Суммирует дельты всех провайдеров, двигает курсор,
     //возвращает итоговое состояние (позиция + дельта с прошлого вызова)
     int (*poll)(mouse_state_t *out);
     int (*set_pos)(int16_t x, int16_t y);
     int (*get_device_info)(int idx, mouse_info_t *out);
 
     //Регистрация внешних провайдеров (место для будущего USB-HID):
-    //usb_driver_api->mouse->register_device("usbhid0", PTYPE_USB_HID, 5,
-    //                                        usb_mouse_poll_fn, ctx);
+    //usb_driver_api->mouse->register_device("usbhid0", PTYPE_USB_HID, 5, usb_mouse_poll_fn, ctx);
     int (*register_device)(const char *name, uint8_t type, uint8_t priority,
                            int (*poll_fn)(void*, mouse_delta_t*), void *priv);
     int (*unregister_device)(int idx);
@@ -526,7 +525,8 @@ typedef struct{
     uint32_t debug1;   //сколько устройств в реестре после загрузки
     uint32_t debug2;   //принято PS/2-пакетов
     uint32_t debug3;   //resync-событий (потеря границы пакета)
-    //Диагностика детекта: debug4 — шаг, на котором мышь не нашлась (MPST_*),
+    //Диагностика детекта:
+    //debug4 — шаг, на котором мышь не нашлась (MPST_*),
     //debug5 — последний принятый байт на этом шаге (0xFFFFFFFF, если тишина),
     //debug6 — биты: bit0 = контроллер ответил на чтение CCB (0x20),
     //bit1 = провайдер зарегистрирован по fallback-детекту (без handshake)

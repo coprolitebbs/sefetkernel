@@ -87,6 +87,15 @@
 //Поля инвертированы: 0 = громче всего, 7 = тише всего (аттенюатор).
 //Биты: [7..5] L, [4] свободен, [3..1] R, [0] свободен.
 
+//Нативные 5-битные регистры громкости CT1745 (шкала линейная:
+//0 = тише всего, 31 = громче всего; биты [7..3], младшие не влияют).
+//Именно они управляют выходом DMA-ЦАП в честных реализациях микшера
+//(86Box/DOSBox), а QEMU громкость микшера не применяет вовсе.
+#define SB16_MIX_MSTL5   0x30       //мастер L
+#define SB16_MIX_MSTR5   0x31       //мастер R
+#define SB16_MIX_VOICEL5 0x32       //ЦАП (voice) L
+#define SB16_MIX_VOICER5 0x33       //ЦАП (voice) R
+
 // ---------------- DSP команды ----------------
 #define SB16_CMD_RATE   0x41        //+2 байта: частота hi/lo
 #define SB16_CMD_8AUTO  0xC6        //8-бит, auto-init (bit2), FIFO (bit1)
@@ -442,11 +451,6 @@ static inline uint8_t vol_to_hw3(uint32_t vol)
     return (uint8_t)(7 - ((vol * 7 + 50) / 100));
 }
 
-static inline uint32_t hw3_to_vol(uint8_t hw)
-{
-    hw &= 7;
-    return ((uint32_t)(7 - hw) * 100 + 3) / 7;
-}
 
 //vol 0..100 -> инвертированное 2-битное поле (микрофон)
 static inline uint8_t vol_to_hw2(uint32_t vol)
@@ -459,6 +463,41 @@ static inline uint32_t hw2_to_vol(uint8_t hw)
 {
     hw &= 3;
     return ((uint32_t)(3 - hw) * 100 + 1) / 3;
+}
+
+
+//vol 0..100 -> линейное 5-битное поле CT1745 (0 = тихо, 31 = громко)
+static inline uint8_t vol_to_hw5(uint32_t vol)
+{
+    if (vol > 100) vol = 100;
+    return (uint8_t)(((vol * 31) + 50) / 100);
+}
+
+static inline uint32_t hw5_to_vol(uint8_t hw)
+{
+    hw &= 31;
+    return ((uint32_t)hw * 100 + 15) / 31;
+}
+
+//Применение громкости мастер/ЦАП к микшеру SB16.
+//Cначала SBPro-совместимые регистры (0x22/0x04, инвертированные
+//3-битные поля — так понимает реальная железка), затем нативные
+//5-битные регистры громкости ЦАП (0x30..0x33).
+static void sb16_mixer_apply(int idx, uint32_t vl, uint32_t vr)
+{
+    uint8_t compat = (uint8_t)((vol_to_hw3(vl) << 5) | (vol_to_hw3(vr) << 1));
+    if (idx == 0)
+    {
+        mixer_write(SB16_MIX_MASTER, compat);
+        mixer_write(SB16_MIX_MSTL5,   (uint8_t)(vol_to_hw5(vl) << 3));
+        mixer_write(SB16_MIX_MSTR5,   (uint8_t)(vol_to_hw5(vr) << 3));
+    }
+    else
+    {
+        mixer_write(SB16_MIX_VOICE, compat);
+        mixer_write(SB16_MIX_VOICEL5, (uint8_t)(vol_to_hw5(vl) << 3));
+        mixer_write(SB16_MIX_VOICER5, (uint8_t)(vol_to_hw5(vr) << 3));
+    }
 }
 
 //Человекочитаемая карточка: "SB16 DSP 4.5 @220h DMA1/5 (timer-poll)"
@@ -632,8 +671,10 @@ static int sb16_detect(void)
     //3. Микшер: сброс, затем громкости по умолчанию.
     //Запись 0 в регистр 0x00 = сброс микшера к заводским значениям
     mixer_write(SB16_MIX_RESET, 0);
-    mixer_write(SB16_MIX_MASTER, vol_to_hw3(100));   //макс громкость
-    mixer_write(SB16_MIX_VOICE,  vol_to_hw3(100));
+    //Максимальная громкость:
+    //Совместимые регистры + нативные 5-битные ЦАП-регистры последними
+    sb16_mixer_apply(0, 100, 100);
+    sb16_mixer_apply(1, 100, 100);
     for (uint32_t k = 0; k < 3; k++) { st.vol_shadow[k] = 100; st.muted[k] = 0; }
 
     //3b. Самотест канала прогресса: DSP 0xF2/0xF3 ставит бит 8/16-бит IRQ
@@ -928,25 +969,23 @@ static void sb16_timer_poll(void *user_priv)
         return;
     }
 
-    //0. Перебор (overrun): весь записанный материал проигран, а auto-init
-    //   продолжает крутить старое кольцо — без вмешательства hw_pos убегает
-    //   от sw_pos на миллионы байт, беззнаковая разница sw-hw заворачивается,
-    //   и Ring 3 видит кольцо «полным» навечно (зависание после конца трека).
-    //   Семантика AC97: железо не озвучивает мусор — глушим тракт до новых
-    //   данных, позицию публикуем равной записанной. При появлении данных
-    //   sb16_stream_resume() выравнивает кольцо ровно на sw_pos.
+    //0. Перебор (overrun):
+    //   Весь записанный материал проигран, а auto-init продолжает крутить старое кольцо -
+    //   без вмешательства hw_pos убегает от sw_pos на миллионы байт, беззнаковая разница sw-hw
+    //   заворачивается, и Ring 3 видит кольцо "полным" навечно (зависание после конца трека).
     if (st.idle)
     {
         if ((int32_t)(c->sw_pos - st.idle_pos) > 0)
             sb16_stream_resume();       //данные пришли — перезапуск тракта
         else
-            c->hw_pos = c->sw_pos;      //публикуем «все записанное проиграно»
+            c->hw_pos = c->sw_pos;      //публикуем "все записанное проиграно"
         return;                         //DMA заглушен — учет не ведем
     }
 
     uint32_t now = st.get_ticks_ptr ? st.get_ticks_ptr() : 0;
 
-    //1. Читаем 0x82; если бит нашего направления стоит — блок доставлен:
+    //1. Читаем 0x82;
+    //Если бит нашего направления стоит — блок доставлен:
     //ack через чтение 0x0E (8 бит) / 0x0F (16 бит), это же снимает линию IRQ
     uint8_t mix = mixer_read(0x82);
     uint8_t cmpl_bit = st.use_hdma ? 2 : 1;
@@ -962,7 +1001,8 @@ static void sb16_timer_poll(void *user_priv)
 
     //1b. Резервный признак жизни - счетчик канала 8237 меняется только при фактическом потреблении
     //    данных (в QEMU SB_readDMA пишет позицию в now[COUNT], реальный 8237 тоже убывает).
-    //    Перескок остатка наверх = конец прохода кольца: Заменяем им 0x82, пока тот ни разу не сработал
+    //    Перескок остатка наверх = конец прохода кольца:
+    //Заменяем им 0x82, пока тот ни разу не сработал
     uint32_t cnt = isa_dma_count_left(st.use_hdma);
     if (cnt != st.last_dma_count)
     {
@@ -988,7 +1028,7 @@ static void sb16_timer_poll(void *user_priv)
     uint32_t pos_in_pass;
     if (st.dma_moving)
     {
-        //точная позиция внутри прохода из счетчика 8237 (честнее тиковой
+        //Точная позиция внутри прохода из счетчика 8237 (честнее тиковой
         //интерполяции; мусорное значение счетчика прижимаем к нулю)
         uint32_t in_pass = (cnt >= SB16_RING_BYTES)
                              ? 0 : (SB16_RING_BYTES - cnt);
@@ -997,7 +1037,8 @@ static void sb16_timer_poll(void *user_priv)
     }
     else if (st.blocks_done >= 2 && st.last_cmpl_tick > st.prev_cmpl_tick)
     {
-        //калиброванный темп: тиков на один проход -> байт на тик
+        //Калиброванный темп:
+        //Тиков на один проход -> байт на тик
         uint32_t span = st.last_cmpl_tick - st.prev_cmpl_tick;
         uint32_t el = now - st.last_cmpl_tick;
         if (el >= span) el = span - 1;      //не забегаем вперед прохода
@@ -1090,7 +1131,7 @@ static void sb16_timer_poll(void *user_priv)
     {
         st.prev_starve = 0;
     }
-
+}
 
 //  Микшер: do_* (busy-обертки в ioctl/snd-ops)
 
@@ -1119,9 +1160,8 @@ static int sb16_do_set_volume(const snd_uvolume_t *v)
         return 0;
     }
 
-    uint8_t hw = (uint8_t)(vol_to_hw3(v->left) << 5);    //L в [7..5]
-    hw |= (uint8_t)(vol_to_hw3(v->right) << 1);          //R в [3..1]
-    mixer_write(idx == 0 ? SB16_MIX_MASTER : SB16_MIX_VOICE, hw);
+    //Совместимые регистры первыми, нативные 5-битные последними (см. выше)
+    sb16_mixer_apply(idx, v->left, v->right);
     st.vol_shadow[idx] = (v->left > 100) ? 100 : v->left;
     st.muted[idx] = 0;
     return 0;
@@ -1141,9 +1181,10 @@ static int sb16_do_get_volume(snd_uvolume_t *v)
         return 0;
     }
 
-    uint8_t hw = mixer_read(idx == 0 ? SB16_MIX_MASTER : SB16_MIX_VOICE);
-    v->left  = (uint8_t)hw3_to_vol(hw >> 5);
-    v->right = (uint8_t)hw3_to_vol(hw >> 1);
+    uint8_t l5 = mixer_read(idx == 0 ? SB16_MIX_MSTL5 : SB16_MIX_VOICEL5);
+    uint8_t r5 = mixer_read(idx == 0 ? SB16_MIX_MSTR5 : SB16_MIX_VOICER5);
+    v->left  = (uint8_t)hw5_to_vol(l5 >> 3);
+    v->right = (uint8_t)hw5_to_vol(r5 >> 3);
     return 0;
 }
 
@@ -1156,14 +1197,15 @@ static int sb16_do_set_mute(uint32_t channel, int mute)
     st.muted[idx] = mute ? 1 : 0;
     if (mute)
     {
-        //mute-регистра у SB16 нет: Прижимаем оба поля к "тише всего"
-        mixer_write(idx == 0 ? SB16_MIX_MASTER : SB16_MIX_VOICE, 0x96); //7<<5|7<<1
+        //mute-регистра у SB16 нет:
+        //прижимаем тракт к тишине - совместимые регистры в "тише всего" (инвертированные поля = 7),
+        //нативные 5-битные ЦАП-регистры в 0 (примерно −62 дБ каждый;
+        //цепочка voice x master дает гарантированную тишину в обеих конвенциях)
+        sb16_mixer_apply(idx, 0, 0);
     }
     else
     {
-        uint8_t hw = (uint8_t)(vol_to_hw3(st.vol_shadow[idx]) << 5);
-        hw |= (uint8_t)(vol_to_hw3(st.vol_shadow[idx]) << 1);
-        mixer_write(idx == 0 ? SB16_MIX_MASTER : SB16_MIX_VOICE, hw);
+        sb16_mixer_apply(idx, st.vol_shadow[idx], st.vol_shadow[idx]);
     }
     return 0;
 }
@@ -1240,7 +1282,7 @@ static int sb16_ioctl(void *user_priv, uint32_t op, void *uarg, uint32_t uarg_si
         }
         return 0;
 
-    //---------------- универсальные звуковые оп-коды (SND_UOP_*) -------
+    //---------------- Универсальные звуковые оп-коды (SND_UOP_*) -------
 
     case SND_UOP_GET_INFO:                  //arg = snd_uctl_t* (снимок)
         if (!uarg || uarg_size < sizeof(snd_uctl_t)) return DRV_ERR_BADARG;

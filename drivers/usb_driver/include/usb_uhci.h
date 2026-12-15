@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -100,8 +100,8 @@
 #define TD_CTRL_IOC         (1 << 24)
 #define TD_CTRL_LS          (1 << 26)
 #define TD_CTRL_SPD         (1 << 29)
-//Error Counter (bits 27-28): сколько раз HC повторит транзакцию при
-//NAK/CRC/BitStuff перед тем как retire TD. 3 = 4 попытки
+//Error Counter (bits 27-28):
+//Сколько раз HC повторит транзакцию при NAK/CRC/BitStuff перед тем как retire TD. 3 = 4 попытки
 //После retire с NAK драйвер должен сам решить: retry или ошибка
 #define TD_CTRL_MAXERR_SHIFT 27
 #define TD_CTRL_MAXERR_3    (3u << TD_CTRL_MAXERR_SHIFT)
@@ -181,7 +181,8 @@ typedef struct
     uhci_td_t *bulk_ring;
 } uhci_hc_t;
 
-//Статические буферы HC: выделяются под максимум контроллеров
+//Статические буферы HC:
+//Выделяются под максимум контроллеров
 //uhci_hc_ptrs[] указывает на i-й элемент — так указатели остаются валидными при повторном probe()/init()
 extern uhci_hc_t *uhci_hc_ptrs[UHCI_MAX_HC];
 extern int        uhci_hc_count;
@@ -197,7 +198,7 @@ uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t func, uint8_t off);
 void     pci_write32(uint8_t bus, uint8_t dev, uint8_t func, uint8_t off, uint32_t val);
 
 //UHCI API
-int  uhci_probe_all(void);             //найти ВСЕ UHCI-контроллеры в PCI
+int  uhci_probe_all(void);             //найти все UHCI-контроллеры в PCI
 int  uhci_init_all(void);              //проинициализировать все найденные HC
 int  uhci_init(uhci_hc_t *hc);         //сбросить и запустить один HC
 int  uhci_port_connected(uhci_hc_t *hc, int port);
@@ -267,8 +268,8 @@ int uhci_check_alignment(void);
 //void uhci_register_ptrs();
 //DMA-структуры контроллера (Frame List, QH, TD-пулы, setup-буфер)
 //Вызываются из device_usb_start(): к этому моменту dma_alloc_ptr уже установлен ядром
-//(см. use_drivers.c). uhci_register_ptrs() удалён — больше нет статических массивов,
-//все структуры выделяются динамически
+//(см. use_drivers.c).
+//uhci_register_ptrs() удалён — больше нет статических массивов, все структуры выделяются динамически
 int  uhci_alloc_structures(void);
 void uhci_free_structures(void);
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2012-2026 SEFETOS by Dmitry H
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,12 +21,13 @@
 #include "../drivers/include_drivers/driver_graphic_layer.h"
 
 //================= API слоя (реализовано в graphic_layer.c) ============
-//Вызывается только из кода ядра. Драйверы получают этот слой неявно:
-//их gr_driver_t регистрируется ядром после загрузки ELF-модуля
+//Вызывается только из кода ядра.
+//Драйверы получают этот слой неявно:
+//Их gr_driver_t регистрируется ядром после загрузки ELF-модуля
 
 //Инициализация слоя. Вызывается ядром из drivers_init().
 //Если внешние графические драйверы уже зарегистрированы — активируется
-//старший по priority; иначе подключается fb-совместимый fallback поверх
+//старший по priority, иначе подключается fb-совместимый fallback поверх
 //штатного fb_driver (все недостающие функции — заглушки/софт-реализации)
 void init_graphic_layer(void);
 
