@@ -261,6 +261,8 @@ void drivers_init(void)
         fs_apis[0].api->schedule_lock_ptr = &kernel_schedule_lock;
         fs_apis[0].api->malloc_ptr = kmalloc;
         fs_apis[0].api->free_ptr   = kfree;
+        //Unix DAC: Креды активной задачи для установки владельца новых файлов
+        fs_apis[0].api->get_current_cred = vfs_get_current_cred;
         if(blockdevice_driver && blockdevice_driver->enabled )
         {
             fs_apis[0].api->block = blockdevice_driver;
@@ -293,6 +295,8 @@ void drivers_init(void)
         fs_apis[1].api->schedule_lock_ptr = &kernel_schedule_lock;
         fs_apis[1].api->malloc_ptr = kmalloc;
         fs_apis[1].api->free_ptr   = kfree;
+        //Unix DAC: Креды активной задачи для установки владельца новых файлов
+        fs_apis[1].api->get_current_cred = vfs_get_current_cred;
         if (blockdevice_driver && blockdevice_driver->enabled)
         {
             fs_apis[1].api->block = blockdevice_driver;

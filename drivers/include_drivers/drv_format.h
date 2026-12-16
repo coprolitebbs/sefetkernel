@@ -316,6 +316,32 @@ typedef struct
     uint32_t free_inodes;   //свободных inode (0 если не применимо)
 } fs_statfs_t;
 
+//Unix-права доступа к файлу (Unix DAC, см. vfs_check_perm).
+//Драйвер ФС, хранящий права (ext2: i_uid/i_gid/i_mode), реализует get_perm в fs_driver_api_t.
+//ФС без прав (FAT12) оставляет get_perm == NULL -
+//VFS считает такой том открытым для всех (политика "всё root:root 0777").
+typedef struct
+{
+    uint32_t uid;    //владелец
+    uint32_t gid;    //группа
+    uint32_t mode;   //unix-режим: Тип файла (0x8000/0x4000) + rwxrwxrwx
+} fs_perm_t;
+
+//Креды активной задачи.
+//Ядро отдаёт их ФС-драйверу через fs_driver_api_t .get_current_cred -
+//драйвер использует их как владельца создаваемых файлов/каталогов (ext2_touch/ext2_mkdir).
+typedef struct
+{
+    uint32_t uid;    //uid задачи (FS_UID_NOBODY = не залогинен)
+    uint32_t gid;    //основная группа
+    uint32_t su;     //1 = член группы superuser: ядро само учитывает это
+                     //при проверках прав, драйверу нужно только для владельца
+} fs_cred_t;
+
+//uid задачи, еще не прошедшей вход в систему (login).
+//Владельцем файлов, созданных до входа, остается системный 0
+#define FS_UID_NOBODY 0xFFFFu
+
 typedef struct
 {
     int (*mount)(uint32_t drive);
@@ -370,6 +396,16 @@ typedef struct
 
     const char *fs_name;                              //"ext2", "fat12"
     int (*statfs)(void *vol, fs_statfs_t *statfs); //NULL если не поддерживается
+
+    //Unix DAC: Права пути (uid/gid/mode).
+    //Пути — относительно точки монтирования, в тех же координатах, что open/stat/mkdir.
+    //Пустой путь или "/" — корень тома.
+    //NULL = ФС не хранит права (FAT12) - VFS пропускает все проверки на этом томе
+    int (*get_perm)(void *vol, const char *path, fs_perm_t *out);
+
+    //Креды активной задачи (fs_cred_t*) для установки владельца создаваемых файлов.
+    //Пришивается ядром в use_drivers.c; может быть NULL до инициализации задач
+    const fs_cred_t *(*get_current_cred)(void);
 
 } fs_driver_api_t;
 

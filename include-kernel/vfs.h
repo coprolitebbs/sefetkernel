@@ -39,6 +39,11 @@
 
 #define VFS_DRIVER_SIG                 -100
 
+//Маски прав для vfs_check_perm (unix rwx-биты: 4=read, 2=write, 1=exec)
+#define VFS_PERM_READ    4
+#define VFS_PERM_WRITE   2
+#define VFS_PERM_EXEC    1
+
 typedef struct
 {
     char            *mount_point;//[4096];
@@ -46,6 +51,8 @@ typedef struct
     void            *volume;          //Указатель на структуру физического тома (fat12_fs_t или ext2_volume_t)
     uint32_t         drive_id;        //Номер физического диска (0, 1...)
     bool             used;
+    bool             no_perm;         //ФС без прав (driver->get_perm == NULL, FAT12):
+                                      //все операции разрешены любому uid
 } vfs_mount_t;
 
 
@@ -85,5 +92,16 @@ int vfs_get_mount_info(int index, char *mount_point_out, uint32_t mp_max,
 
 int vfs_init_system(void);
 int vfs_shutdown_system(void);
+
+//Unix DAC:
+//Проверка прав текущей задачи к пути (абсолютному).
+//Права берутся из ФС через driver->get_perm; тома без прав (FAT12), потоки ядра
+//(TASK_DRIVER) и члены группы superuser проходят всегда.
+//Возврат: VFS_STATUS_OK или VFS_STATUS_ACCESS_DENIED (код драйвера при ошибке пути)
+int vfs_check_perm(const char *path, uint32_t need);
+
+//Экспорт в ФС-драйверы (fs_driver_api_t.get_current_cred): креды активной задачи.
+//Расположение uid/gid/su подряд в task_t позволяет отдать их одним указателем
+const fs_cred_t *vfs_get_current_cred(void);
 
 #endif

@@ -57,6 +57,10 @@
 
 #define PATH_LEN_MAX 4096
 
+//uid задачи, не прошедшей вход в систему. Значение согласовано с FS_UID_NOBODY
+//из drv_format.h (ABI драйверов ФС)
+#define UID_NOBODY 0xFFFFu
+
 extern int shedule_count;
 extern int ready_queue_count;
 
@@ -94,6 +98,14 @@ typedef struct task
     vm_page_t *vm_pages;
 
     uint32_t wait_reason;
+
+    //Креды процесса (Unix DAC).
+    //uid/gid/su должны идти подряд  - vfs_get_current_cred() отдаёт их ФС-драйверам
+    //одним указателем (fs_cred_t*)
+    //UID_NOBODY (0xFFFF) = задача ещё не прошла вход в систему (login)
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t su;      //1 = член группы superuser: проверки прав пропускаются
 
     uint32_t tty_flags;
 

@@ -119,7 +119,7 @@ static int vfs_find_mount_slot(const char *path, uint32_t *out_match_len)
 }
 
 
-//Помощник диспетчера: вычисляет относительный путь для конкретного драйвера ФС
+//Помощник диспетчера: Вычисляет относительный путь для конкретного драйвера ФС
 static const char* vfs_get_relative_path(const char *path, uint32_t match_len)
 {
     //Полностью очищаем глобальный буфер перед использованием
@@ -146,6 +146,109 @@ static const char* vfs_get_relative_path(const char *path, uint32_t match_len)
 
     vfs_path_buffer[VFS_PATH_MAX - 1] = '\0'; //Гарантируем закрытие строки
     return (const char *)vfs_path_buffer;    //Возвращаем указатель на глобальную память
+}
+
+
+//Unix DAC: Система проверки прав (см. vfs_check_perm в vfs.h).
+//Креды активной задачи отдаются и ФС-драйверам (fs_driver_api_t.get_current_cred):
+//uid/gid/su лежат в task_t подряд — отдаём их одним указателем.
+static fs_cred_t vfs_boot_cred = {0, 0, 0}; //контекст без задачи (ранняя загрузка)
+
+const fs_cred_t *vfs_get_current_cred(void)
+{
+    task_t *t = current_task;
+    if (!t) return &vfs_boot_cred;
+    return (const fs_cred_t *)&t->uid; //UID/GID/SU идут в task_t неразрывно
+}
+
+//Нужно ли вообще проверять права на этом томе:
+//ФС без прав (FAT12), контекст без задачи, потоки ядра/драйверы (TASK_DRIVER)
+//и члены группы superuser проходят всегда
+static bool vfs_perm_active(vfs_mount_t *mnt)
+{
+    if (!mnt || !mnt->driver || mnt->driver->get_perm == NULL) return false;
+    task_t *t = current_task;
+    if (!t) return false;
+    if (t->type == TASK_DRIVER) return false;
+    if (t->su) return false;
+    return true;
+}
+
+//Сверка маски прав против fs_perm_t (owner/group/other)
+static int vfs_perm_bits(const fs_perm_t *p, uint32_t need)
+{
+    const fs_cred_t *c = vfs_get_current_cred();
+    uint32_t bits;
+    if (c->uid == p->uid)      bits = (p->mode >> 6) & 7;
+    else if (c->gid == p->gid) bits = (p->mode >> 3) & 7;
+    else                       bits = p->mode & 7;
+    return ((bits & need) == need) ? VFS_STATUS_OK : VFS_STATUS_ACCESS_DENIED;
+}
+
+//Права относительного пути на смонтированном томе.
+//Код драйвера (FS_NOT_FOUND и т.п.) пробрасывается наружу как есть
+static int vfs_check_rel_perm(vfs_mount_t *mnt, const char *rel_path, uint32_t need)
+{
+    fs_perm_t p;
+    int gr = mnt->driver->get_perm(mnt->volume, rel_path, &p);
+    if (gr != FS_OK) return gr;
+    return vfs_perm_bits(&p, need);
+}
+
+//Права на родительский каталог (нужны при создании/удалении/переименовании).
+//rel_path "/a/b/c" -> проверяется "/a/b"; "/c" -> "" (корень тома)
+static int vfs_check_parent_perm(vfs_mount_t *mnt, const char *rel_path, uint32_t need)
+{
+    char *parent = (char *)kmalloc(VFS_PATH_MAX);
+    if (!parent) return VFS_STATUS_IO_ERROR;
+
+    uint32_t len = strlen(rel_path);
+    //Отрезаем хвостовой слэш, если есть
+    while (len > 0 && rel_path[len - 1] == '/') len--;
+
+    int32_t last_slash = -1;
+    for (uint32_t i = 0; i < len; i++)
+    {
+        if (rel_path[i] == '/') last_slash = (int32_t)i;
+    }
+
+    if (last_slash <= 0)
+    {
+        parent[0] = '\0';   //"/file" или "file" — родитель корень тома
+    }
+    else
+    {
+        uint32_t plen = (uint32_t)last_slash;
+        if (plen >= VFS_PATH_MAX - 1) plen = VFS_PATH_MAX - 1;
+        strncpy(parent, rel_path, plen);
+        parent[plen] = '\0';
+    }
+
+    int r = vfs_check_rel_perm(mnt, parent, need);
+    kfree(parent);
+    return r;
+}
+
+//Публичная проверка (сисколлы: exec в SYS_SPAWN). path — абсолютный
+int vfs_check_perm(const char *path, uint32_t need)
+{
+    if (!path || path[0] != '/') return VFS_STATUS_IO_ERROR;
+
+    uint32_t match_len = 0;
+    int slot = vfs_find_mount_slot(path, &match_len);
+    if (slot == -1) return VFS_STATUS_IO_ERROR;
+
+    vfs_mount_t *mnt = &vfs_mount_table[slot];
+    if (!vfs_perm_active(mnt)) return VFS_STATUS_OK;
+
+    char *rel = (char *)kmalloc(VFS_PATH_MAX);
+    if (!rel) return VFS_STATUS_IO_ERROR;
+    memset(rel, 0, VFS_PATH_MAX);
+    vfs_get_relative_path_safe(path, match_len, rel);
+
+    int r = vfs_check_rel_perm(mnt, rel, need);
+    kfree(rel);
+    return r;
 }
 
 
@@ -204,6 +307,8 @@ int vfs_mount(const char *mount_point, fs_driver_api_t *driver, uint32_t drive_i
     vfs_mount_table[slot].driver = driver;
     vfs_mount_table[slot].drive_id = drive_id;
     vfs_mount_table[slot].mount_point = allocated_path; // Сохраняем указатель на кучу
+    //Unix DAC: ФС, не реализовавшая get_perm (FAT12), объявляется томом без прав
+    vfs_mount_table[slot].no_perm = (driver->get_perm == NULL);
 
     //Запрашиваем у драйвера указатель на его приватную структуру тома
     vfs_mount_table[slot].volume = driver->get_volume(drive_id);
@@ -263,6 +368,32 @@ int vfs_open(const char *path, uint32_t flags)
     //char *local_rel_path = (char *)kmalloc(VFS_PATH_MAX);
     memset(local_rel_path, 0, VFS_PATH_MAX);
     vfs_get_relative_path_safe(path, match_len, local_rel_path);
+
+    //Unix DAC: права проверяются при ОТКРЫТИИ (семантика Unix): чтение открытого
+    //дескриптора дальше не перепроверяется. Запись существующего файла — write-бит
+    //файла; создание нового — write-бит родительского каталога
+    if (vfs_perm_active(mnt))
+    {
+        int pr;
+        if (flags & (FS_OPEN_WRITE | FS_OPEN_CREATE | FS_OPEN_TRUNCATE | FS_OPEN_APPEND))
+        {
+            pr = vfs_check_rel_perm(mnt, local_rel_path, VFS_PERM_WRITE);
+            if (pr != VFS_STATUS_OK)
+            {
+                //Файла нет (или недоступен) — если это создание, проверяем родителя
+                fs_perm_t probe;
+                if (mnt->driver->get_perm(mnt->volume, local_rel_path, &probe) != FS_OK)
+                {
+                    pr = vfs_check_parent_perm(mnt, local_rel_path, VFS_PERM_WRITE);
+                }
+            }
+        }
+        else
+        {
+            pr = vfs_check_rel_perm(mnt, local_rel_path, VFS_PERM_READ);
+        }
+        if (pr != VFS_STATUS_OK) return pr;
+    }
     //uint32_t safe_flags = flags;
     //if (safe_flags & 0x0004) {
     //safe_flags &= ~0x0001;
@@ -381,6 +512,13 @@ int vfs_mkdir(const char *path)
     vfs_mount_t *mnt = &vfs_mount_table[slot];
     const char *relative_path = vfs_get_relative_path(path, match_len);
 
+    //Unix DAC: создание каталога — write-бит родительского каталога
+    if (vfs_perm_active(mnt))
+    {
+        int pr = vfs_check_parent_perm(mnt, relative_path, VFS_PERM_WRITE);
+        if (pr != VFS_STATUS_OK) return pr;
+    }
+
     return mnt->driver->mkdir(mnt->volume, relative_path);
 }
 
@@ -394,6 +532,13 @@ int vfs_unlink(const char *path)
 
     vfs_mount_t *mnt = &vfs_mount_table[slot];
     const char *relative_path = vfs_get_relative_path(path, match_len);
+
+    //Unix DAC: удаление определяется правами РОДИТЕЛЬСКОГО каталога, а не файла
+    if (vfs_perm_active(mnt))
+    {
+        int pr = vfs_check_parent_perm(mnt, relative_path, VFS_PERM_WRITE);
+        if (pr != VFS_STATUS_OK) return pr;
+    }
 
     return mnt->driver->unlink(mnt->volume, relative_path);
 }
@@ -415,6 +560,14 @@ int vfs_rename(const char *oldpath, const char *newpath)
     char old_rel[VFS_PATH_MAX], new_rel[VFS_PATH_MAX];
     vfs_get_relative_path_safe(oldpath, old_ml, old_rel);
     vfs_get_relative_path_safe(newpath, new_ml, new_rel);
+
+    //Unix DAC: переименование — write-бит родительских каталогов источника и приёмника
+    if (vfs_perm_active(mnt))
+    {
+        int pr = vfs_check_parent_perm(mnt, old_rel, VFS_PERM_WRITE);
+        if (pr == VFS_STATUS_OK) pr = vfs_check_parent_perm(mnt, new_rel, VFS_PERM_WRITE);
+        if (pr != VFS_STATUS_OK) return pr;
+    }
 
     //1. Пробуем драйверный fast-path - приёмник ещё не существует
     if (mnt->driver->rename)
@@ -491,6 +644,13 @@ int vfs_rmdir(const char *path)
 
     vfs_mount_t *mnt = &vfs_mount_table[slot];
     const char *relative_path = vfs_get_relative_path(path, match_len);
+
+    //Unix DAC: удаление каталога — write-бит его родителя
+    if (vfs_perm_active(mnt))
+    {
+        int pr = vfs_check_parent_perm(mnt, relative_path, VFS_PERM_WRITE);
+        if (pr != VFS_STATUS_OK) return pr;
+    }
 
     return mnt->driver->rmdir(mnt->volume, relative_path);
 }

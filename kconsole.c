@@ -962,6 +962,10 @@ void kconsole_init(void)
         tty_terminals[t].cursor_x = 0;
         tty_terminals[t].cursor_y = 0;
         tty_terminals[t].foreground_pid = 0;
+        //Сессия терминала: до входа через login пользователя нет
+        tty_terminals[t].session_uid = UID_NOBODY;
+        tty_terminals[t].session_gid = UID_NOBODY;
+        tty_terminals[t].session_su  = 0;
         tty_terminals[t].cursor_tick_count = MAX_CURSOR_TICK_COUNT;
         tty_terminals[t].line_cursor_pos = 0;
         tty_terminals[t].line_edit_active = false;
@@ -1003,6 +1007,22 @@ void kconsole_init(void)
         }
     }
     current_tty = &tty_terminals[0];
+}
+
+//Состояние сессии терминала (Unix DAC):
+//true, если на терминале id выполнен вход.
+//SYS_LOGIN заполняет session_uid/gid/su; kernel_init_thread опрашивает это,
+//чтобы продолжить загрузку userspace (shell/autostart) уже под юзером
+bool kconsole_tty_logged_in(uint32_t id, uint32_t *out_uid, uint32_t *out_gid, uint32_t *out_su)
+{
+    if (id >= TTY_TERMINALS_COUNT) return false;
+    tty_t *tty = &tty_terminals[id];
+    if (tty->session_uid == UID_NOBODY) return false;
+
+    if (out_uid) *out_uid = tty->session_uid;
+    if (out_gid) *out_gid = tty->session_gid;
+    if (out_su)  *out_su  = tty->session_su;
+    return true;
 }
 
 

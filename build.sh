@@ -328,6 +328,9 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/fm_sefetos.c" -o bi
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/main_sefetos.c" -o bin/u_arcom_am.o
 #sbconfig — настройка SB16 из Ring 3: карточка драйвера + /config/drivers/sb16.cfg
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/sbconfig/sbconfig.c" -o bin/u_sbconfig.o
+#login — программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 + SYS_LOGIN
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/login.c" -o bin/u_login.o
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/sha256.c" -o bin/u_login_sha256.o
 #modplay — проигрыватель трекерной музыки (ProTracker MOD)
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/modplay.c" -o bin/u_modplay.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bin/u_modplay_sefet.o
@@ -376,6 +379,8 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_sine_elf.o -o bin/sine.elf
 #Sound blaster config
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_sbconfig.o -o bin/sbconfig.elf
+#login — вход в систему (креды назначает только он: SYS_LOGIN доступен uid=NOBODY)
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_login.o bin/u_login_sha256.o -o bin/login.elf
 #modplay
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o bin/u_modplay_sefet.o bin/u_modplay_main.o -o bin/modplay.elf
 
@@ -459,7 +464,12 @@ create_fat_image() {
     mcopy -i "$IMG" bin/lspci.elf ::/BIN/
     mcopy -i "$IMG" bin/arfetch.elf ::/BIN/
     mcopy -i "$IMG" bin/df.elf ::/BIN/
-    mcopy -i "$IMG" bin/arcom.elf ::/BIN/
+    #mcopy -i "$IMG" bin/arcom.elf ::/BIN/
+    #login — программа входа (а ля Unix DAC). На 720K не влезает
+    #boot.cfg напечатает "Login program not found - skip" и продолжит по-старому
+    if [ "$SIZE" -eq 1440 ]; then
+        mcopy -i "$IMG" bin/login.elf ::/BIN/
+    fi
     mcopy -i "$IMG" bin/graphinfo.elf ::/BIN/GRINFO.ELF
     #mcopy -i "$IMG" bin/mtest.elf ::/BIN/MTEST.ELF
 
@@ -471,6 +481,8 @@ create_fat_image() {
     mmd -i "$IMG" ::/CONFIG/DRIVERS
 
     mcopy -i "$IMG" userspace/filesystem/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
+    mcopy -i "$IMG" userspace/filesystem/config/boot/users.cfg ::/CONFIG/BOOT/USERS.CFG
+    mcopy -i "$IMG" userspace/filesystem/config/boot/groups.cfg ::/CONFIG/BOOT/GROUPS.CFG
     mcopy -i "$IMG" userspace/filesystem/config/sekhmet/config.cfg ::/CONFIG/SEKHMET/CONFIG.CFG
     mcopy -i "$IMG" userspace/filesystem/config/sekhmet/sekhmet.hlp ::/CONFIG/SEKHMET/SEKHMET.HLP
     mcopy -i "$IMG" userspace/filesystem/config/locales/en.cfg ::/CONFIG/LOCALES/EN.CFG
@@ -585,6 +597,7 @@ e2cp bin/df.elf tmp_ext2.img:/bin/df.elf
 e2cp bin/arcom.elf tmp_ext2.img:/bin/arcom.elf
 e2cp bin/graphinfo.elf tmp_ext2.img:/bin/grinfo.elf
 e2cp bin/sbconfig.elf tmp_ext2.img:/bin/sbconfig.elf
+e2cp bin/login.elf tmp_ext2.img:/bin/login.elf
 e2cp bin/modplay.elf tmp_ext2.img:/bin/modplay.elf
 
 
@@ -595,6 +608,8 @@ e2mkdir tmp_ext2.img:/config/img
 e2mkdir tmp_ext2.img:/config/locales
 
 e2cp userspace/filesystem/config/boot/boot.cfg tmp_ext2.img:/config/boot/boot.cfg
+e2cp userspace/filesystem/config/boot/users.cfg tmp_ext2.img:/config/boot/users.cfg
+e2cp userspace/filesystem/config/boot/groups.cfg tmp_ext2.img:/config/boot/groups.cfg
 e2cp userspace/filesystem/config/sekhmet/config.cfg tmp_ext2.img:/config/sekhmet/config.cfg
 e2cp userspace/filesystem/config/sekhmet/sekhmet.hlp tmp_ext2.img:/config/sekhmet/sekhmet.hlp
 e2cp userspace/filesystem/config/img/sekhmet.png tmp_ext2.img:/config/img/sekhmet.png
@@ -610,6 +625,57 @@ e2cp userspace/filesystem/demo.mod tmp_ext2.img:/demo.mod
 e2cp userspace/filesystem/fx-poly1.mod tmp_ext2.img:/fx-poly1.mod
 e2cp userspace/filesystem/track2.mod tmp_ext2.img:/track2.mod
 e2cp userspace/filesystem/track3.mod tmp_ext2.img:/track3.mod
+
+# ---- Права и владельцы в ext2 (Unix DAC) ----
+#e2tools создаёт файлы с uid/gid запустившего и без бита x для "other",
+#Права sefet проверяет по i_uid/i_gid/i_mode. Выставляем стандартную схему:
+#владелец root (0), каталоги 0755, исполняемые 0755, конфиги/данные 0644.
+#login (uid=NOBODY до входа) читает конфиги по битам "other" и запускается
+#через биты "other" из /bin;
+#Юзер после логина тоже читает/запускает /bin
+DEBUGFS_BIN="$(command -v debugfs || true)"
+if [ -n "$DEBUGFS_BIN" ] && "$DEBUGFS_BIN" -V > /dev/null 2>&1; then
+    PERMS_TXT="$(mktemp)"
+    {
+        #каталоги — 0755, владелец root
+        for d in /bin /usbin /adrv /config /config/boot /config/sekhmet \
+                 /config/img /config/locales /config/drivers; do
+            echo "sif $d mode 040755"
+            echo "sif $d uid 0"
+            echo "sif $d gid 0"
+        done
+        #исполняемые — 0755 (sif отсутствующего файла ругнётся в лог, не фатально)
+        for f in kernel fb_dr.drv block.drv usb.drv f12_dr.drv ext2_dr.drv \
+                 hello.bin halt.bin chorus.bin cat.bin ls.bin free.bin touch.bin \
+                 rm.bin mkdir.bin rmdir.bin setbg.bin thoth.elf lsusb.elf lspci.elf \
+                 arfetch.elf df.elf arcom.elf grinfo.elf sbconfig.elf login.elf modplay.elf \
+                 sekhmet.elf \
+                 kb_check.bin arr_test.elf sc_test.elf gputest.elf mtest.elf beep.elf sine.elf; do
+            echo "sif /bin/$f mode 0100755"; echo "sif /bin/$f uid 0"; echo "sif /bin/$f gid 0"
+            echo "sif /usbin/$f mode 0100755"; echo "sif /usbin/$f uid 0"; echo "sif /usbin/$f gid 0"
+        done
+        #конфиги и данные — 0644
+        for f in /config/boot/boot.cfg /config/boot/users.cfg /config/boot/groups.cfg \
+                 /config/sekhmet/config.cfg /config/sekhmet/sekhmet.hlp \
+                 /config/img/sekhmet.png /config/img/ewall.png \
+                 /config/locales/en.cfg /config/locales/ru.cfg \
+                 /config/drivers/sb16.cfg /config/drivers/ac97.cfg \
+                 /demo.mod /fx-poly1.mod /track2.mod /track3.mod; do
+            echo "sif $f mode 0100644"; echo "sif $f uid 0"; echo "sif $f gid 0"
+        done
+    } > "$PERMS_TXT"
+    #|| true: на macOS debugfs может отсутствовать в PATH — сборка продолжается,
+    #права останутся как у e2tools (до первой пересборки с debugfs)
+    "$DEBUGFS_BIN" -w -f "$PERMS_TXT" tmp_ext2.img > /dev/null 2>&1 || true
+    rm -f "$PERMS_TXT"
+else
+    #debugfs недоступен (нет libss) — запасной питон-фиксер, тот же результат
+    if command -v python3 &> /dev/null; then
+        python3 "$(dirname "$0")/tools/fix_ext2_perms.py" tmp_ext2.img || true
+    else
+        echo "Ни debugfs, ни python3 — права в ext2 останутся от e2tools (login может не запуститься)"
+    fi
+fi
 
 # ---- Запись загрузчиков в HDD ----
 dd if=bin/boot_hdd.bin of="$HDD_IMG" conv=notrunc
@@ -632,13 +698,13 @@ echo -e "${GREEN}Все образы собраны в output/${NC}"
 #objdump -R bin/fb_driver.elf
 
 # ---- Запуск QEMU с дискетой или hdd ----
-#qemu-system-i386 -drive file=output/fat12_720.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
+qemu-system-i386 -drive file=output/fat12_720.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 #qemu-system-i386 -drive file=output/fat12_1440.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 #qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device AC97,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #Sound blaster
 #qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device sb16,audiodev=snd0 -machine pcspk-audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
-qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0,out.frequency=44100,out.channels=2,out.format=s16 -device sb16,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9 -d guest_errors,unimp
+№qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0,out.frequency=44100,out.channels=2,out.format=s16 -device sb16,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9 -d guest_errors,unimp
 
 
 #USB FLOPPY drive

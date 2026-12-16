@@ -106,6 +106,12 @@ int u_kbd_set_mode(int mode);
 
 uint32_t u_tty_get_flags(void);
 void u_tty_set_flags(uint32_t new_flags, uint32_t mask);
+
+//=== Вход в систему и креды ===
+//SYS_LOGIN: Завершить вход (только из задачи с uid = UID_NOBODY — программа login).
+int      u_login(uint32_t uid, uint32_t gid, uint32_t su);
+uint32_t u_getuid(void);
+uint32_t u_getgid(void);
 int u_locale_get(void);
 int u_locale_get_keymap(locale_keymap_t *out);
 void u_get_console_geometry(uint32_t *cols, uint32_t *rows,uint32_t *cell_w, uint32_t *cell_h);

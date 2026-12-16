@@ -1278,6 +1278,19 @@ void systemcall_spawn_process(struct regs *r)
         k_cmdline[end_space--] = '\0';
     }
 
+    //Unix DAC: запуск программы — exec-право на файл (только для абсолютных путей;
+    //относительные оставлены для совместимости со старыми вызовами)
+    if (k_path[0] == '/')
+    {
+        int exec_res = vfs_check_perm(k_path, VFS_PERM_EXEC);
+        if (exec_res != VFS_STATUS_OK)
+        {
+            kernel_schedule_lock = saved_sched_lock;
+            r->eax = exec_res;
+            return;
+        }
+    }
+
     task_t *new_task = task_spawn_from_file(k_path, USER_VA_BASE, k_cmdline[0] != '\0' ? k_cmdline : NULL);
     if (!new_task)
     {
@@ -1715,6 +1728,54 @@ void systemcall_kbd_set_mode(struct regs *r)
 void systemcall_tty_get_flags(struct regs *r)
 {
     r->eax = current_task->tty_flags;
+}
+
+//=== Вход в систему и креды (Unix DAC) ===
+
+//SYS_LOGIN (ebx = uid, ecx = gid, edx = su): завершить вход на текущем терминале.
+//Разрешён только задачам с uid = UID_NOBODY — до логина userspace-задач, кроме
+//login, не существует, а после логина все дети наследуют реальный uid.
+//Пароли проверяет login в Ring 3 (SHA-256 от /config/boot/users.cfg), ядро
+//только фиксирует креды, назначенные login'ом
+void systemcall_login(struct regs *r)
+{
+    task_t *t = current_task;
+    if (!t)
+    {
+        r->eax = -1;
+        return;
+    }
+    if (t->uid != UID_NOBODY)
+    {
+        //Повторный вход (или вход под новым юзером) запрещён
+        r->eax = -1;
+        return;
+    }
+
+    t->uid = r->ebx;
+    t->gid = r->ecx;
+    t->su  = (r->edx != 0) ? 1u : 0u;
+
+    //Сессия активного терминала: по ней kernel_init_thread продолжает загрузку
+    tty_t *tty = current_tty;
+    if (tty)
+    {
+        tty->session_uid = t->uid;
+        tty->session_gid = t->gid;
+        tty->session_su  = t->su;
+    }
+    r->eax = 0;
+}
+
+//SYS_GETUID / SYS_GETGID: креды текущей задачи
+void systemcall_get_uid(struct regs *r)
+{
+    r->eax = current_task ? current_task->uid : UID_NOBODY;
+}
+
+void systemcall_get_gid(struct regs *r)
+{
+    r->eax = current_task ? current_task->gid : UID_NOBODY;
 }
 
 void systemcall_tty_set_flags(struct regs *r)
@@ -2528,4 +2589,8 @@ void syscalls_table_init(void)
     syscalls_table[SYS_DRV_OPEN].func  = &systemcall_drv_open;
     syscalls_table[SYS_DRV_IOCTL].func = &systemcall_drv_ioctl;
     syscalls_table[SYS_DRV_CLOSE].func = &systemcall_drv_close;
+    //Вход в систему и креды (Unix DAC)
+    syscalls_table[SYS_LOGIN].func  = &systemcall_login;
+    syscalls_table[SYS_GETUID].func = &systemcall_get_uid;
+    syscalls_table[SYS_GETGID].func = &systemcall_get_gid;
 }

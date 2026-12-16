@@ -138,12 +138,25 @@ typedef struct tty
     uint32_t foreground_pid;
 
     uint32_t cooked_reader_pid;
+
+    //Сессия терминала (Unix DAC): креды юзера, выполнившего вход через login.
+    //UID_NOBODY (0xFFFF, см. task.h) = вход еще не выполнен. Заполняется
+    //SYS_LOGIN; по непустой сессии kernel_init_thread продолжает загрузку
+    uint32_t session_uid;
+    uint32_t session_gid;
+    uint32_t session_su;
 } tty_t;
 
 
 // Глобальные переменные подсистемы TTY
 extern tty_t tty_terminals[TTY_TERMINALS_COUNT];
 extern tty_t *current_tty;
+
+//Состояние сессии терминала:
+//true, если на терминале id выполнен вход (SYS_LOGIN проставил session_uid != UID_NOBODY).
+//Иначе false, out_* не трогаются.
+//Используется kernel_init_thread как гейт загрузки
+bool kconsole_tty_logged_in(uint32_t id, uint32_t *out_uid, uint32_t *out_gid, uint32_t *out_su);
 
 void kconsole_get_render_coords(uint32_t buffer_idx, uint32_t *out_x, uint32_t *out_y);
 void kconsole_update_cursor(void);

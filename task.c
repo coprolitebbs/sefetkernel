@@ -286,6 +286,27 @@ void prepare_task_stack(task_t *task, uint32_t entry)
 }
 
 
+//Креды нового процесса (Unix DAC):
+//- родитель — поток ядра/драйвера (TASK_DRIVER: kernel_init_thread, драйверы) —
+//  ребёнок стартует не залогиненным (UID_NOBODY),
+//- родитель — пользовательский процесс — креды наследуются
+//  (spawn из sekhmet/login сохраняет uid/gid/su юзера)
+static void task_init_creds(task_t *task, task_t *parent)
+{
+    if (parent && parent->type != TASK_DRIVER)
+    {
+        task->uid = parent->uid;
+        task->gid = parent->gid;
+        task->su  = parent->su;
+    }
+    else
+    {
+        task->uid = UID_NOBODY;
+        task->gid = UID_NOBODY;
+        task->su  = 0;
+    }
+}
+
 task_t* create_task(uint32_t entry)
 {
     //kernel_schedule_lock = 1;
@@ -317,6 +338,7 @@ task_t* create_task(uint32_t entry)
     task->parameter = 0;
     task->heap_next = 0x50000000;//0x40001000;
     task->tty_flags = TTY_DEFAULT;   //по умолчанию — ASCII
+    task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
 
     //task->heap_next = virt_addr + pages * PAGE_SIZE;
     uint32_t pd_phys;
@@ -625,6 +647,7 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
     task->parameter = 0;
     task->heap_next = 0x50000000;//0x40001000;
     task->tty_flags = TTY_DEFAULT;   // по умолчанию — ASCII
+    task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
     //task->heap_next = virt_addr + pages * PAGE_SIZE;
 
     uint32_t pd_phys;
@@ -804,6 +827,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
     task->state = TASK_READY;
     task->heap_next = 0x50000000;
     task->tty_flags = TTY_DEFAULT;   //по умолчанию — ASCII
+    task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
 
     uint32_t pd_phys;
     task->page_dir = vmm_create_address_space(&pd_phys);
@@ -1341,8 +1365,23 @@ static void vmm_stress_test_cross_pde(void)
 }
 
 //Автозапуск из boot.cfg ({main} autostart=/bin/beep.bin): строка читается
-//в kernel_init_thread до cfg_close и спавнится перед chorus/sekhmet
+//в kernel_init_thread до cfg_close, спавнится ПОСЛЕ успешного логина
 static char kernel_autostart[128];
+//Программа входа ({main} login=/bin/login.elf) и дефолтный командный процессор
+//терминала ({main} shell=/bin/sekhmet.elf). Пустой login = загрузка без входа
+//(например, 720K-дискета без login.elf) — по старой схеме, всё разрешено
+static char kernel_login[128];
+static char kernel_shell[128];
+
+//Назначить креды сессии задаче, заспавненной потоком ядра: дети TASK_DRIVER
+//получают UID_NOBODY по умолчанию, после логина им нужно вручную выдать юзера
+static void kernel_task_set_session(task_t *t, uint32_t uid, uint32_t gid, uint32_t su)
+{
+    if (!t) return;
+    t->uid = uid;
+    t->gid = gid;
+    t->su  = su;
+}
 
 void kernel_init_thread(void)
 {
@@ -1401,9 +1440,12 @@ void kernel_init_thread(void)
             load_screen_add_string("Additional drv loading ok");
         }
         //Автозапуск программы из boot.cfg: {main} autostart=/bin/beep.bin.
-        //Читаем до cfg_close, спавним ниже — до штатных chorus/sekhmet,
-        //чтобы программа успела занять звук до мониторов
+        //Читаем до cfg_close, спавним ниже — ПОСЛЕ логина, вместе с shell
         cfg_read_string(cfg, "main", "autostart", "", kernel_autostart, sizeof(kernel_autostart));
+        //Программа входа и дефолтный командный процессор терминала.
+        //Пустой login = загрузка без входа (FAT12-дискета без login.elf)
+        cfg_read_string(cfg, "main", "login", "", kernel_login, sizeof(kernel_login));
+        cfg_read_string(cfg, "main", "shell", "", kernel_shell, sizeof(kernel_shell));
         cfg_close(cfg);
         //Если всё загрузилось, переключим драйвер файловой системы на работу с блочным драйвером
         if (main_filesystem_fs_api->block_device_driver_enabled)
@@ -1430,34 +1472,72 @@ void kernel_init_thread(void)
         for(;;);
     }
 
-    load_screen_add_string("Spawning Chorus & Sekhmet");
-for(;;);
-    //draw_hex_dword(console_bgcolor, 20, 50);
-    //task_spawn_from_file("/usbin/hello.bin", USER_VA_BASE,"-v --test-mode");
+    //Загрузочная панель больше не нужна — освобождаем консоль для login.
+    kernel_load_animation_stop();
+
+    //=== Гейт входа в систему (Unix DAC) ===
+    //Первая консоль создаётся без сессии (uid = UID_NOBODY).
+    //Если в boot.cfg задана программа входа — спавним её и ждём:
+    //Успешный SYS_LOGIN (его делает login после сверки пароля с /config/boot/users.cfg)
+    //проставит сессию консоли, после чего можно продолжать загрузку userspace
+    uint32_t session_uid = UID_NOBODY, session_gid = UID_NOBODY, session_su = 0;
+    bool login_required = (kernel_login[0] != '\0');
+
+    if (login_required)
+    {
+        com_puts("[LOGIN] spawning ");
+        com_puts(kernel_login);
+        com_puts("\n");
+        task_t *login_task = task_spawn_from_file(kernel_login, USER_VA_BASE, NULL);
+        if (login_task)
+        {
+            //Ожидание входа:
+            //Планировщик крутит login и остальные задачи, этот поток просто опрашивает сессию консоли 0
+            while (!kconsole_tty_logged_in(0, &session_uid, &session_gid, &session_su))
+            {
+                for (volatile int spin = 0; spin < 20000; spin++) { /* пауза */ }
+            }
+            login_required = false; //дальше по ветке "вход выполнен"
+            com_puts("[LOGIN] session started, uid=");
+            com_puthex(session_uid);
+            com_puts("\n");
+        }
+        else
+        {
+            //Программы входа нет (например, 720K-дискета без login.elf) или её
+            //не удалось загрузить — продолжаем по старой схеме:
+            //Креды superuser для совместимости со старым поведением
+            com_puts("[LOGIN] program not found - skip\n");
+            session_uid = 0;
+            session_gid = 0;
+            session_su  = 1;
+        }
+    }
+
+    //=== Пользовательские процессы (только после логина) ===
+    //Дефолтный командный процессор терминала: {main} shell=/bin/sekhmet.elf
+    const char *shell_path = (kernel_shell[0] != '\0') ? kernel_shell : "/bin/sekhmet.elf";
+    com_puts("[BOOT] shell=");
+    com_puts(shell_path);
+    com_puts("\n");
+    task_t *shell_task = task_spawn_from_file(shell_path, USER_VA_BASE, NULL);
+    kernel_task_set_session(shell_task, session_uid, session_gid, session_su);
+
+    //chorus — визуальный монитор (спавнится до shell, как и раньше)
+    task_t *chorus_task = task_spawn_from_file("/bin/chorus.bin", USER_VA_BASE, NULL);
+    kernel_task_set_session(chorus_task, session_uid, session_gid, session_su);
+
+    //Автозагрузка из boot.cfg — тоже только после логина
     if (kernel_autostart[0] != '\0')
     {
-        load_screen_add_string("Autostart: %s", kernel_autostart);
         task_t *auto_task = task_spawn_from_file(kernel_autostart, USER_VA_BASE, NULL);
         com_puts("[AUTOSTART] ");
         com_puts(kernel_autostart);
         com_puts(" -> ");
         com_puthex((uint32_t)auto_task);
         com_puts("\n");
+        kernel_task_set_session(auto_task, session_uid, session_gid, session_su);
     }
-
-    task_spawn_from_file("/bin/chorus.bin", USER_VA_BASE, NULL);
-    //task_spawn_from_file("/usbin/vfs_test.bin", USER_VA_BASE, NULL);
-    //task_spawn_from_file("/usbin/cat.bin", USER_VA_BASE, NULL);
-    //task_spawn_from_file("/bin/hello.bin", USER_VA_BASE, NULL);
-    //task_spawn_from_file("/usbin/kb_check.bin", USER_VA_BASE, NULL);
-    //task_spawn_from_file("/usbin/allocram.bin", USER_VA_BASE, "512");
-
-    task_spawn_from_file("/bin/sekhmet.elf", USER_VA_BASE, NULL);
-
-    //vmm_stress_test_cross_pde();
-    //current_task = ready_queue;
-
-    kernel_load_animation_stop();
 
 
     //com_puts("[KERNEL THREAD] Userspace task HELLO.BIN spawned from disk.\n");

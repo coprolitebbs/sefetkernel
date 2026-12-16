@@ -312,6 +312,49 @@ int ext2_lookup(void *vol_ptr, const char *name, void *out_ptr, uint32_t *out_en
 
 
 
+//Unix DAC:
+//Права пути (fs_perm_t) для VFS.
+//Пути — относительно точки монтирования;
+//пустой путь или "/" — корень тома.
+//Вызывается из vfs_check_* перед открытием/удалением
+
+static int ext2_get_perm(void *vol_ptr, const char *path, fs_perm_t *out);
+int ext2_find_parent_inode(ext2_volume_t *vol, const char *path, uint32_t *out_parent_inode_no, char *out_child_name);
+
+//Пустой путь или "/" — корень тома. Вызывается из vfs_check_* перед открытием/удалением
+static int ext2_get_perm(void *vol_ptr, const char *path, fs_perm_t *out)
+{
+    if (!vol_ptr || !out) return FS_IO_ERROR;
+    ext2_volume_t *vol = (ext2_volume_t *)vol_ptr;
+    if (!vol->mounted) return FS_IO_ERROR;
+
+    ext2_inode_t inode;
+
+    if (!path || path[0] == '\0' || (path[0] == '/' && path[1] == '\0'))
+    {
+        //Корень тома
+        int r = ext2_read_inode(vol, EXT2_ROOT_INO, &inode);
+        if (r != FS_OK) return r;
+    }
+    else
+    {
+        uint32_t parent_inode_no = EXT2_ROOT_INO;
+        char child_name[256];
+
+        int r = ext2_find_parent_inode(vol, path, &parent_inode_no, child_name);
+        if (r != FS_OK) return r;
+
+        uint32_t found_inode_no = 0;
+        r = ext2_lookup_in_dir(vol, parent_inode_no, child_name, &inode, &found_inode_no);
+        if (r != FS_OK) return r;
+    }
+
+    out->uid  = inode.i_uid;
+    out->gid  = inode.i_gid;
+    out->mode = inode.i_mode; //тип файла в старших битах + rwxrwxrwx
+    return FS_OK;
+}
+
 int ext2_find_parent_inode(ext2_volume_t *vol, const char *path, uint32_t *out_parent_inode_no, char *out_child_name)
 {
     if (!vol || !path || !out_parent_inode_no || !out_child_name) return FS_IO_ERROR;
@@ -430,6 +473,20 @@ int ext2_touch(void *vol_ptr, const char *path)
     new_inode.i_blocks = 0;
     new_inode.i_ctime = 0x6A8D8447;
     new_inode.i_mtime = 0x6A8D8447;
+
+    //Unix DAC:
+    //Владелец нового файла — креды активной задачи
+    //(uid NOBODY или контекст ядра — системный владелец 0).
+    //Файл, созданный юзером, принадлежит ему, а не абстрактному root
+    if (api_ptr->get_current_cred)
+    {
+        const fs_cred_t *cred = api_ptr->get_current_cred();
+        if (cred && cred->uid != FS_UID_NOBODY)
+        {
+            new_inode.i_uid = (uint16_t)cred->uid;
+            new_inode.i_gid = (uint16_t)cred->gid;
+        }
+    }
 
     r = ext2_write_inode(vol, new_inode_no, &new_inode);
     if (r != FS_OK) return r;
@@ -614,7 +671,7 @@ int ext2_open(void *vol_ptr, const char *name, uint32_t flags)
     ext2_inode_t found_inode;
     uint32_t found_inode_no = 0;
 
-    //Ищем файл строго ВНУТРИ найденного родительского каталога
+    //Ищем файл строго внутри найденного родительского каталога
     r = ext2_lookup_in_dir(vol, parent_inode_no, child_name, &found_inode, &found_inode_no);
 
     if (r == FS_NOT_FOUND && (flags & FS_OPEN_CREATE))
@@ -637,11 +694,9 @@ int ext2_open(void *vol_ptr, const char *name, uint32_t flags)
         {
             return FS_ACCESS_DENIED;
         }
-        //Бит owner-write в i_mode — тот же, что ext2_stat выставляет как FS_ATTR_READONLY
-        if ((found_inode.i_mode & 0x0080) == 0)
-        {
-            return FS_ACCESS_DENIED;
-        }
+        //Unix DAC:
+        //право WRITE проверяет VFS (vfs_check_perm) по uid/gid задачи;
+        //бит 0x0080 как был, так и остаётся просто источником FS_ATTR_READONLY в stat
     }
 
     if ((flags & FS_OPEN_TRUNCATE) && !(flags & FS_OPEN_WRITE))
@@ -1079,7 +1134,9 @@ int ext2_write(int fd, const void *buffer, uint32_t size)
     if (file->used == 0 || !buffer || size == 0) return 0;
 
     if ((file->attributes & 0xF000) == 0x4000) return FS_ACCESS_DENIED;
-    if ((file->inode.i_mode & 0x0080) == 0) return FS_ACCESS_DENIED;
+    //Unix DAC:
+    //Право WRITE проверено VFS при открытии (vfs_check_perm);
+    //здесь остаётся только запрет каталогов
 
     uint32_t block_size = file->vol->block_size;
     const uint8_t *src = (const uint8_t *)buffer;
@@ -1331,6 +1388,17 @@ int ext2_mkdir(void *vol_ptr, const char *path)
     new_inode.i_links_count = 2;
     new_inode.i_blocks = vol->sectors_per_block;
     new_inode.i_block[0] = new_block_no;
+
+    //Unix DAC: Владелец нового каталога — креды активной задачи
+    if (api_ptr->get_current_cred)
+    {
+        const fs_cred_t *cred = api_ptr->get_current_cred();
+        if (cred && cred->uid != FS_UID_NOBODY)
+        {
+            new_inode.i_uid = (uint16_t)cred->uid;
+            new_inode.i_gid = (uint16_t)cred->gid;
+        }
+    }
 
     r = ext2_write_inode(vol, new_inode_no, &new_inode);
     if (r != FS_OK)
@@ -1808,7 +1876,7 @@ int ext2_rename(void *vol_ptr, const char *oldpath, const char *newpath)
     uint32_t tmp_inode_no = 0;
     if (ext2_lookup_in_dir(vol, new_parent, new_child, &tmp_inode, &tmp_inode_no) == FS_OK)
     {
-        if (tmp_inode_no == old_inode_no) return FS_OK;     /* то же имя — no-op */
+        if (tmp_inode_no == old_inode_no) return FS_OK;
         return FS_NOT_SUPPORTED;
     }
 
@@ -1954,6 +2022,10 @@ void driver_main(struct boot_info *boot)
     api_ptr->rename = ext2_rename;
     api_ptr->relink_drive_id = relink_drive_id;
     api_ptr->statfs = ext2_statfs;
+    //Unix DAC:
+    //ext2 хранит права (i_uid/i_gid/i_mode) — отдаём их VFS.
+    //NULL (отсутствие get_perm, как у FAT12) означает том без прав
+    api_ptr->get_perm = ext2_get_perm;
 
     descr_api_ptr->struct_ptr = (void *)&api;
 

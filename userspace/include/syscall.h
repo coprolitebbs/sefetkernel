@@ -118,6 +118,20 @@
                                       //esi = uarg_size -> eax = код драйвера
 #define SYS_DRV_CLOSE             77  //ebx = handle
 
+//=== Вход в систему и креды (Unix DAC) ===
+//SYS_LOGIN:
+//Завершить вход на текущем терминале. ebx = uid, ecx = gid,
+//edx = флаг su (член группы superuser).
+//Разрешён только задачам с uid = UID_NOBODY (0xFFFF):
+//До логина userspace-задач, кроме login, не существует, после логина
+//все задачи наследуют реальный uid и повторный вход запрещён.
+//Успех: eax = 0, креды записаны в задачу и в сессию текущего терминала
+//(по сессии kernel_init_thread продолжает загрузку: shell + autostart)
+#define SYS_LOGIN                 78
+#define SYS_GETUID                79  //-> eax = uid текущей задачи
+#define SYS_GETGID                80  //-> eax = gid текущей задачи
+#define UID_NOBODY                0xFFFFu
+
 //оп-коды SYS_GR_PRIM (ebx) и раскладка int32[6] (ecx -> params[]):
 #define GR_PRIM_FILL_RECT   1   //params: x, y, w, h, color(0x00RRGGBB)
 #define GR_PRIM_DRAW_LINE   2   //params: x0, y0, x1, y1, color(0x00RRGGBB)

@@ -621,6 +621,32 @@ void u_tty_set_flags(uint32_t new_flags, uint32_t mask)
 }
 
 
+//=== Вход в систему и креды ===
+//SYS_LOGIN: Завершить вход на текущем терминале.
+//Успешен только из задачи с uid = UID_NOBODY (программа login).
+//Креды пишутся в задачу и в сессию терминала
+int u_login(uint32_t uid, uint32_t gid, uint32_t su)
+{
+    int ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_LOGIN), "b"(uid), "c"(gid), "d"(su) : "memory");
+    return ret;
+}
+
+uint32_t u_getuid(void)
+{
+    uint32_t ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_GETUID) : "memory");
+    return ret;
+}
+
+uint32_t u_getgid(void)
+{
+    uint32_t ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_GETGID) : "memory");
+    return ret;
+}
+
+
 int u_locale_get(void)
 {
     int ret;

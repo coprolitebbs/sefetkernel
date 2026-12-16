@@ -316,6 +316,8 @@
 		</Unit>
 		<Unit filename="userspace/filesystem/config/boot/boot.cfg" />
 		<Unit filename="userspace/filesystem/config/boot/boot_usbtest.cfg" />
+		<Unit filename="userspace/filesystem/config/boot/groups.cfg" />
+		<Unit filename="userspace/filesystem/config/boot/users.cfg" />
 		<Unit filename="userspace/filesystem/config/drivers/ac97.cfg" />
 		<Unit filename="userspace/filesystem/config/drivers/sb16.cfg" />
 		<Unit filename="userspace/filesystem/config/sekhmet/config.cfg" />
@@ -407,6 +409,13 @@
 		<Unit filename="userspace/system procs/halt/halt.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="userspace/system procs/login/login.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/login/sha256.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/login/sha256.h" />
 		<Unit filename="userspace/system procs/ls/ls.c">
 			<Option compilerVar="CC" />
 		</Unit>
