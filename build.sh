@@ -526,6 +526,183 @@ if ! command -v e2cp &> /dev/null; then
     exit 1
 fi
 
+# ============================================================================
+# ==== ext2: рекурсивная заливка filesystem/ и установка прав (чистый bash) ====
+# ============================================================================
+
+# ext2_put_tree <образ> <исходная-директория>
+# Заливает ВСЁ содержимое исходной директории в корень образа рекурсивно:
+# каталоги создаются через e2mkdir, файлы копируются через e2cp, путь в образе
+# повторяет путь относительно <исходная-директория>. Что попадает в образ,
+# определяется только содержимым директории — явных списков файлов в build.sh
+# для этого больше не нужно.
+ext2_put_tree() {
+    local IMG=$1 SRC=$2 P
+    while IFS= read -r P; do
+        P=${P#./}
+        if [ -n "$P" ]; then
+            e2mkdir "$IMG:/$P" || true
+        fi
+    done < <( cd "$SRC" && find . -type d | sort )
+    while IFS= read -r P; do
+        P=${P#./}
+        e2cp "$SRC/$P" "$IMG:/$P"
+    done < <( cd "$SRC" && find . -type f | sort )
+}
+
+# ---- Установка прав/владельцев в ext2-образе (замена tools/fix_ext2_perms.py) ----
+# e2tools создаёт файлы с uid/gid запустившего процесса и без битов исполнения,
+# а sefet OS проверяет права по i_uid/i_gid/i_mode, поэтому после копирования
+# патчим inode'ы образа напрямую (аналог debugfs "sif", но без зависимости
+# от debugfs/libss — только dd/od, есть на любой системе).
+#
+# Правила задаются путями, без списков имен файлов:
+#   каталоги                                -> 0755 root:root
+#   /kernel, *.drv в корне и всё в /bin /usbin /adrv -> 0755 root:root
+#   остальные файлы (config, музыка и т.д.) -> 0644 root:root
+# Новые файлы, добавленные в filesystem/ или в /bin, классифицируются
+# автоматически — правила трогать не нужно.
+
+EXT2_ROOT_EXEC="kernel"   # исполняемые файлы, лежащие прямо в корне образа
+
+_ext2_hex() {  # <смещение> <длина> -> hex-строка байт образа
+    dd if="$EXT2_IMG" bs=1 skip="$1" count="$2" 2>/dev/null | od -An -v -tx1 | tr -d ' \n'
+}
+
+_ext2_le() {  # <hex little-endian (4 или 8 цифр)> -> число
+    local h=$1 rev="" i
+    if [ ${#h} -ne 4 ] && [ ${#h} -ne 8 ]; then
+        echo 0
+        return
+    fi
+    for (( i=${#h}-2; i>=0; i-=2 )); do
+        rev="$rev${h:$i:2}"
+    done
+    echo $(( 0x$rev ))
+}
+
+_ext2_open() {  # <образ>: читает superblock и таблицы inode
+    EXT2_IMG=$1
+    local sb blocks bpg gdboff t g magic
+    sb=$(_ext2_hex 1024 1024)
+    magic=$(_ext2_le "${sb:112:4}")                       # s_magic @56
+    if [ "$magic" -ne 61267 ]; then                       # 61267 = 0xEF53
+        echo "Ошибка: $EXT2_IMG не является образом ext2" >&2
+        exit 1
+    fi
+    EXT2_BS=$(( 1024 << $(_ext2_le "${sb:48:4}") ))       # s_log_block_size @24
+    EXT2_ISIZE=$(_ext2_le "${sb:176:4}")                  # s_inode_size @88
+    if [ "$EXT2_ISIZE" -eq 0 ]; then EXT2_ISIZE=128; fi
+    EXT2_IPG=$(_ext2_le "${sb:80:4}")                     # s_inodes_per_group @40
+    if [ "$EXT2_IPG" -eq 0 ]; then
+        echo "Ошибка: некорректный superblock в $EXT2_IMG" >&2
+        exit 1
+    fi
+    blocks=$(_ext2_le "${sb:8:4}")                        # s_blocks_count @4
+    bpg=$(_ext2_le "${sb:64:4}")                          # s_blocks_per_group @32
+    if [ "$bpg" -eq 0 ]; then bpg=8192; fi
+    EXT2_NGROUPS=$(( (blocks + bpg - 1) / bpg ))
+    if [ "$EXT2_BS" -eq 1024 ]; then gdboff=$(( EXT2_BS * 2 )); else gdboff=$EXT2_BS; fi
+    EXT2_TABLES=""
+    for (( g=0; g<EXT2_NGROUPS; g++ )); do
+        t=$(_ext2_le "$(_ext2_hex $(( gdboff + g*32 + 8 )) 4)")   # bg_inode_table
+        EXT2_TABLES="$EXT2_TABLES $(( t * EXT2_BS ))"
+    done
+}
+
+_ext2_inode_off() {  # <номер inode> -> смещение в образе (0 = вне диапазона)
+    local grp=$(( ( $1 - 1 ) / EXT2_IPG ))
+    local idx=$(( ( $1 - 1 ) % EXT2_IPG ))
+    local n=0 tbl
+    for tbl in $EXT2_TABLES; do
+        if [ "$n" -eq "$grp" ]; then
+            echo $(( tbl + idx * EXT2_ISIZE ))
+            return
+        fi
+        n=$(( n + 1 ))
+    done
+    echo 0
+}
+
+_ext2_set_perm() {  # <inode> <mode-с-типом> <uid> <gid>
+    local off m u g
+    off=$(_ext2_inode_off "$1")
+    if [ "$off" -eq 0 ]; then return; fi
+    m=$(printf '%02x%02x' $(( $2 & 255 )) $(( ($2 >> 8) & 255 )))
+    u=$(printf '%02x%02x' $(( $3 & 255 )) $(( ($3 >> 8) & 255 )))
+    g=$(printf '%02x%02x' $(( $4 & 255 )) $(( ($4 >> 8) & 255 )))
+    # i_mode(@0) + i_uid(@2) одной записью, i_gid(@24) — второй
+    printf "\\x${m:0:2}\\x${m:2:2}\\x${u:0:2}\\x${u:2:2}" \
+        | dd of="$EXT2_IMG" bs=1 seek="$off" conv=notrunc 2>/dev/null
+    printf "\\x${g:0:2}\\x${g:2:2}" \
+        | dd of="$EXT2_IMG" bs=1 seek=$(( off + 24 )) conv=notrunc 2>/dev/null
+    EXT2_FIXED=$(( EXT2_FIXED + 1 ))
+}
+
+_ext2_walk() {  # <inode каталога> <путь в образе ("" для корня)>
+    local dirino=$1 path=$2
+    local ino_hex blk_i blk hex off_b rec ino nlen name_hex name i child mode exe X
+    ino_hex=$(_ext2_hex $(_ext2_inode_off "$dirino") $EXT2_ISIZE)
+    for (( blk_i=0; blk_i<12; blk_i++ )); do
+        blk=$(_ext2_le "${ino_hex:$((80 + blk_i*8)):8}")   # i_block[blk_i] @40
+        if [ "$blk" -eq 0 ]; then break; fi
+        hex=$(_ext2_hex $(( blk * EXT2_BS )) $EXT2_BS)
+        if [ ${#hex} -ne $(( EXT2_BS * 2 )) ]; then break; fi
+        off_b=0
+        while [ $off_b -lt $EXT2_BS ]; do
+            rec=$(_ext2_le "${hex:$((off_b*2+8)):4}")      # rec_len @байт 4
+            if [ "$rec" -lt 8 ]; then break; fi
+            ino=$(_ext2_le "${hex:$((off_b*2)):8}")        # inode записи @байт 0
+            nlen=$(( 0x${hex:$((off_b*2+12)):2} ))         # name_len @байт 6
+            if [ "$ino" -ne 0 ] && [ "$nlen" -gt 0 ]; then
+                name=""
+                name_hex=${hex:$((off_b*2+16)):$((nlen*2))}   # имя @байт 8
+                for (( i=0; i<nlen; i++ )); do
+                    name="$name$(printf "\\x${name_hex:$((i*2)):2}")"
+                done
+                if [ "$name" != "." ] && [ "$name" != ".." ]; then
+                    mode=$(_ext2_le "$(_ext2_hex $(_ext2_inode_off "$ino") 2)")   # i_mode
+                    child="$path/$name"
+                    case $(( mode & 61440 )) in                # 61440 = 0xF000 (тип)
+                        16384)                                  # каталог
+                            _ext2_set_perm "$ino" 16877 0 0     # 0x41ED = drwxr-xr-x
+                            _ext2_walk "$ino" "$child"
+                            ;;
+                        32768)                                  # обычный файл
+                            exe=0
+                            if [ "$path" = "/bin" ] || [ "$path" = "/usbin" ] || [ "$path" = "/adrv" ]; then
+                                exe=1
+                            fi
+                            if [ -z "$path" ]; then
+                                for X in $EXT2_ROOT_EXEC; do
+                                    if [ "$name" = "$X" ]; then exe=1; fi
+                                done
+                                case "$name" in
+                                    *.drv) exe=1 ;;
+                                esac
+                            fi
+                            if [ "$exe" -eq 1 ]; then
+                                _ext2_set_perm "$ino" 33261 0 0 # 0x81ED = rwxr-xr-x
+                            else
+                                _ext2_set_perm "$ino" 33188 0 0 # 0x81A4 = rw-r--r--
+                            fi
+                            ;;
+                    esac
+                fi
+            fi
+            off_b=$(( off_b + rec ))
+        done
+    done
+}
+
+ext2_fix_perms() {  # <образ>
+    EXT2_FIXED=0
+    _ext2_open "$1"
+    _ext2_set_perm 2 16877 0 0     # корень образа
+    _ext2_walk 2 ""
+    echo "ext2_fix_perms: обновлено inode: $EXT2_FIXED"
+}
+
 rm -f "$HDD_IMG"
 rm -f "$USB_IMG"
 rm -f tmp_ext2.img
@@ -593,30 +770,14 @@ e2cp bin/sbconfig.elf tmp_ext2.img:/bin/sbconfig.elf
 e2cp bin/modplay.elf tmp_ext2.img:/bin/modplay.elf
 
 
-e2mkdir tmp_ext2.img:/config
-e2mkdir tmp_ext2.img:/config/boot
-e2mkdir tmp_ext2.img:/config/sekhmet
-e2mkdir tmp_ext2.img:/config/img
-e2mkdir tmp_ext2.img:/config/locales
+# ---- Конфигурация и данные: заливаем ВСЁ содержимое filesystem/ рекурсивно ----
+# Файлы и папки добавляются в образ простым копированием в filesystem/ —
+# списки в build.sh для этого больше не нужны.
+ext2_put_tree tmp_ext2.img filesystem
 
-e2cp filesystem/config/boot/boot.cfg tmp_ext2.img:/config/boot/boot.cfg
-e2cp filesystem/config/boot/users.cfg tmp_ext2.img:/config/boot/users.cfg
-e2cp filesystem/config/boot/groups.cfg tmp_ext2.img:/config/boot/groups.cfg
-e2cp filesystem/config/sekhmet/config.cfg tmp_ext2.img:/config/sekhmet/config.cfg
-e2cp filesystem/config/sekhmet/sekhmet.hlp tmp_ext2.img:/config/sekhmet/sekhmet.hlp
-e2cp filesystem/config/img/sekhmet.png tmp_ext2.img:/config/img/sekhmet.png
-e2cp filesystem/config/img/ewall.png tmp_ext2.img:/config/img/ewall.png
-#e2cp filesystem/config/img/ewall.tga tmp_ext2.img:/config/img/ewall.tga
-e2cp filesystem/config/locales/en.cfg tmp_ext2.img:/config/locales/en.cfg
-e2cp filesystem/config/locales/ru.cfg tmp_ext2.img:/config/locales/ru.cfg
-e2mkdir tmp_ext2.img:/config/drivers
-e2cp filesystem/config/drivers/sb16.cfg tmp_ext2.img:/config/drivers/sb16.cfg
-e2cp filesystem/config/drivers/ac97.cfg tmp_ext2.img:/config/drivers/ac97.cfg
-
-e2cp filesystem/demo.mod tmp_ext2.img:/demo.mod
-e2cp filesystem/fx-poly1.mod tmp_ext2.img:/fx-poly1.mod
-e2cp filesystem/track2.mod tmp_ext2.img:/track2.mod
-e2cp filesystem/track3.mod tmp_ext2.img:/track3.mod
+# ---- Права/владельцы для всего содержимого образа ----
+# каталоги и исполняемые файлы -> 0755 root:root, данные -> 0644 root:root
+ext2_fix_perms tmp_ext2.img
 
 # ---- Запись загрузчиков в HDD ----
 dd if=bin/boot_hdd.bin of="$HDD_IMG" conv=notrunc
