@@ -420,7 +420,7 @@ create_fat_image() {
     mmd -i "$IMG" ::/ADRV
     mcopy -i "$IMG" bin/kbd_driver.elf ::/ADRV/KBDPS2.DRV
     mcopy -i "$IMG" bin/vesa_fb.elf ::/ADRV/VESA.DRV
-    mcopy -i "$IMG" bin/geodegx.elf ::/ADRV/GEODEGX.DRV
+    #mcopy -i "$IMG" bin/geodegx.elf ::/ADRV/GEODEGX.DRV
     mcopy -i "$IMG" bin/mouse_driver.elf ::/ADRV/MOUSE.DRV
     #mcopy -i "$IMG" bin/ac97.elf ::/ADRV/AC97.DRV
     #sb16.drv ~23K — на 720K не влезает (как beep/sine), только 1440K;
@@ -500,11 +500,17 @@ create_fat_image output/fat12_1440.img 1440 bin/boot_1440.bin
 sync
 sleep 1
 
-# ---- Создание HDD образа (EXT2 + LBA) ----
-echo -e "${GREEN}Creating HDD image (64M) with EXT2 and LBA...${NC}"
+# ---- Создание HDD образа (EXT2, MBR-разделы + LBA) ----
+# Раскладка образа (всего 128 МБ = 262144 секторов):
+#   LBA 0          — MBR: boot_hdd.bin + таблица разделов (пишет mkmbr)
+#   LBA 1..63      — hddld.bin (stage2)
+#   LBA 64         — первичный раздел 1 (sda1): ext2, корневая ФС
+#   LBA 131072     — extended-раздел (тип 0x0F), внутри EBR
+#   LBA 131104     — логический диск (sda5): ext2, монтируется как /home
+echo -e "${GREEN}Creating HDD image (128M) with EXT2, MBR partitions and LBA...${NC}"
 HDD_IMG="output/hdd_ext2.img"
 rm -f "$HDD_IMG"
-dd if=/dev/zero of="$HDD_IMG" bs=1M count=64 2>/dev/null
+dd if=/dev/zero of="$HDD_IMG" bs=1M count=128 2>/dev/null
 
 
 # ---- Создание HDD образа для USB ----
@@ -701,6 +707,41 @@ ext2_fix_perms() {  # <образ>
     echo "ext2_fix_perms: обновлено inode: $EXT2_FIXED"
 }
 
+# ============================================================================
+# Таблица разделов MBR + EBR
+# ============================================================================
+
+# mbr_put_entry <образ> <смещение-в-байтах> <тип-hex> <start-lba> <count-lba>
+# Печатает и пишет 16-байтовую запись раздела:
+# boot-флаг 00, CHS начала fe ff ff, тип, CHS конца fe ff ff, LBA-старт LE32, количество LE32.
+# CHS-поля при LBA-адресации (которую использует Sefet OS и e2tools)
+# не участвуют, заполняются константой.
+mbr_put_entry() {
+    local img=$1 off=$2 t=$3 s c
+    s=$(printf '%08x' "$4")
+    c=$(printf '%08x' "$5")
+    printf "\\x00\\xfe\\xff\\xff\\x$t\\xfe\\xff\\xff\\x${s:6:2}\\x${s:4:2}\\x${s:2:2}\\x${s:0:2}\\x${c:6:2}\\x${c:4:2}\\x${c:2:2}\\x${c:0:2}" \
+        | dd of="$img" bs=1 seek="$off" conv=notrunc 2>/dev/null
+}
+
+# mkmbr <образ> <root_start> <root_count> <ext_start> <logical_rel> <logical_count>
+# MBR (сектор 0):
+# запись 1 - первичный раздел (корневая ext2),
+# запись 2 - extended-контейнер (0x0F),
+# записи 3/4 - нули;
+# Код загрузчика (байты 0..445) не трогается. Extended покрывает EBR + отступ + логический диск.
+# EBR (первый сектор extended): запись 0 — логический диск со стартом
+# относительно этого EBR, запись 1 пустая (следующих логических дисков нет).
+mkmbr() {
+    local img=$1 ext_start=$4 logical_rel=$5 logical_count=$6
+    mbr_put_entry "$img" 446 83 "$2" "$3"
+    mbr_put_entry "$img" 462 0f "$ext_start" $(( logical_rel + logical_count ))
+    dd if=/dev/zero of="$img" bs=1 seek=478 count=32 conv=notrunc 2>/dev/null
+    printf '\x55\xaa' | dd of="$img" bs=1 seek=510 conv=notrunc 2>/dev/null
+    mbr_put_entry "$img" $(( ext_start * 512 + 446 )) 83 "$logical_rel" "$logical_count"
+    printf '\x55\xaa' | dd of="$img" bs=1 seek=$(( ext_start * 512 + 510 )) conv=notrunc 2>/dev/null
+}
+
 rm -f "$HDD_IMG"
 rm -f "$USB_IMG"
 rm -f tmp_ext2.img
@@ -712,6 +753,14 @@ $MKFS_EXT2 -T small -b 1024 -I 128 -O ^filetype,^dir_index,^ext_attr -F tmp_ext2
 
 #EXT_SIZE=65536
 EXT2_START_LBA=64
+
+# ---- Геометрия разделов HDD-образа ----
+ROOT_PART_START=$EXT2_START_LBA                        # sda1: корневая ext2
+ROOT_PART_SECTORS=131008                               # ~64 МБ
+EXT_START_LBA=131072                                   # extended (0x0F), в нём EBR
+HOME_REL_START=32                                      # отступ EBR до логического диска
+HOME_START_LBA=$(( EXT_START_LBA + HOME_REL_START ))   # sda5: /home
+HOME_PART_SECTORS=131008                               # ~64 МБ
 
 e2cp bin/kernel.bin tmp_ext2.img:/kernel
 e2cp bin/fb_driver.elf tmp_ext2.img:/fb_dr.drv
@@ -732,6 +781,8 @@ e2cp bin/login.elf tmp_ext2.img:/bin/login.elf
 
 e2mkdir tmp_ext2.img:/usbin
 e2mkdir tmp_ext2.img:/bin
+# Точка монтирования второго логического диска (sda5 -> /home):
+e2mkdir tmp_ext2.img:/home
 
 #e2cp bin/hello.bin tmp_ext2.img:/usbin/hello.bin
 e2cp bin/kb_check.bin tmp_ext2.img:/usbin/kb_check.bin
@@ -776,10 +827,27 @@ ext2_put_tree tmp_ext2.img "filesystem/root"
 # каталоги и исполняемые файлы -> 0755 root:root, данные -> 0644 root:root
 ext2_fix_perms tmp_ext2.img
 
+# ---- Домашний раздел (sda5, /home) ----
+# Тот же размер, что и у корневого раздела; конфиг автомонтирования
+# /config/boot/amount.cfg уже лежит в корневой ФС (filesystem/root/)
+rm -f tmp_home.img
+dd if=/dev/zero of=tmp_home.img bs=512 count=$HOME_PART_SECTORS 2>/dev/null
+$MKFS_EXT2 -T small -b 1024 -I 128 -O ^filetype,^dir_index,^ext_attr -F tmp_home.img
+
+# Заливаем содержимое filesystem/home/ рекурсивно и ставим права:
+# каталоги 0755 root:root, файлы (песни и т.д.) 0644 root:root
+ext2_put_tree tmp_home.img "filesystem/home"
+ext2_fix_perms tmp_home.img
+
 # ---- Запись загрузчиков в HDD ----
 dd if=bin/boot_hdd.bin of="$HDD_IMG" conv=notrunc
 dd if=bin/hddld.bin of="$HDD_IMG" bs=512 seek=1 conv=notrunc
+# ---- Таблица разделов MBR + EBR (sda1 = корень, sda5 = /home) ----
+# Пишется поверх загрузчика: mkmbr трогает только байты 446..511 сектора 0
+# и EBR-сектор, код boot_hdd.bin остаётся целым
+mkmbr "$HDD_IMG" $ROOT_PART_START $ROOT_PART_SECTORS $EXT_START_LBA $HOME_REL_START $HOME_PART_SECTORS
 dd if=tmp_ext2.img of="$HDD_IMG" bs=512 seek=$EXT2_START_LBA conv=notrunc
+dd if=tmp_home.img of="$HDD_IMG" bs=512 seek=$HOME_START_LBA conv=notrunc
 
 cp output/hdd_ext2.img output/usbimage.img
 cp output/fat12_1440.img output/fat12_1440_usb.img
@@ -787,7 +855,7 @@ cp output/fat12_1440.img output/fat12_1440_usb.img
 #dd if=/dev/zero of=output/usbimage.img bs=1M count=16
 
 #rm -rf tmp_hdd
-rm tmp_ext2.img
+rm tmp_ext2.img tmp_home.img
 rm -f bin/*.bin
 
 
@@ -799,7 +867,7 @@ echo -e "${GREEN}Все образы собраны в output/${NC}"
 # ---- Запуск QEMU с дискетой или hdd ----
 #qemu-system-i386 -drive file=output/fat12_720.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 #qemu-system-i386 -drive file=output/fat12_1440.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
-qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device AC97,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
+#qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device AC97,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #Sound blaster
 #qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device sb16,audiodev=snd0 -machine pcspk-audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
@@ -825,16 +893,16 @@ qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev cor
 #sudo qemu-system-i386 -device qemu-xhci,id=xhci -drive id=usbdisk,file=/dev/rdisk4,if=none,format=raw -device usb-storage,bus=xhci.0,drive=usbdisk,bootindex=1 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #QEMU with kbd & uhci devs
-#qemu-system-i386 -device piix3-usb-uhci -device usb-kbd -drive id=usbdisk,file=output/usbimage.img,if=none,format=raw -device usb-storage,drive=usbdisk -vga std -m 1536 -debugcon stdio  -global isa-debugcon.iobase=0xe9
+#qemu-system-i386 -device piix3-usb-uhci -device usb-kbd -drive id=usbdisk,file=output/hdd_ext2.img,if=none,format=raw -device usb-storage,drive=usbdisk -vga std -m 1536 -debugcon stdio  -global isa-debugcon.iobase=0xe9
 
 #QEMU 2 storage UHCI
-#qemu-system-i386 -device piix3-usb-uhci -drive id=d1,file=output/usbimage.img,if=none,format=raw -drive id=d2,file=output/fat12_1440_usb.img,if=none,format=raw -device usb-storage,drive=d1 -device usb-storage,drive=d2 -vga std -m 1536 -debugcon stdio -global isa-debugcon.iobase=0xe9
+#qemu-system-i386 -device piix3-usb-uhci -drive id=d1,file=output/hdd_ext2.img,if=none,format=raw -drive id=d2,file=output/fat12_1440_usb.img,if=none,format=raw -device usb-storage,drive=d1 -device usb-storage,drive=d2 -vga std -m 1536 -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #QEMU virtual EHCI hub with flash device & usb-bot
 #sudo qemu-system-i386 -device ich9-usb-ehci1,id=ehci -drive id=usbdisk,file=/dev/rdisk4,if=none,format=raw -device usb-bot,bus=ehci.0,id=bot1 -device scsi-hd,bus=bot1.0,drive=usbdisk,bootindex=1 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #qemu EHCI
-#qemu-system-i386 -M pc -device usb-ehci,id=ehci -drive id=d1,file=output/usbimage.img,if=none,format=raw -device usb-storage,bus=ehci.0,drive=d1 -vga std -m 1536 -debugcon stdio -global isa-debugcon.iobase=0xe9
+qemu-system-i386 -M pc -device usb-ehci,id=ehci -drive id=d1,file=output/hdd_ext2.img,if=none,format=raw -device usb-storage,bus=ehci.0,drive=d1 -vga std -m 1536 -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #file bin/kernel.elf
 #target symbols add bin/kernel.elf
