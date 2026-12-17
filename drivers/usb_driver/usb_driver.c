@@ -299,7 +299,7 @@ static void usb_setup_device_rec(usb_hc_t *hcw, usb_device_desc_t *desc,
                      &slot->sector_count, &slot->sector_size) == 0
             && api_ptr->block && api_ptr->block->register_device)
     {
-        //Имя привязано к MSC-слоту: слоты освобождаются при отключении,
+        //Имя привязано к MSC-слоту: Слоты освобождаются при отключении,
         //поэтому повторная вставка флешки/дискеты переиспользует то же имя,
         //а collisions с ещё живыми устройствами не бывает
         int sidx = (int)(slot - g_msc);
@@ -327,6 +327,12 @@ static void usb_setup_device_rec(usb_hc_t *hcw, usb_device_desc_t *desc,
         {
             slot->block_id = (uint32_t)bid;
             rec_out->block_id = (uint32_t)bid;
+            //Разделы флешки/USB-диска (usb0p1, usb0p5..): Скан MBR/EBR
+            //сразу после регистрации, чтобы automount нашёл их по имени
+            if (api_ptr->block->scan_partitions)
+            {
+                api_ptr->block->scan_partitions((uint32_t)bid);
+            }
         }
         if (msc_slot_out) *msc_slot_out = sidx;
     }
@@ -385,7 +391,8 @@ static void usb_enum_device_at(usb_port_path_t *path, const char *tag, int depth
     }
 }
 
-//Пересмотреть один корневой порт: добавить новое / снять исчезнувшее.
+//Пересмотреть один корневой порт:
+//Добавить новое / снять исчезнувшее.
 //Общая логика для EHCI и UHCI
 static void usb_update_root_port(usb_hc_t *hcw, int hc_idx,
                                  int port, int *added, int *removed)
@@ -412,7 +419,8 @@ static void usb_update_root_port(usb_hc_t *hcw, int hc_idx,
 }
 
 //Ручной hotplug-rescan (SYS_USB_RESCAN -> lsusb -update).
-//Только уже инициализированные контроллеры: их порты пересматриваются по CCS,
+//Только уже инициализированные контроллеры:
+//Их порты пересматриваются по CCS,
 //Новые устройства перечисляются (порт сбрасывается, устройство получает адрес),
 //исчезнувшие — снимаются вместе с block-регистрацией и MSC-слотом.
 //Структуры расписания/HC не переинициализируются: re-init сбросил бы адреса
@@ -533,10 +541,11 @@ int device_usb_start(void)
     usb_scan_pci_controllers();
 
     //--- EHCI: HS-устройства — первыми ---
-    //Порядок важен на реальном железе: EHCI-порт в это время владеет
-    //шиной, и никакой фоновый трафик UHCI-companion (его фантомные
-    //LS-устройства на общих портах) не может вмешаться в перечисление и
-    //инициализацию MSC. UHCI-устройства (внутренние LS/FS) опрашиваются после
+    //Порядок важен на реальном железе:
+    //EHCI-порт в это время владеет шиной, и никакой фоновый трафик UHCI-companion
+    //(его фантомные LS-устройства на общих портах) не может вмешаться в перечисление и
+    //инициализацию MSC.
+    //UHCI-устройства (внутренние LS/FS) опрашиваются после
     int ehci_count = ehci_probe_all();
     //api_ptr->load_screen_add_string("EHCI found %d controller(s)", ehci_count);
     for (int eci = 0; eci < ehci_count; eci++)
@@ -591,7 +600,7 @@ int device_usb_start(void)
     //и после старта, и после каждого rescan
     usb_rebuild_registry();
 
-    //Статус старта для device_usb_update: разрешён rescan только если
+    //Статус старта для device_usb_update: Разрешён rescan только если
     //хоть один контроллер реально проинициализировался
     for (int i = 0; i < 4; i++) if (g_ehci_inited[i]) g_usb_started = 1;
     for (int i = 0; i < UHCI_MAX_CONTROLLERS; i++) if (g_uhci_inited[i]) g_usb_started = 1;

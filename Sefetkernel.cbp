@@ -154,21 +154,21 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="f12ld.asm" />
-		<Unit filename="filesystem/config/boot/boot.cfg" />
-		<Unit filename="filesystem/config/boot/groups.cfg" />
-		<Unit filename="filesystem/config/boot/users.cfg" />
-		<Unit filename="filesystem/config/drivers/ac97.cfg" />
-		<Unit filename="filesystem/config/drivers/sb16.cfg" />
-		<Unit filename="filesystem/config/img/ewall-min.png" />
-		<Unit filename="filesystem/config/img/ewall.png" />
-		<Unit filename="filesystem/config/img/ewall.tga" />
-		<Unit filename="filesystem/config/img/sekhmet.png" />
-		<Unit filename="filesystem/config/img/sekhmet.tga" />
-		<Unit filename="filesystem/config/locales/en.cfg" />
-		<Unit filename="filesystem/config/locales/ru.cfg" />
-		<Unit filename="filesystem/config/sekhmet/config.cfg" />
-		<Unit filename="filesystem/config/sekhmet/sekhmet.hlp" />
-		<Unit filename="filesystem/demo.mod" />
+		<Unit filename="filesystem/root/config/boot/amount.cfg" />
+		<Unit filename="filesystem/root/config/boot/boot.cfg" />
+		<Unit filename="filesystem/root/config/boot/groups.cfg" />
+		<Unit filename="filesystem/root/config/boot/users.cfg" />
+		<Unit filename="filesystem/root/config/drivers/ac97.cfg" />
+		<Unit filename="filesystem/root/config/drivers/sb16.cfg" />
+		<Unit filename="filesystem/root/config/img/ewall-min.png" />
+		<Unit filename="filesystem/root/config/img/ewall.png" />
+		<Unit filename="filesystem/root/config/img/ewall.tga" />
+		<Unit filename="filesystem/root/config/img/sekhmet.png" />
+		<Unit filename="filesystem/root/config/img/sekhmet.tga" />
+		<Unit filename="filesystem/root/config/locales/en.cfg" />
+		<Unit filename="filesystem/root/config/locales/ru.cfg" />
+		<Unit filename="filesystem/root/config/sekhmet/config.cfg" />
+		<Unit filename="filesystem/root/config/sekhmet/sekhmet.hlp" />
 		<Unit filename="font.c">
 			<Option compilerVar="CC" />
 		</Unit>

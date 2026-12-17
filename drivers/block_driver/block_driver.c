@@ -30,6 +30,51 @@ int devices_count = 0;
 ata_priv_t ata_privs[MAX_BLOCK_DEVICES];
 ata_priv_t *ata_privs_ptr;
 
+part_priv_t part_privs[MAX_BLOCK_DEVICES];
+part_priv_t *part_privs_ptr;
+
+//LE32 из буфера записи раздела MBR/EBR
+static uint32_t part_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+//Устройство начинается с "fd" — дискета (fd0/fd1) или USB-дискета (fduN);
+//определение ниже, в блоке реестра
+static bool block_dev_is_floppy(const block_dev_entry_t *e);
+
+//Публичная регистрация устройства (используется и USB-стеком);
+//определение ниже, в блоке реестра
+int block_register_device(const char *name, uint32_t sector_count, uint32_t flags,
+                          int (*read_fn)(void*, uint64_t, uint32_t, void*),
+                          int (*write_fn)(void*, uint64_t, uint32_t, const void*),
+                          void *priv);
+
+//Обёртки чтения/записи раздела: адреса внутри раздела переводятся
+//в адреса на диске-родителе прибавлением partition_offset.
+//Выход за границы раздела — ошибка (ФС не должна читать чужие секторы)
+
+int part_read_wrap(void *priv, uint64_t lba, uint32_t count, void *buf)
+{
+    part_priv_t *p = (part_priv_t*)priv;
+    if (p->parent_id >= (uint32_t)devices_count) return FS_IO_ERROR;
+    block_dev_entry_t *par = &devices_ptr[p->parent_id];
+    if (!par->used || !par->read_fn) return FS_IO_ERROR;
+    if (lba + count > p->sectors) return FS_IO_ERROR;
+    return par->read_fn(par->priv, p->offset + lba, count, buf);
+}
+
+int part_write_wrap(void *priv, uint64_t lba, uint32_t count, const void *buf)
+{
+    part_priv_t *p = (part_priv_t*)priv;
+    if (p->parent_id >= (uint32_t)devices_count) return FS_IO_ERROR;
+    block_dev_entry_t *par = &devices_ptr[p->parent_id];
+    if (!par->used || !par->write_fn) return FS_IO_ERROR;
+    if (lba + count > p->sectors) return FS_IO_ERROR;
+    return par->write_fn(par->priv, p->offset + lba, count, buf);
+}
+
 block_driver_api_t api;
 block_driver_api_t *api_ptr;
 description_driver_api_t descr_api;
@@ -243,6 +288,8 @@ int register_device(const char *name, uint32_t sector_count,
 
     block_dev_entry_t *e = &devices_ptr[idx];
     memset(e, 0, sizeof(*e));
+    e->parent_id        = PARENT_NONE;
+    e->partition_offset = 0;
 
     int i = 0;
     while (name[i] && i < 15)
@@ -294,7 +341,7 @@ void ata_probe(uint16_t base, uint8_t slave)
 
 
 
-//  -----  внешние функции  -----
+//  -----  Внешние функции  -----
 
 int block_read_impl(uint32_t id, uint64_t lba, uint32_t count, void *buf)
 {
@@ -334,8 +381,8 @@ int block_get_info(uint32_t id, block_info_t *out)
     out->sector_size     = SECTOR_SIZE;
     out->sector_count    = devices_ptr[id].sector_count;
     out->flags           = devices_ptr[id].flags;
-    out->parent_id       = PARENT_NONE;
-    out->partition_offset= 0;
+    out->parent_id       = devices_ptr[id].parent_id;
+    out->partition_offset= devices_ptr[id].partition_offset;
     return FS_OK;
 }
 
@@ -373,16 +420,153 @@ int block_find_by_name(const char *name, uint32_t *out_id)
 
 static int block_get_partition(uint32_t disk_id, uint32_t part_num, uint32_t *out_id)
 {
-    (void)disk_id;
-    (void)part_num;
-    (void)out_id;
-    return FS_NOT_SUPPORTED;
+    if (!out_id) return FS_IO_ERROR;
+    if (disk_id >= (uint32_t)devices_count || !devices_ptr[disk_id].used) return FS_NOT_FOUND;
+    //part_num — 1-й, 2-й... дочерний раздел диска (в порядке регистрации)
+    uint32_t seen = 0;
+    for (int i = 0; i < devices_count; i++)
+    {
+        if (!devices_ptr[i].used) continue;
+        if (devices_ptr[i].parent_id != disk_id) continue;
+        seen++;
+        if (seen == part_num)
+        {
+            *out_id = (uint32_t)i;
+            return FS_OK;
+        }
+    }
+    return FS_NOT_FOUND;
 }
 
+//Регистрация раздела как дочернего блочного устройства.
+//Имя: "sda" -> "sda1"/"sda5"; имена с цифрой на конце ("usb0") -> "usb0p1".
+//Логические диски нумеруются с 5 (DOS-традиция, как в Linux)
+static int block_register_partition(uint32_t disk_id, uint32_t num,
+                                    uint64_t start_lba, uint32_t count)
+{
+    if (disk_id >= (uint32_t)devices_count || !devices_ptr[disk_id].used) return FS_NOT_FOUND;
+    if (num < 1 || num > 31) return FS_IO_ERROR;
+    if (devices_count >= MAX_BLOCK_DEVICES) return FS_TOO_MANY;
+    if (count == 0) return FS_IO_ERROR;
+    //Границы раздела не должны выходить за диск
+    if (start_lba + count > devices_ptr[disk_id].sector_count) return FS_IO_ERROR;
+
+    //Имя "sda"+num / "usb0p"+num
+    const char *pn = devices_ptr[disk_id].name;
+    uint32_t plen = 0;
+    while (pn[plen] && plen < 15) plen++;
+    bool parent_ends_digit = (plen > 0 && pn[plen - 1] >= '0' && pn[plen - 1] <= '9');
+
+    char name[16];
+    uint32_t nl = 0;
+    for (uint32_t i = 0; i < plen && nl < 14; i++) name[nl++] = pn[i];
+    if (parent_ends_digit && nl < 14) name[nl++] = 'p';
+    //номер раздела максимум 2 цифры (num <= 31)
+    if (num >= 10 && nl < 14) name[nl++] = (char)('0' + (num / 10) % 10);
+    if (nl < 14) name[nl++] = (char)('0' + num % 10);
+    name[nl] = '\0';
+
+    //Повторный скан: раздел с таким именем уже зарегистрирован — пропустить
+    for (int i = 0; i < devices_count; i++)
+    {
+        if (devices_ptr[i].used && strcmp(devices_ptr[i].name, name) == 0) return FS_OK;
+    }
+
+    //Свободный слот частных данных раздела
+    int ps = -1;
+    for (int i = 0; i < MAX_BLOCK_DEVICES; i++)
+    {
+        if (!part_privs_ptr[i].sectors) { ps = i; break; }
+    }
+    if (ps == -1) return FS_TOO_MANY;
+    part_privs_ptr[ps].parent_id = disk_id;
+    part_privs_ptr[ps].offset    = start_lba;
+    part_privs_ptr[ps].sectors   = count;
+
+    uint32_t flags = BLK_PARTITION;
+    if (devices_ptr[disk_id].flags & BLK_READONLY) flags |= BLK_READONLY;
+
+    int idx = block_register_device(name, count, flags,
+                                    part_read_wrap, part_write_wrap,
+                                    &part_privs_ptr[ps]);
+    if (idx >= 0)
+    {
+        devices_ptr[idx].parent_id        = disk_id;
+        devices_ptr[idx].partition_offset = start_lba;
+    }
+    return idx;
+}
+
+//Скан MBR:
+//Первичные разделы + цепочка EBR (логические диски в extended).
+//Диск без таблицы разделов (сигнатура 55AA отсутствует) — не ошибка:
+//корневая ФС обычно лежит на "голом" диске со смещением, её находит ext2-скан.
+//Дискеты не сканируются: у FAT12-загрузочного сектора та же сигнатура 55AA,
+//а байты 446+ — код загрузчика, парсить их как записи разделов нельзя
 int block_scan_partitions(uint32_t disk_id)
 {
-    (void)disk_id;
-    return FS_NOT_SUPPORTED;
+    if (disk_id >= (uint32_t)devices_count || !devices_ptr[disk_id].used) return FS_NOT_FOUND;
+    block_dev_entry_t *d = &devices_ptr[disk_id];
+    if (!d->read_fn) return FS_IO_ERROR;
+    if (d->flags & BLK_PARTITION) return FS_OK;   //разделы не сканируем
+    if (block_dev_is_floppy(d)) return FS_OK;    //fd0/fd1/fdu0 — цельные устройства
+
+    uint8_t sec[SECTOR_SIZE];
+    if (d->read_fn(d->priv, 0, 1, sec) != FS_OK) return FS_IO_ERROR;
+    if (sec[510] != 0x55 || sec[511] != 0xAA) return FS_OK;   //таблицы нет
+
+    uint64_t ext_start = 0;
+    bool has_ext = false;
+    for (int i = 0; i < 4; i++)
+    {
+        const uint8_t *e = sec + 446 + i * 16;
+        uint8_t  type  = e[4];
+        uint32_t start = part_le32(e + 8);
+        uint32_t count = part_le32(e + 12);
+        if (type == 0x00 || count == 0) continue;
+        if (type == 0x05 || type == 0x0F || type == 0x85)
+        {
+            //extended-контейнер: Логические диски ищем в цепочке EBR
+            ext_start = start;
+            has_ext = true;
+            continue;
+        }
+        block_register_partition(disk_id, (uint32_t)(i + 1), start, count);
+    }
+
+    if (!has_ext) return FS_OK;
+
+    //Цепочка EBR:
+    //запись 0 — логический диск (старт относительно этого EBR),
+    //запись 1 — следующий EBR (старт относительно начала extended)
+    uint64_t ebr_lba = ext_start;
+    uint32_t logical = 5;
+    for (int chain = 0; chain < 32 && logical <= 31; chain++)
+    {
+        if (d->read_fn(d->priv, ebr_lba, 1, sec) != FS_OK) break;
+        if (sec[510] != 0x55 || sec[511] != 0xAA) break;
+
+        const uint8_t *e0 = sec + 446;
+        const uint8_t *e1 = sec + 446 + 16;
+        uint8_t  t0 = e0[4];
+        uint32_t s0 = part_le32(e0 + 8);
+        uint32_t c0 = part_le32(e0 + 12);
+        if (t0 != 0x00 && c0 != 0 && t0 != 0x05 && t0 != 0x0F && t0 != 0x85)
+        {
+            block_register_partition(disk_id, logical, ebr_lba + s0, c0);
+            logical++;
+        }
+
+        uint8_t  t1 = e1[4];
+        uint32_t s1 = part_le32(e1 + 8);
+        uint32_t c1 = part_le32(e1 + 12);
+        if ((t1 == 0x05 || t1 == 0x0F || t1 == 0x85) && c1 != 0)
+        {
+            ebr_lba = ext_start + s1;
+        }
+        else break;
+    }
+    return FS_OK;
 }
 
 //Устройство начинается с "fd" — физическая дискета (fd0/fd1) или USB-дискета (fduN)
@@ -396,7 +580,8 @@ int block_resolve_boot_drive(uint32_t bios_drive, uint32_t *out_id)
     floppy_ensure_init();
     if (!out_id) return FS_IO_ERROR;
 
-    //Дискеты: BIOS 0x00 (A:), 0x01 (B:).
+    //Дискеты:
+    //BIOS 0x00 (A:), 0x01 (B:).
     //Приоритет — физический FDC-привод (fd0/fd1), затем USB-дискета (fduN):
     //BIOS int13 0x00 по традиции — привод на контроллере FDC.
     //Если ни того, ни другого нет — FS_NOT_FOUND, vfs переберёт устройства сам
@@ -419,15 +604,17 @@ int block_resolve_boot_drive(uint32_t bios_drive, uint32_t *out_id)
         return FS_NOT_FOUND;
     }
 
-    //Жёсткие диски/флешки: BIOS 0x80+N — N-е устройство НЕ-дискета.
-    //Без этой поправки регистрация fd0 сдвинула бы ATA/USB-индексы:
-    //Загрузка с флешки на машине с дискетой указывала бы на fd0
+    //Жёсткие диски/флешки:
+    //BIOS 0x80+N — N-е устройство не-дискета.
+    //Разделы (BLK_PARTITION) дисками не считаются — иначе они сдвигали бы
+    //номер BIOS-диска (sda1/sda5 перехватили бы boot 0x81 у sdb)
     int nth = 0;
     int first_non_floppy = -1;
     for (int i = 0; i < devices_count; i++)
     {
         block_dev_entry_t *e = &devices_ptr[i];
         if (!e->used || block_dev_is_floppy(e)) continue;
+        if (e->flags & BLK_PARTITION) continue;
         if (first_non_floppy < 0) first_non_floppy = i;
         if (nth == (int)(bios_drive - 0x80))
         {
@@ -438,7 +625,8 @@ int block_resolve_boot_drive(uint32_t bios_drive, uint32_t *out_id)
     }
 
     //BIOS-порядок разошёлся с порядком реестра (типично при boot с USB, когда ATA-дисков меньше,
-    //чем BIOS-дисков): возвращаем первое не-дискетное устройство — vfs всё равно валидирует ФС при mount
+    //чем BIOS-дисков):
+    //Возвращаем первое не-дискетное устройство — vfs всё равно валидирует ФС при mount
     if (first_non_floppy >= 0)
     {
         *out_id = (uint32_t)first_non_floppy;
@@ -460,6 +648,8 @@ int block_register_device(const char *name, uint32_t sector_count, uint32_t flag
     int idx = devices_count;
     block_dev_entry_t *e = &devices_ptr[idx];
     memset(e, 0, sizeof(*e));
+    e->parent_id        = PARENT_NONE;
+    e->partition_offset = 0;
 
     int i = 0;
     while (name[i] && i < 15)
@@ -503,6 +693,16 @@ void block_init(struct boot_info *boot)
     ata_probe(0x170, 0); //secondary master
     ata_probe(0x170, 1); //secondary slave
 
+    //Разделы найденных ATA-дисков: sda1.. (первичные) и sda5.. (логические в extended).
+    //Диск без MBR остаётся цельным устройством — так монтируется корневая ФС.
+    //Дискеты регистрируются лениво и скан не проходят.
+    //Граница фиксируется до скана: разделы регистрируются в реестр в процессе
+    int n_scan = devices_count;
+    for (int i = 0; i < n_scan; i++)
+    {
+        block_scan_partitions((uint32_t)i);
+    }
+
     //Блочное устройство "Дискета" (fd0/fd1) регистрируется лениво —
     //floppy_ensure_init() из внешних API-методов:
     //driver_main выполняется до пришивки ядром floppy_irq_fired_ptr/schedule_lock_ptr.
@@ -523,6 +723,7 @@ void driver_main(struct boot_info *boot)
 
     devices_ptr = devices;
     ata_privs_ptr = ata_privs;
+    part_privs_ptr = part_privs;
 
     block_init(boot);
 

@@ -633,3 +633,126 @@ int load_additional_drivers(cfg_file_t *cfg)
     return res;
 }
 
+// ==== Автомонтирование не-корневых файловых систем ====
+//Вызывается из kernel_init_thread после загрузки всех драйверов, когда VFS уже работает.
+//Конфиг — /config/boot/amount.cfg (в дискетных образах файла нет, поэтому там
+//автомонтирование не выполняется):
+//
+//  {mount_N}
+//  device=sda5     блочное устройство (раздел диска или отдельный диск)
+//  path=/home      точка монтирования в общей ФС
+//  fs=ext2         имя ФС-драйвера (fs_name); пусто — корневая ФС
+//
+//Разделы регистрируются блок-драйвером при скане MBR/EBR (block_driver.c),
+//поэтому в device можно указывать и целые диски (sda, usb0), и разделы.
+void automount_filesystems(void)
+{
+    cfg_file_t *cfg = cfg_open("/config/boot/amount.cfg", FS_OPEN_READ, true);
+    if (!cfg)
+    {
+        //Нет конфига (например, дискета) — монтировать нечего
+        com_puts("[AUTOMNT] no /config/boot/amount.cfg - skip\n");
+        return;
+    }
+
+    char section[32], device[64], path[128], fsname[32], num_buf[16];
+
+    for (int n = 1; n <= 16; n++)
+    {
+        strcpy(section, "mount_");
+        itoa(n, num_buf, 10);
+        strcat(section, num_buf);
+
+        cfg_read_string(cfg, section, "device", "", device, sizeof(device));
+        if (device[0] == '\0') continue;   //секции нет/пуста — идём дальше
+        cfg_read_string(cfg, section, "path", "", path, sizeof(path));
+        cfg_read_string(cfg, section, "fs", "", fsname, sizeof(fsname));
+
+        if (path[0] != '/')
+        {
+            load_screen_add_string("Automount %s: bad path", section);
+            continue;
+        }
+
+        //ФС-драйвер: По имени среди зарегистрированных, пусто — корневая ФС.
+        //Драйвер без fs_name опознаём по типу из реестра (ext2/fat12)
+        fs_driver_api_t *fapi = NULL;
+        if (fsname[0] == '\0')
+        {
+            fapi = main_filesystem_fs_api;
+        }
+        else
+        {
+            uint32_t want_type = 0;
+            if (strcmp(fsname, "ext2") == 0) want_type = FS_EXT2;
+            else if (strcmp(fsname, "fat12") == 0) want_type = FS_FAT12;
+            for (int i = 0; i < FILESYSTEMS_API_MAX; i++)
+            {
+                if (!fs_apis[i].api) continue;
+                if (fs_apis[i].api->fs_name &&
+                    strcmp(fs_apis[i].api->fs_name, fsname) == 0)
+                {
+                    fapi = fs_apis[i].api;
+                    break;
+                }
+                if (want_type != 0 && fs_apis[i].type == want_type)
+                {
+                    fapi = fs_apis[i].api;
+                    break;
+                }
+            }
+        }
+        if (!fapi)
+        {
+            load_screen_add_string("Automount %s: fs %s not found", section, fsname);
+            com_puts("[AUTOMNT] ");
+            com_puts(section);
+            com_puts(": fs ");
+            com_puts(fsname);
+            com_puts(" not found\n");
+            continue;
+        }
+
+        //Блочное устройство по имени (sda5, usb0p1, sdb...)
+        if (!blockdevice_driver || !blockdevice_driver->enabled ||
+            !blockdevice_driver->find_by_name)
+        {
+            load_screen_add_string("Automount: block layer disabled");
+            break;
+        }
+        uint32_t dev_id = 0;
+        if (blockdevice_driver->find_by_name(device, &dev_id) != FS_OK)
+        {
+            load_screen_add_string("Automount %s: no device %s", section, device);
+            com_puts("[AUTOMNT] ");
+            com_puts(section);
+            com_puts(": no device ");
+            com_puts(device);
+            com_puts("\n");
+            continue;
+        }
+
+        int r = vfs_mount(path, fapi, dev_id);
+        if (r == VFS_STATUS_OK)
+        {
+            load_screen_add_string("Mounted %s on %s (%s)", device, path,
+                                   fapi->fs_name ? fapi->fs_name : fsname);
+            com_puts("[AUTOMNT] ");
+            com_puts(path);
+            com_puts(" <- ");
+            com_puts(device);
+            com_puts("\n");
+        }
+        else
+        {
+            load_screen_add_string("Automount %s: error %d", path, r);
+            com_puts("[AUTOMNT] ");
+            com_puts(path);
+            com_puts(" error ");
+            com_puthex((uint32_t)r);
+            com_puts("\n");
+        }
+    }
+    cfg_close(cfg);
+}
+

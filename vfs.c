@@ -369,9 +369,10 @@ int vfs_open(const char *path, uint32_t flags)
     memset(local_rel_path, 0, VFS_PATH_MAX);
     vfs_get_relative_path_safe(path, match_len, local_rel_path);
 
-    //Unix DAC: права проверяются при ОТКРЫТИИ (семантика Unix): чтение открытого
-    //дескриптора дальше не перепроверяется. Запись существующего файла — write-бит
-    //файла; создание нового — write-бит родительского каталога
+    //Unix DAC: Права проверяются при открытии:
+    //Чтение открытого дескриптора дальше не перепроверяется.
+    //Запись существующего файла — write-бит файла;
+    //Создание нового - write-бит родительского каталога
     if (vfs_perm_active(mnt))
     {
         int pr;
@@ -533,7 +534,7 @@ int vfs_unlink(const char *path)
     vfs_mount_t *mnt = &vfs_mount_table[slot];
     const char *relative_path = vfs_get_relative_path(path, match_len);
 
-    //Unix DAC: удаление определяется правами РОДИТЕЛЬСКОГО каталога, а не файла
+    //Unix DAC: Удаление определяется правами родительского каталога
     if (vfs_perm_active(mnt))
     {
         int pr = vfs_check_parent_perm(mnt, relative_path, VFS_PERM_WRITE);
@@ -561,7 +562,7 @@ int vfs_rename(const char *oldpath, const char *newpath)
     vfs_get_relative_path_safe(oldpath, old_ml, old_rel);
     vfs_get_relative_path_safe(newpath, new_ml, new_rel);
 
-    //Unix DAC: переименование — write-бит родительских каталогов источника и приёмника
+    //Unix DAC: Переименование — write-бит родительских каталогов источника и приёмника
     if (vfs_perm_active(mnt))
     {
         int pr = vfs_check_parent_perm(mnt, old_rel, VFS_PERM_WRITE);
@@ -696,7 +697,7 @@ int vfs_init_system(void)
     if(!fs_apis[fs_ind].api) return VFS_STATUS_INVALID_HANDLE;
     main_filesystem_fs_api = fs_apis[fs_ind].api;
 
-    //монтируем корневую фс
+    //Монтируем корневую фс
     block_info_t bi;
     memset(&bi, 0, sizeof(bi));
     bool mounted = false;
@@ -723,7 +724,7 @@ int vfs_init_system(void)
             }
         }
 
-        //перебрать все устройства.
+        //Перебрать все устройства.
         //mount получает реальный id устройства bi.id
         //enum_devices пропускает дырки от unregister_device (USB-hotplug),
         //после них индекс != id
@@ -731,6 +732,8 @@ int vfs_init_system(void)
         {
             if (blockdevice_driver->enum_devices(i, &bi) != FS_OK) break;
             if (bi.id == boot_id) continue;
+            //Разделы не претендуют на корень: корень монтируется с целого диска
+            if (bi.flags & BLK_PARTITION) continue;
 
             res = vfs_mount("/", main_filesystem_fs_api, bi.id);
             if (res == VFS_STATUS_OK)

@@ -476,13 +476,13 @@ create_fat_image() {
     mmd -i "$IMG" ::/CONFIG/LOCALES
     mmd -i "$IMG" ::/CONFIG/DRIVERS
 
-    mcopy -i "$IMG" filesystem/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
-    mcopy -i "$IMG" filesystem/config/sekhmet/config.cfg ::/CONFIG/SEKHMET/CONFIG.CFG
-    mcopy -i "$IMG" filesystem/config/sekhmet/sekhmet.hlp ::/CONFIG/SEKHMET/SEKHMET.HLP
-    mcopy -i "$IMG" filesystem/config/locales/en.cfg ::/CONFIG/LOCALES/EN.CFG
-    mcopy -i "$IMG" filesystem/config/locales/ru.cfg ::/CONFIG/LOCALES/RU.CFG
-    #mcopy -i "$IMG" filesystem/config/drivers/sb16.cfg ::/CONFIG/DRIVERS/SB16.CFG
-    #mcopy -i "$IMG" filesystem/config/img/sekhmet.tga ::/CONFIG/IMG/SEKHMET.TGA
+    mcopy -i "$IMG" filesystem/root/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
+    mcopy -i "$IMG" filesystem/root/config/sekhmet/config.cfg ::/CONFIG/SEKHMET/CONFIG.CFG
+    mcopy -i "$IMG" filesystem/root/config/sekhmet/sekhmet.hlp ::/CONFIG/SEKHMET/SEKHMET.HLP
+    mcopy -i "$IMG" filesystem/root/config/locales/en.cfg ::/CONFIG/LOCALES/EN.CFG
+    mcopy -i "$IMG" filesystem/root/config/locales/ru.cfg ::/CONFIG/LOCALES/RU.CFG
+    #mcopy -i "$IMG" filesystem/root/config/drivers/sb16.cfg ::/CONFIG/DRIVERS/SB16.CFG
+    #mcopy -i "$IMG" filesystem/root/config/img/sekhmet.tga ::/CONFIG/IMG/SEKHMET.TGA
 
 
     # ---- Перезаписываем загрузочный сектор ----
@@ -529,7 +529,7 @@ if ! command -v e2cp &> /dev/null; then
 fi
 
 # ============================================================================
-# Рекурсивное копирование filesystem/ и установка прав
+# Рекурсивное копирование filesystem/root/ и установка прав
 # ============================================================================
 
 # ext2_put_tree <образ> <исходная-директория>
@@ -558,7 +558,7 @@ ext2_put_tree() {
 #   каталоги                                -> 0755 root:root
 #   /kernel, *.drv в корне и всё в /bin /usbin /adrv -> 0755 root:root
 #   остальные файлы (config, музыка и т.д.) -> 0644 root:root
-# Новые файлы, добавленные в filesystem/ или в /bin, классифицируются
+# Новые файлы, добавленные в filesystem/root/ или в /bin, классифицируются
 # автоматически
 
 EXT2_ROOT_EXEC="kernel"   # исполняемые файлы, лежащие прямо в корне образа
@@ -769,8 +769,8 @@ e2cp bin/modplay.elf tmp_ext2.img:/bin/modplay.elf
 
 
 # ---- Заливаем всё содержимое filesystem/ рекурсивно ----
-# Файлы и папки добавляются в образ копированием в filesystem/
-ext2_put_tree tmp_ext2.img filesystem
+# Файлы и папки добавляются в образ копированием в filesystem/root/
+ext2_put_tree tmp_ext2.img "filesystem/root"
 
 # ---- Права/владельцы для всего содержимого образа ----
 # каталоги и исполняемые файлы -> 0755 root:root, данные -> 0644 root:root
@@ -783,7 +783,7 @@ dd if=tmp_ext2.img of="$HDD_IMG" bs=512 seek=$EXT2_START_LBA conv=notrunc
 
 cp output/hdd_ext2.img output/usbimage.img
 cp output/fat12_1440.img output/fat12_1440_usb.img
-#mcopy -o -i output/fat12_1440_usb.img filesystem/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
+#mcopy -o -i output/fat12_1440_usb.img filesystem/root/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
 #dd if=/dev/zero of=output/usbimage.img bs=1M count=16
 
 #rm -rf tmp_hdd

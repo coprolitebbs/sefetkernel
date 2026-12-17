@@ -2005,6 +2005,8 @@ void driver_main(struct boot_info *boot)
 
     api_ptr->mount = ext2_mount;
     api_ptr->unmount = ext2_unmount;
+    //Имя ФС для реестра драйверов (drv_user) и автомонтирования (amount.cfg)
+    api_ptr->fs_name = "ext2";
     api_ptr->get_volume = ext2_get_volume;
     api_ptr->lookup = ext2_lookup;
     api_ptr->open = ext2_open;

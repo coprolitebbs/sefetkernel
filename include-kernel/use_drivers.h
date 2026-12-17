@@ -67,4 +67,9 @@ void drivers_init(void);
 
 int load_additional_drivers(cfg_file_t *cfg);
 
+//Автомонтирование не-корневых ФС по /config/boot/amount.cfg.
+//Вызывается после загрузки всех драйверов, когда VFS уже работает
+//(/config/boot/amount.cfg есть только в HDD/USB-образах, в дискетных — нет)
+void automount_filesystems(void);
+
 #endif

@@ -1451,6 +1451,13 @@ void kernel_init_thread(void)
         cfg_read_string(cfg, "main", "login", "", kernel_login, sizeof(kernel_login));
         cfg_read_string(cfg, "main", "shell", "", kernel_shell, sizeof(kernel_shell));
         cfg_close(cfg);
+
+        //Автомонтирование не-корневых ФС (/config/boot/amount.cfg):
+        //Все драйверы загружены (включая block-скан разделов), VFS работает,
+        //гейт логина ещё не начался.
+        //В дискетных образах конфига нет - automount_filesystems просто вернётся
+        automount_filesystems();
+
         //Если всё загрузилось, переключим драйвер файловой системы на работу с блочным драйвером
         if (main_filesystem_fs_api->block_device_driver_enabled)
         {

@@ -31,13 +31,23 @@ typedef struct
 {
     char name[16];
     uint32_t sector_count;
-    uint32_t flags;
+    uint32_t flags;             //BLK_REMOVABLE | BLK_READONLY | BLK_PARTITION
     bool used;
+    uint32_t parent_id;         //для раздела = id диска-родителя; для диска = PARENT_NONE
+    uint64_t partition_offset;  //для раздела = LBA начала раздела; для диска = 0
     //Внешние функции, передаются из API других драйверов
     int (*read_fn)(void *priv, uint64_t lba, uint32_t count, void *buf);
     int (*write_fn)(void *priv, uint64_t lba, uint32_t count, const void *buf);
     void *priv;
 } block_dev_entry_t;
+
+//Частные данные раздела: Чтение/запись идут через диск-родитель со смещением
+typedef struct
+{
+    uint32_t parent_id;   //id родительского диска
+    uint64_t offset;      //LBA начала раздела на диске
+    uint64_t sectors;     //размер раздела в секторах (контроль границ)
+} part_priv_t;
 
 
 typedef struct
