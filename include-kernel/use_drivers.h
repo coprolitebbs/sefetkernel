@@ -26,7 +26,7 @@
 #include "vmm.h"
 #include "config.h"
 
-#define FILESYSTEMS_API_MAX 2
+#define FILESYSTEMS_API_MAX 5
 
 #define DRV_STATUS_OK             0
 #define DRV_STATUS_VFS_ERROR     -1

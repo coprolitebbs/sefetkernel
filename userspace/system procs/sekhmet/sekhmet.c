@@ -51,6 +51,11 @@ char startup_paths[MAX_ENV_PATHS][MAX_PATH_LEN];
 int startup_paths_count = 0;
 char greeting[128], greeting2[150], appname[32], prompt_format[128], help_path[128], help_notfound[64];
 char f_execute_mess[64], wallp_load[32], f_cd_mess[64], exit_mess[64], awake_mess[20], awake_failed_mess[64];
+//Имя текущего пользователя терминала.
+//Заполняется командой chuser
+//(начальный вход делает login — shell имени не знает, поэтому до chuser
+//$user в промпте рендерится как пусто).
+char cur_user[32] = "";
 
 uint32_t cursor_char = '_';
 
@@ -616,6 +621,12 @@ static void build_prompt(char *out, int max_len, const char *cwd)
             }
             p += 4;
         }
+        else if (p[0] == '$' && strncmp(p, "$user", 5) == 0)
+        {
+            for (int i = 0; cur_user[i] && oi < max_len - 1; i++)
+                out[oi++] = cur_user[i];
+            p += 5;
+        }
         else
         {
             out[oi++] = *p++;
@@ -732,7 +743,7 @@ static bool is_valid_executable(const char *path)
 
     if (n < 4) return false;
 
-    //ELF (используется большинством ваших программ)
+    //ELF
     if (magic[0] == 0x7F && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F')
         return true;
 
@@ -851,8 +862,7 @@ void sekhmet_read_line(char *buffer, int max_len)
     u_get_console_pos(&qc, &qr);
     //Ядро переносит строку лениво:
     //После печати последней колонки курсор стоит за строкой (col == line_cols), а не на новой строке. Нормализуем якорь:
-    //промпт обязан печататься с начала свежей строки, иначе CUP клампится на
-    //последнюю колонку, а расчет ячеек уезжает на строку ниже
+    //промпт обязан печататься с начала свежей строки
     if (line_cols > 0 && qc >= line_cols)
     {
         qc = 0;
@@ -863,7 +873,7 @@ void sekhmet_read_line(char *buffer, int max_len)
     line_prompt_v = 0;
     line_last_end_off = 0;
 
-    //Глиф курсора из config.cfg — мигает им ядро, а не Сехмет
+    //Глиф курсора из config.cfg - мигает им ядро
     u_tty_line_edit(2, cursor_char, 0);
 
     redraw_line_with_cursor(buffer, pos, curr_idx, 0, true);
@@ -872,7 +882,8 @@ void sekhmet_read_line(char *buffer, int max_len)
     {
         if (!u_kbhit())
         {
-            //Ждем клавиши. Никаких перерисовок по таймеру — мигание курсора делает ядро, строка не трогается
+            //Ждем клавиши.
+            //Никаких перерисовок по таймеру — мигание курсора делает ядро, строка не трогается
             yield();
             continue;
         }
@@ -1374,6 +1385,83 @@ void load_config(void)
 
 
 
+//whoami: Показать креды текущего терминала (uid/gid/su).
+static void cmd_whoami(void)
+{
+    printf("uid=%d gid=%d%s\n", u_getuid(), u_getgid(),
+           u_getsu() ? " (superuser)" : "");
+}
+
+//Строчный ввод для chuser: u_read(0,...) для stdin — getline до '\n'
+//(снимаем хвостовой перевод строки, как в login)
+static void chuser_read_line(char *buf, int max_len)
+{
+    int n = u_read(0, buf, max_len - 1);
+    if (n < 0) n = 0;
+    if (n > max_len - 1) n = max_len - 1;
+    buf[n] = '\0';
+
+    int len = strlen(buf);
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+    {
+        buf[--len] = '\0';
+    }
+}
+
+//chuser [имя]: Временная смена пользователя текущего терминала.
+//Подпроцесс не спавнится, креды меняются у самого shell —
+//все последующие команды наследуют нового пользователя (task_init_creds).
+//Аутентификация в ядре (SYS_CHUSER): пароль сверяется с users.cfg в Ring 0.
+static void cmd_chuser(int argc, char *args[])
+{
+    char name[32];
+    char pass[48];
+
+    if (argc >= 2 && args[1] && args[1][0])
+    {
+        int n = 0;
+        for (; args[1][n] && n < (int)sizeof(name) - 1; n++) name[n] = args[1][n];
+        name[n] = '\0';
+    }
+    else
+    {
+        //Cooked-режим: SYS_READ возвращает ASCII-строки, эхо включено
+        u_tty_set_flags(0, TTY_KBD_RAW);
+        printf("Логин: ");
+        chuser_read_line(name, sizeof(name));
+    }
+
+    if (name[0] == '\0')
+    {
+        u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
+        return;
+    }
+
+    //Пароль без эха (TTY_ECHO — флаг текущей задачи, как в login)
+    u_tty_set_flags(0, TTY_KBD_RAW);
+    u_tty_set_flags(0, TTY_ECHO);
+    printf("Пароль: ");
+    chuser_read_line(pass, sizeof(pass));
+    printf("\n");
+    //Возвращаем режимы shell: RAW-сканкоды редактору, эхо — включено
+    u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
+    u_tty_set_flags(TTY_ECHO, TTY_ECHO);
+
+    if (u_chuser(name, pass) != 0)
+    {
+        printf("chuser: Неверное имя или пароль.\n");
+        return;
+    }
+
+    //Имя для промпта ($user)
+    int n = 0;
+    for (; name[n] && n < (int)sizeof(cur_user) - 1; n++) cur_user[n] = name[n];
+    cur_user[n] = '\0';
+
+    printf("Теперь вы: %s (uid=%d%s)\n", cur_user, u_getuid(),
+           u_getsu() ? ", superuser" : "");
+}
+
 //Функция вычитки и печати внешнего текстового файла справки
 void show_external_help(void)
 {
@@ -1566,6 +1654,8 @@ int main(int argc, char *argv[])
 
         if (strcmp(args[0], "help") == 0) show_external_help();
         else if (strcmp(args[0], "alias") == 0) cmd_alias(cmd_argc, args);
+        else if (strcmp(args[0], "whoami") == 0) cmd_whoami();
+        else if (strcmp(args[0], "chuser") == 0) cmd_chuser(cmd_argc, args);
         else if (strcmp(args[0], "clear") == 0) clear_screen();
         else if (strcmp(args[0], "cd") == 0)
         {

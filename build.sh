@@ -88,6 +88,7 @@ $CC $KERNEL_CCFLAGS -Iinclude -c kpanic.c -o bin/kpanic.o
 $CC $KERNEL_CCFLAGS -Iinclude -c kload_screen.c -o bin/kload_screen.o
 $CC $KERNEL_CCFLAGS -Iinclude -c usb_registry.c -o bin/usb_registry.o
 $CC $KERNEL_CCFLAGS -Iinclude -c drv_user.c -o bin/drv_user.o
+$CC $KERNEL_CCFLAGS -Iinclude -c ksha256.c -o bin/ksha256.o
 $CC $KERNEL_CCFLAGS -Iinclude -c graphic_layer.c -o bin/graphic_layer.o
 $CC $KERNEL_CCFLAGS -Iinclude -c sound_layer.c -o bin/sound_layer.o
 $CC $KERNEL_CCFLAGS -Iinclude -c vbe_rm.c -o bin/vbe_rm.o
@@ -211,7 +212,7 @@ bin/pmm.o bin/vmm.o bin/isr.o bin/syscall.o bin/isr_asm.o bin/font_data.o bin/gd
 bin/task.o bin/debug.o bin/bootinfo.o bin/driver_elf.o bin/use_drivers.o bin/kernel_heap.o \
 bin/comdebug.o bin/ports_io.o bin/hardware.o bin/vfs.o bin/kconsole.o bin/config.o \
 bin/kbd_translate.o bin/font.o bin/locale.o bin/font_vga.o bin/kpanic.o bin/kload_screen.o \
-bin/usb_registry.o bin/drv_user.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
+bin/usb_registry.o bin/drv_user.o bin/ksha256.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
 
 #Сборка отладочного ELF-файла ядра для lldb
 $LD -m elf_i386 -T kernel_elf.ld -o bin/kernel.elf bin/kernel.o bin/lib.o bin/draw.o \
@@ -219,7 +220,7 @@ bin/pmm.o bin/vmm.o bin/isr.o bin/syscall.o bin/isr_asm.o bin/font_data.o bin/gd
 bin/task.o bin/debug.o bin/bootinfo.o bin/driver_elf.o bin/use_drivers.o bin/kernel_heap.o \
 bin/comdebug.o bin/ports_io.o bin/hardware.o bin/vfs.o bin/kconsole.o bin/config.o \
 bin/kbd_translate.o bin/font.o bin/locale.o bin/font_vga.o bin/kpanic.o bin/kload_screen.o \
-bin/usb_registry.o bin/drv_user.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
+bin/usb_registry.o bin/drv_user.o bin/ksha256.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
 
 
 # Сборка USERSPACE
@@ -338,9 +339,7 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/sha256.c" -o bin/u_login_
 
 # Линк flat-бинарника без ELF-заголовков
 # Базовый адрес 0x48000000 - USER_VA_BASE из task.h: выше identity-окна видео
-# Geode GX1 (MMIO на 0x40000000, LFB на 0x40800000). Старая база 0x40000000
-# попадала под распространение kernel-PTE в user-PD, и процессы теряли
-# страницы кода на первой нативной смене режима
+# Geode GX1 (MMIO на 0x40000000, LFB на 0x40800000).
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_hello.o -o bin/hello.bin
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_vfs_test.o -o bin/vfs_test.bin
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_ucat.o -o bin/ucat.bin

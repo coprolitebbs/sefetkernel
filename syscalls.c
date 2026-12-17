@@ -34,6 +34,8 @@
 #include "include-kernel/kbd_translate.h"
 #include "include-kernel/locale.h"
 #include "include-kernel/font_vga.h"
+#include "include-kernel/config.h"
+#include "include-kernel/ksha256.h"
 #include "userspace/include/syscall.h"
 #include "include-kernel/usb_registry.h"
 #include "userspace/include/udevices_struct.h"
@@ -1732,9 +1734,10 @@ void systemcall_tty_get_flags(struct regs *r)
 
 //=== Вход в систему и креды (Unix DAC) ===
 
-//SYS_LOGIN (ebx = uid, ecx = gid, edx = su): завершить вход на текущем терминале.
-//Разрешён только задачам с uid = UID_NOBODY — до логина userspace-задач, кроме
-//login, не существует, а после логина все дети наследуют реальный uid.
+//SYS_LOGIN (ebx = uid, ecx = gid, edx = su):
+//Завершить вход на текущем терминале.
+//Разрешён только задачам с uid = UID_NOBODY — до логина userspace-задач, кроме login,
+//не существует, а после логина все дети наследуют реальный uid.
 //Пароли проверяет login в Ring 3 (SHA-256 от /config/boot/users.cfg), ядро
 //только фиксирует креды, назначенные login'ом
 void systemcall_login(struct regs *r)
@@ -1776,6 +1779,214 @@ void systemcall_get_uid(struct regs *r)
 void systemcall_get_gid(struct regs *r)
 {
     r->eax = current_task ? current_task->gid : UID_NOBODY;
+}
+
+//SYS_GETSU: флаг суперпользователя текущей задачи (член группы superuser)
+void systemcall_get_su(struct regs *r)
+{
+    r->eax = current_task ? current_task->su : 0;
+}
+
+//=== Смена пользователя (команда chuser внутри shell) ===
+
+//Копирование строки из Ring 3 в ядро с проверкой маппинга каждой страницы:
+//Строка может пересекать границу 4К, а page fault в ядре — паника всей системы (isr_pagefault).
+//Возврат:
+//0 = ок (out терминирован),
+//-1 = плохой указатель / нет маппинга / нет терминатора до конца буфера.
+static int sys_copy_user_str(const char *ustr, char *out, uint32_t max_len)
+{
+    if (!current_task || !current_task->page_dir) return -1;
+    uint32_t va = (uint32_t)ustr;
+    if (va < USER_VA_BASE || va >= USER_STACK_VA_TOP) return -1;
+
+    for (uint32_t i = 0; i < max_len - 1; i++)
+    {
+        //Первая страница и каждая новая — только под проверкой
+        if (i == 0 || ((va + i) & (PAGE_SIZE - 1)) == 0)
+        {
+            if (vmm_get_phys_addr(current_task->page_dir, va + i) == 0)
+                return -1;
+        }
+        char c = ustr[i];
+        out[i] = c;
+        if (c == '\0') return 0;
+    }
+    out[max_len - 1] = '\0';
+    return -1;   //строка не влезла в буфер без терминатора
+}
+
+//Членство имени в группе superuser из /config/boot/groups.cfg
+//({group:имя}: members=a,b,c)
+static uint32_t sys_chuser_is_superuser(const char *name)
+{
+    cfg_file_t *cfg = cfg_open("/config/boot/groups.cfg", FS_OPEN_READ, true);
+    if (!cfg) return 0;
+
+    char members[256];
+    int got = cfg_read_string(cfg, "group:superuser", "members", "", members, sizeof(members));
+    cfg_close(cfg);
+    if (!got) return 0;
+
+    int name_len = 0;
+    while (name[name_len]) name_len++;
+
+    int i = 0;
+    while (members[i] != '\0')
+    {
+        while (members[i] == ' ' || members[i] == ',') i++;
+        if (members[i] == '\0') break;
+
+        int start = i;
+        while (members[i] != '\0' && members[i] != ',') i++;
+        int end = i;
+        while (end > start && members[end - 1] == ' ') end--;
+
+        if (end - start == name_len)
+        {
+            int eq = 1;
+            for (int k = 0; k < name_len; k++)
+            {
+                if (members[start + k] != name[k]) { eq = 0; break; }
+            }
+            if (eq) return 1;
+        }
+    }
+    return 0;
+}
+
+//SYS_CHUSER (ebx = const char *name, ecx = const char *pass):
+//Смена пользователя текущей задачей — команда chuser в shell.
+//Аутентификация в ядре: имя/пароль сверяются с /config/boot/users.cfg
+//(hash = SHA256(salt || password)), su — по groups.cfg.
+//Разрешён только залогиненной задаче: Начальный вход — через login (SYS_LOGIN).
+//На успехе (eax = 0) креды получают вызвавшая задача и сессия терминала;
+//дети (команды shell) наследуют новые креды через task_init_creds.
+void systemcall_chuser(struct regs *r)
+{
+    task_t *t = current_task;
+    if (!t)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    //Смена — только для залогиненных; UID_NOBODY должен идти через login
+    if (t->uid == UID_NOBODY)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    char kname[32];
+    char kpass[64];
+    if (sys_copy_user_str((const char *)r->ebx, kname, sizeof(kname)) != 0 ||
+        sys_copy_user_str((const char *)r->ecx, kpass, sizeof(kpass)) != 0 ||
+        kname[0] == '\0')
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    //=== users.cfg: секция {user:имя} ===
+    cfg_file_t *cfg = cfg_open("/config/boot/users.cfg", FS_OPEN_READ, true);
+    if (!cfg)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    char section[80];
+    int pos = 0;
+    const char *prefix = "user:";
+    for (int i = 0; prefix[i] && pos < 70; i++) section[pos++] = prefix[i];
+    for (int i = 0; kname[i] && pos < 76; i++)   section[pos++] = kname[i];
+    section[pos] = '\0';
+
+    char salt_hex[17];    //16 hex + NUL
+    char hash_hex[65];    //64 hex + NUL
+    int uid_val = cfg_read_int(cfg, section, "uid", -1);
+    int gid_val = cfg_read_int(cfg, section, "gid", -1);
+    int got_salt = cfg_read_string(cfg, section, "salt", "", salt_hex, sizeof(salt_hex));
+    int got_hash = cfg_read_string(cfg, section, "hash", "", hash_hex, sizeof(hash_hex));
+    cfg_close(cfg);
+
+    int salt_len = 0;
+    while (salt_hex[salt_len]) salt_len++;
+    int hash_len = 0;
+    while (hash_hex[hash_len]) hash_len++;
+
+
+    if (uid_val < 0 || gid_val < 0 || !got_salt || !got_hash ||
+        salt_len != 16 || hash_len != KSHA256_DIGEST_SIZE * 2)
+    {
+        r->eax = (uint32_t)-1;   //нет такого пользователя или запись повреждена
+        return;
+    }
+
+    //--- salt || password -> SHA-256 -> hex ---
+    uint8_t msg[8 + sizeof(kpass)];
+    uint32_t msg_len = 0;
+
+    //соль: hex -> байты
+    for (int i = 0; i < 8; i++)
+    {
+        uint8_t hi = 0, lo = 0;
+        char ch = salt_hex[i * 2];
+        hi = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
+           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10) : 0;
+        ch = salt_hex[i * 2 + 1];
+        lo = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
+           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10) : 0;
+        msg[msg_len++] = (uint8_t)((hi << 4) | lo);
+    }
+
+    uint32_t pass_len = 0;
+    while (kpass[pass_len]) pass_len++;
+    for (uint32_t i = 0; i < pass_len; i++) msg[msg_len++] = (uint8_t)kpass[i];
+
+    uint8_t digest[KSHA256_DIGEST_SIZE];
+    char calc_hex[KSHA256_HEX_SIZE];
+    ksha256(msg, msg_len, digest);
+    ksha256_hex(digest, calc_hex);
+
+
+    //Сравнение без чувствительности к регистру (как в login)
+    int match = 1;
+    for (int i = 0; i < KSHA256_DIGEST_SIZE * 2; i++)
+    {
+        char a = calc_hex[i];
+        char b = hash_hex[i];
+        if (a >= 'A' && a <= 'F') a += 32;
+        if (b >= 'A' && b <= 'F') b += 32;
+        if (a != b) { match = 0; break; }
+    }
+
+    if (!match)
+    {
+        //Пауза при неверном пароле — замедляем перебор из Ring 3
+        for (volatile uint32_t s = 0; s < 4000000; s++) { }
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    //Членство в superuser определяет флаг su
+    uint32_t su = sys_chuser_is_superuser(kname);
+
+    //Креды: вызвавшей задаче (дети унаследуют) и сессии текущего терминала
+    t->uid = (uint32_t)uid_val;
+    t->gid = (uint32_t)gid_val;
+    t->su  = su;
+
+
+    tty_t *tty = current_tty;
+    if (tty)
+    {
+        tty->session_uid = t->uid;
+        tty->session_gid = t->gid;
+        tty->session_su  = t->su;
+    }
+    r->eax = 0;
 }
 
 void systemcall_tty_set_flags(struct regs *r)
@@ -2593,4 +2804,7 @@ void syscalls_table_init(void)
     syscalls_table[SYS_LOGIN].func  = &systemcall_login;
     syscalls_table[SYS_GETUID].func = &systemcall_get_uid;
     syscalls_table[SYS_GETGID].func = &systemcall_get_gid;
+    //Смена пользователя текущей задачей (chuser в shell)
+    syscalls_table[SYS_CHUSER].func = &systemcall_chuser;
+    syscalls_table[SYS_GETSU].func  = &systemcall_get_su;
 }

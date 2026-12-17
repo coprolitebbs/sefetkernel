@@ -31,21 +31,38 @@
 
 struct regs;
 
+//ACL драйвера: Кто имеет право SYS_DRV_OPEN (см. systemcall_drv_open).
+//Проверки в одном месте:
+//При открытии,
+//Если хэндл открыт, ioctl/close дополнительно требует, чтобы владельцем был вызвавший (drv_open_t.owner_pid).
+//  DRV_ACL_USER: любой залогиненный пользователь (uid != UID_NOBODY)
+//  DRV_ACL_SU:   только суперпользователь (task->su, член группы superuser).
+//                Назначается драйверам прямого доступа к железу/дискам
+//                (usb, block, fat12, ext2): их ioctl способен обойти
+//                проверки прав VFS и тайминги планировщика.
+//Не залогиненные задачи (UID_NOBODY) не имеют доступа ни к одному драйверу.
+#define DRV_ACL_USER  0x00
+#define DRV_ACL_SU    0x01
+
 //Инициализация (сброс реестра; вызывается из drivers_init())
 void drv_user_init(void);
 
 //Зарегистрировать драйвер в реестре Ring 3.
-//name — имя для SYS_DRV_OPEN.
-//user_api может быть NULL: драйвер виден (DRV_IOCTL_GET_INFO работает),
-//но ioctl возвращает DRV_ERR_NOIF.
+//name — имя для SYS_DRV_OPEN; acl — DRV_ACL_* (кто может открыть).
+//user_api может быть NULL: Драйвер виден (DRV_IOCTL_GET_INFO работает), но ioctl возвращает DRV_ERR_NOIF.
 //Повторная регистрация того же имени обновляет запись.
 //Возврат: Индекс в реестре (>= 0) или DRV_ERR_*.
-int drv_user_register(const char *name, uint8_t type,
+int drv_user_register(const char *name, uint8_t type, uint8_t acl,
                       const drv_user_api_t *user_api);
 
 //Снять драйвер с регистрации (выгружающихся драйверов пока нет, API - на будущее;
 //Открытые хэндлы при этом продолжают отвечать DRV_ERR_NOIF).
 void drv_user_unregister(const char *name);
+
+//Закрыть все хэндлы, открытые задачей pid (владелец умер).
+//Вызывается из cleanup_tasks() в task.c — без этого слоты протекают,
+//а чужие хэндлы умирающих задач остаются "живыми".
+void drv_user_task_cleanup(uint32_t pid);
 
 int drv_user_count(void);
 

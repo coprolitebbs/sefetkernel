@@ -120,17 +120,26 @@
 
 //=== Вход в систему и креды (Unix DAC) ===
 //SYS_LOGIN:
-//Завершить вход на текущем терминале. ebx = uid, ecx = gid,
-//edx = флаг su (член группы superuser).
+//Завершить вход на текущем терминале. ebx = uid, ecx = gid, edx = флаг su (член группы superuser).
 //Разрешён только задачам с uid = UID_NOBODY (0xFFFF):
-//До логина userspace-задач, кроме login, не существует, после логина
-//все задачи наследуют реальный uid и повторный вход запрещён.
 //Успех: eax = 0, креды записаны в задачу и в сессию текущего терминала
 //(по сессии kernel_init_thread продолжает загрузку: shell + autostart)
 #define SYS_LOGIN                 78
 #define SYS_GETUID                79  //-> eax = uid текущей задачи
 #define SYS_GETGID                80  //-> eax = gid текущей задачи
 #define UID_NOBODY                0xFFFFu
+
+//SYS_CHUSER:
+//Смена пользователя текущей задачи (команда chuser внутри shell).
+//ebx = const char *name, ecx = const char *pass — указатели Ring 3 на строки.
+//Аутентификация выполняется в ядре (users.cfg + groups.cfg + SHA-256, ksha256.c)
+//Разрешён только залогиненной задаче (uid != UID_NOBODY):
+//Начальный вход - исключительно через login/SYS_LOGIN.
+//При успехе (eax = 0) креды меняются у вызвавшей задачи и в сессии текущего терминала.
+//Дети наследуют новые креды.
+//Отказ (eax < 0): Неверное имя/пароль, пользователь не найден, не залогинен.
+#define SYS_CHUSER                81
+#define SYS_GETSU                 82  //-> eax = флаг su текущей задачи (суперпользователь)
 
 //оп-коды SYS_GR_PRIM (ebx) и раскладка int32[6] (ecx -> params[]):
 #define GR_PRIM_FILL_RECT   1   //params: x, y, w, h, color(0x00RRGGBB)

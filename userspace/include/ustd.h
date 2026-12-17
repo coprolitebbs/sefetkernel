@@ -112,6 +112,11 @@ void u_tty_set_flags(uint32_t new_flags, uint32_t mask);
 int      u_login(uint32_t uid, uint32_t gid, uint32_t su);
 uint32_t u_getuid(void);
 uint32_t u_getgid(void);
+uint32_t u_getsu(void);     //флаг суперпользователя текущей задачи
+//SYS_CHUSER: Смена пользователя текущей задачи (команда chuser в shell).
+//Аутентификация в ядре: 0 = успех, < 0 = неверное имя/пароль.
+//Креды меняются у вызвавшей задачи и в сессии терминала.
+int      u_chuser(const char *name, const char *pass);
 int u_locale_get(void);
 int u_locale_get_keymap(locale_keymap_t *out);
 void u_get_console_geometry(uint32_t *cols, uint32_t *rows,uint32_t *cell_w, uint32_t *cell_h);
@@ -129,7 +134,7 @@ void     u_clipboard_clear(void);
 void u_get_console_pos(uint32_t *x, uint32_t *y);
 //Управление курсором редактора строки:
 //cmd 0 — спрятать курсор,
-//cmd 1 — якорь (мл.16 бит колонка / ст.16 бит строка) + смещение курсора в ячейках,
+//cmd 1 — Привязка (мл.16 бит колонка / ст.16 бит строка) + смещение курсора в ячейках,
 //cmd 2 — задать кодпойнт глифа курсора
 void u_tty_line_edit(uint32_t cmd, uint32_t anchor_colrow, uint32_t cursor_off);
 

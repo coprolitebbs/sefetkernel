@@ -184,8 +184,11 @@ void drivers_init(void)
         }
 
         //main_filesystem_fs_api->block = blockdevice_driver;
-        //Драйвер доступен Ring 3 под именем "block" (без ioctl-операций пока)
-        drv_user_register("block", DESCR_BLOCKDEVICE_DRIVER, 0);
+        //Драйвер доступен Ring 3 под именем "block" (без ioctl-операций пока).
+
+        //ACL DRV_ACL_SU: Прямой блочный доступ мимо проверок прав VFS —
+        //разрешаем только суперпользователю
+        drv_user_register("block", DESCR_BLOCKDEVICE_DRIVER, DRV_ACL_SU, 0);
     }
     //load_screen_add_string("Try to load usb");
     //USB driver
@@ -232,8 +235,10 @@ void drivers_init(void)
         load_screen_add_string("USB: %d device(s) enumerated",usb_driver_api->device_count);
 
         //USB-стек доступен Ring 3 под именем "usb" (hotplug-rescan через
-        //SYS_USB_RESCAN пока остается отдельным вызовом)
-        drv_user_register("usb", DESCR_USB_DRIVER, 0);
+        //SYS_USB_RESCAN пока остается отдельным вызовом).
+        //ACL DRV_ACL_SU: USB-DMA читает/пишет произвольную физическую память,
+        //рядовому пользователю тут делать нечего
+        drv_user_register("usb", DESCR_USB_DRIVER, DRV_ACL_SU, 0);
         /*load_screen_add_string("USB p0 step=%d res=%x vp=%x dc=%x",
             (int)usb_driver_api->debug1, usb_driver_api->debug2,
             usb_driver_api->debug5, usb_driver_api->debug6);
@@ -272,8 +277,9 @@ void drivers_init(void)
         {
             fs_apis[0].api->block_device_driver_enabled = false;
         }
+        //ACL DRV_ACL_SU: ioctl в ФС-драйвер работает мимо проверок прав VFS
         drv_user_register(fs_apis[0].api->fs_name ? fs_apis[0].api->fs_name : "fat12",
-                          DESCR_FILESYSTEM_DRIVER, 0);
+                          DESCR_FILESYSTEM_DRIVER, DRV_ACL_SU, 0);
 
         //fs_apis[0].api->printf_ptr = kprintf;
         if(!fs_apis[0].api)
@@ -306,8 +312,9 @@ void drivers_init(void)
         {
             fs_apis[1].api->block_device_driver_enabled = false;
         }
+        //ACL DRV_ACL_SU: ioctl в ФС-драйвер работает мимо проверок прав VFS
         drv_user_register(fs_apis[1].api->fs_name ? fs_apis[1].api->fs_name : "ext2",
-                          DESCR_FILESYSTEM_DRIVER, 0);
+                          DESCR_FILESYSTEM_DRIVER, DRV_ACL_SU, 0);
         if(!fs_apis[1].api)
         {
             //char *err = "EXT2 drv load error";

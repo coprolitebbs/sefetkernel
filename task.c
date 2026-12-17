@@ -38,6 +38,7 @@
 #include "include-kernel/kload_screen.h"
 #include "include-kernel/graphic_layer.h"
 #include "include-kernel/sound_layer.h"
+#include "include-kernel/drv_user.h"
 
 static spinlock_t sched_spinlock = {0};
 
@@ -389,6 +390,9 @@ void cleanup_tasks(void)
         {
             //Сначала освобождаем всю пользовательскую память процесса
             vm_pages_free_all(cur);
+            //Закрываем хэндлы Ring 3-драйверов, открытые этой задачей
+            //(без этого слоты открытых хэндлов протекают)
+            drv_user_task_cleanup(cur->pid);
             //Закрываем все fd, которые задача не закрыла сама
             for (int fd = 0; fd < MAX_PROCESS_FDS; fd++)
             {
@@ -1368,13 +1372,13 @@ static void vmm_stress_test_cross_pde(void)
 //в kernel_init_thread до cfg_close, спавнится ПОСЛЕ успешного логина
 static char kernel_autostart[128];
 //Программа входа ({main} login=/bin/login.elf) и дефолтный командный процессор
-//терминала ({main} shell=/bin/sekhmet.elf). Пустой login = загрузка без входа
-//(например, 720K-дискета без login.elf) — по старой схеме, всё разрешено
+//терминала ({main} shell=/bin/sekhmet.elf).
+//Пустой login = загрузка без входа (например, 720K-дискета без login.elf) — по старой схеме, всё разрешено
 static char kernel_login[128];
 static char kernel_shell[128];
 
-//Назначить креды сессии задаче, заспавненной потоком ядра: дети TASK_DRIVER
-//получают UID_NOBODY по умолчанию, после логина им нужно вручную выдать юзера
+//Назначить креды сессии задаче, заспавненной потоком ядра:
+//Дети TASK_DRIVER получают UID_NOBODY по умолчанию, после логина им нужно вручную выдать юзера
 static void kernel_task_set_session(task_t *t, uint32_t uid, uint32_t gid, uint32_t su)
 {
     if (!t) return;
@@ -1440,7 +1444,7 @@ void kernel_init_thread(void)
             load_screen_add_string("Additional drv loading ok");
         }
         //Автозапуск программы из boot.cfg: {main} autostart=/bin/beep.bin.
-        //Читаем до cfg_close, спавним ниже — ПОСЛЕ логина, вместе с shell
+        //Читаем до cfg_close, спавним ниже — после логина, вместе с shell
         cfg_read_string(cfg, "main", "autostart", "", kernel_autostart, sizeof(kernel_autostart));
         //Программа входа и дефолтный командный процессор терминала.
         //Пустой login = загрузка без входа (FAT12-дискета без login.elf)

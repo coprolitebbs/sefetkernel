@@ -18,26 +18,27 @@
 //drv_user.c — менеджер драйверов для Ring 3 (ioctl-подобная система).
 //
 //Реестр именованных драйверов и три системных вызова:
-//  SYS_DRV_OPEN(name)  -> хэндл (индекс в реестре)
+//  SYS_DRV_OPEN(name)  -> хэндл (индекс в таблице открытых хэндлов)
 //  SYS_DRV_IOCTL(h, op, uarg, size) -> диспетчеризация в drv_user_api_t->ioctl
 //  SYS_DRV_CLOSE(h)
 //
+//Безопасность:
+//  - ACL: SYS_DRV_OPEN разрешён только залогиненной задаче (uid != UID_NOBODY);
+//    драйверы с DRV_ACL_SU (usb, block, ФС) — только суперпользователю;
+//  - Владение:
+//    Хэндл принадлежит открывшей задаче (drv_open_t.owner_pid),
+//    ioctl/close по чужому хэндлу отвечают DRV_ERR_BADHANDLE;
+//    при завершении задачи cleanup_tasks() вызывает drv_user_task_cleanup()
+//  - uarg: Кроме диапазона [USER_VA_BASE, USER_STACK_VA_TOP) менеджер проверяет,
+//    что каждый затрагиваемый 4К-байт реально замаплен в адресном пространстве
+//    вызвавшей задачи (P=1 в PT).
+//
 //Драйвер может отдать Ring 3 свою расшаренную память (DRV_IOCTL_GET_SHARED):
-//менеджер отображает её в адресное пространство задачи в окне
-//USER_MMAP_VA_BASE..USER_MMAP_VA_LIMIT, и программа дальше работает с ней
-//напрямую (пример — AC97: Кольцевой буфер с позициями sw_pos/hw_pos).
-//
-//Таймерные функции драйвера (drv_user_api_t->timer_poll) вызываются ядром
-//из IRQ0 через drv_timer_poll() — вызовы функций драйвера, которые по
-//таймеру должны отрабатывать, остаются ядру.
-//
-//Замечания по безопасности:
-//  - ioctl выполняется в контексте вызвавшей задачи (её CR3), поэтому
-//    драйвер имеет право читать/писать uarg как обычную память;
-//  - менеджер проверяет, что uarg лежит в диапазоне пользовательского адресного пространства
-//    [USER_VA_BASE, USER_STACK_VA_TOP);
-//  - расшаренные страницы не попадают в vm_pages задачи (vm_pages_free_all при выходе задачи их не
-//    освобождает) — владелец памяти драйвер.
+//Менеджер отображает её в адресное пространство задачи в окне
+//USER_MMAP_VA_BASE..USER_MMAP_VA_LIMIT, и программа дальше работает с ней напрямую
+//Отобразить shared-память может только владелец хэндла;
+//Страницы не попадают в vm_pages задачи (vm_pages_free_all при выходе их не трогает) -
+//владелец памяти драйвер.
 
 #include "include-kernel/drv_user.h"
 #include "include-kernel/kernel_heap.h"
@@ -63,6 +64,7 @@ typedef struct
     char     name[24];
     uint8_t  type;                     //DESCR_*
     uint8_t  used;
+    uint8_t  acl;                      //DRV_ACL_*: кто может открыть (SYS_DRV_OPEN)
     uint32_t opens;                    //число открытых хэндлов (диагностика)
     const drv_user_api_t *user_api;    //NULL — драйвер без Ring 3 интерфейса
 } drv_entry_t;
@@ -76,26 +78,57 @@ typedef struct
     uint32_t va;          //VA в чужом адресном пространстве (для idempotency)
 } drv_mmap_t;
 
+//Открытый хэндл. Хэндл, который видит Ring 3 — индекс в этой таблице:
+//Каждый open даёт отдельное владение, и чужой хэндл для другой задачи просто не существует.
+typedef struct
+{
+    uint8_t  used;
+    uint32_t drv;         //индекс в drv_registry
+    uint32_t owner_pid;   //pid задачи-владельца
+} drv_open_t;
+
+#define DRV_OPENS_MAX 32
+
 static drv_entry_t drv_registry[DRV_REGISTRY_MAX];
 static uint32_t    drv_registry_count = 0;
+static drv_open_t  drv_opens[DRV_OPENS_MAX];
 static drv_mmap_t  drv_mmaps[DRV_MMAP_MAX];
 static uint32_t    drv_mmap_next_va = USER_MMAP_VA_BASE;
 static uint8_t     drv_user_ready = 0;
 
+//Прототипы (определения — в конце файла, после ioctl)
+static void drv_open_release(uint32_t i);
+static int  drv_open_alloc(uint32_t drv_index, uint32_t owner_pid);
+
 // Проверка пользовательского указателя:
-//должен лежать в диапазоне адресного пространства задач (код ELF 0x48000000, куча 0x50000000,
-// стек ниже 0x80000000). NULL/size==0 — валидная пара "нет аргумента".
+//Должен лежать в диапазоне адресного пространства задач (код ELF 0x48000000, куча 0x50000000,
+// окно mmap 0x60000000, стек ниже 0x80000000), и каждый затрагиваемый 4К-байт
+//должен быть реально замаплен (P=1 в PT вызвавшей задачи).
+//NULL/size==0 — валидная пара "нет аргумента".
 static int drv_user_ptr_ok(uint32_t ptr, uint32_t size)
 {
     if (ptr == 0) return (size == 0);
     if (ptr < USER_VA_BASE || ptr >= USER_STACK_VA_TOP) return 0;
     if (size && (USER_STACK_VA_TOP - ptr) < size) return 0;  //пересечение верхней границы/переполнение
+
+    //Маппинг: Страница каждого края диапазона и все страницы между ними.
+    //Физический адрес 0 пользовательские страницы не получают (нулевая страница
+    //резервируется загрузчиком), поэтому 0 = "не замаплено".
+    if (!current_task || !current_task->page_dir) return 0;
+    uint32_t first = ptr & ~(PAGE_SIZE - 1);
+    uint32_t last  = (ptr + (size ? size - 1 : 0)) & ~(PAGE_SIZE - 1);
+    for (uint32_t page = first; ; page += PAGE_SIZE)
+    {
+        if (vmm_get_phys_addr(current_task->page_dir, page) == 0) return 0;
+        if (page == last) break;
+    }
     return 1;
 }
 
 void drv_user_init(void)
 {
     memset(drv_registry, 0, sizeof(drv_registry));
+    memset(drv_opens, 0, sizeof(drv_opens));
     memset(drv_mmaps, 0, sizeof(drv_mmaps));
     drv_registry_count = 0;
     drv_mmap_next_va = USER_MMAP_VA_BASE;
@@ -109,7 +142,7 @@ int drv_user_count(void)
 
 
 // Регистрация драйвера
-int drv_user_register(const char *name, uint8_t type,
+int drv_user_register(const char *name, uint8_t type, uint8_t acl,
                       const drv_user_api_t *user_api)
 {
     if (!drv_user_ready || !name || !name[0]) return DRV_ERR_BADARG;
@@ -133,6 +166,7 @@ int drv_user_register(const char *name, uint8_t type,
     strncpy(slot->name, name, sizeof(slot->name) - 1);
     slot->name[sizeof(slot->name) - 1] = '\0';
     slot->type = type;
+    slot->acl = (acl == DRV_ACL_SU) ? DRV_ACL_SU : DRV_ACL_USER;
     slot->user_api = user_api;
     slot->used = 1;
     return (int)(slot - drv_registry);
@@ -154,9 +188,20 @@ void drv_user_unregister(const char *name)
 
 // Системный вызов SYS_DRV_OPEN:
 //ebx = const char *name (Ring 3) -> eax = хэндл (>= 0) или DRV_ERR_*
+//ACL: UID_NOBODY не пускаем никуда;
+//DRV_ACL_SU — только суперпользователю.
+//Единая точка входа: ioctl/close дальше привязаны к владельцу хэндла.
 void systemcall_drv_open(struct regs *r)
 {
     const char *uname = (const char *)r->ebx;
+
+    //ACL: доступ к драйверам только после входа в систему
+    if (!current_task || current_task->uid == UID_NOBODY)
+    {
+        r->eax = (uint32_t)DRV_ERR_PERM;
+        return;
+    }
+
     if (!drv_user_ptr_ok((uint32_t)uname, 0))
     {
         r->eax = (uint32_t)DRV_ERR_BADARG;
@@ -167,6 +212,14 @@ void systemcall_drv_open(struct regs *r)
     uint32_t i = 0;
     for (; i < sizeof(kname) - 1; i++)
     {
+        //Строка может пересекать границу страниц — проверяем каждую новую
+        //страницу, прежде чем читать из неё (иначе page fault в ядре)
+        if ((((uint32_t)uname + i) & (PAGE_SIZE - 1)) == 0 &&
+                !drv_user_ptr_ok((uint32_t)(uname + i), 1))
+        {
+            r->eax = (uint32_t)DRV_ERR_BADARG;
+            return;
+        }
         char c = uname[i];
         if (c == '\0') break;
         kname[i] = c;
@@ -182,11 +235,23 @@ void systemcall_drv_open(struct regs *r)
     {
         if (drv_registry[j].used && strcmp(drv_registry[j].name, kname) == 0)
         {
+            //ACL: Суперпользовательские драйверы — только su
+            if (drv_registry[j].acl == DRV_ACL_SU && !current_task->su)
+            {
+                r->eax = (uint32_t)DRV_ERR_PERM;
+                return;
+            }
+            int h = drv_open_alloc(j, current_task->pid);
+            if (h < 0)
+            {
+                r->eax = (uint32_t)DRV_ERR_NOMEM;
+                return;
+            }
             drv_registry[j].opens++;
             //com_puts("[DRV] open '");
             //com_puts(kname);
             //com_puts("'\n");
-            r->eax = j;
+            r->eax = (uint32_t)h;
             return;
         }
     }
@@ -197,22 +262,26 @@ void systemcall_drv_open(struct regs *r)
 }
 
 // Системный вызов SYS_DRV_CLOSE: ebx = handle
+//Хэндл закрывает только владелец
 void systemcall_drv_close(struct regs *r)
 {
     int h = (int)r->ebx;
-    if (h < 0 || h >= (int)drv_registry_count ||
-            !drv_registry[h].used || drv_registry[h].opens == 0)
+    if (!current_task || h < 0 || h >= DRV_OPENS_MAX ||
+            !drv_opens[h].used ||
+            drv_opens[h].owner_pid != current_task->pid)
     {
         r->eax = (uint32_t)DRV_ERR_BADHANDLE;
         return;
     }
-    drv_registry[h].opens--;
+    drv_open_release((uint32_t)h);
     r->eax = 0;
 }
 
 // Системный вызов SYS_DRV_IOCTL:
 //   ebx = handle, ecx = op, edx = void *uarg (Ring 3), esi = uarg_size
 // -> eax = результат драйвера/менеджера или DRV_ERR_*
+//Хэндл валиден только у владельца:
+//ioctl по чужому хэндлу — DRV_ERR_BADHANDLE.
 void systemcall_drv_ioctl(struct regs *r)
 {
     int      h    = (int)r->ebx;
@@ -220,7 +289,15 @@ void systemcall_drv_ioctl(struct regs *r)
     void    *uarg = (void *)r->edx;
     uint32_t size = r->esi;
 
-    if (h < 0 || h >= (int)drv_registry_count || !drv_registry[h].used)
+    if (!current_task || h < 0 || h >= DRV_OPENS_MAX || !drv_opens[h].used ||
+            drv_opens[h].owner_pid != current_task->pid)
+    {
+        r->eax = (uint32_t)DRV_ERR_BADHANDLE;
+        return;
+    }
+
+    uint32_t d = drv_opens[h].drv;
+    if (d >= drv_registry_count || !drv_registry[d].used)
     {
         r->eax = (uint32_t)DRV_ERR_BADHANDLE;
         return;
@@ -231,7 +308,7 @@ void systemcall_drv_ioctl(struct regs *r)
         return;
     }
 
-    drv_entry_t *e = &drv_registry[h];
+    drv_entry_t *e = &drv_registry[d];
 
     //Карточка драйвера — общая для всех, реализует сам менеджер
     if (op == DRV_IOCTL_GET_INFO)
@@ -397,6 +474,45 @@ void systemcall_drv_ioctl(struct regs *r)
         return;
     }
     r->eax = (uint32_t)e->user_api->ioctl(e->user_api->user_priv, op, uarg, size);
+}
+
+// Освободить слот открытого хэндла (общий для close и task_cleanup)
+static void drv_open_release(uint32_t i)
+{
+    if (!drv_opens[i].used) return;
+    uint32_t d = drv_opens[i].drv;
+    drv_opens[i].used = 0;
+    if (d < drv_registry_count && drv_registry[d].opens > 0)
+        drv_registry[d].opens--;
+}
+
+// Закрыть все хэндлы умершей задачи (вызывается из cleanup_tasks, task.c).
+//Без этого слоты протекают: таблица конечна (DRV_OPENS_MAX), а хэндл
+//мертвой задачи не может быть закрыт ни одним живым процессом.
+void drv_user_task_cleanup(uint32_t pid)
+{
+    if (!drv_user_ready || pid == 0) return;  //pid 0 — у ядра/idle
+    for (uint32_t i = 0; i < DRV_OPENS_MAX; i++)
+    {
+        if (drv_opens[i].used && drv_opens[i].owner_pid == pid)
+            drv_open_release(i);
+    }
+}
+
+// Поиск свободного слота открытых хэндлов
+static int drv_open_alloc(uint32_t drv_index, uint32_t owner_pid)
+{
+    for (uint32_t i = 0; i < DRV_OPENS_MAX; i++)
+    {
+        if (!drv_opens[i].used)
+        {
+            drv_opens[i].used = 1;
+            drv_opens[i].drv = drv_index;
+            drv_opens[i].owner_pid = owner_pid;
+            return (int)i;
+        }
+    }
+    return DRV_ERR_NOMEM;   //все слоты заняты
 }
 
 // Таймерный опрос драйверов из IRQ0.

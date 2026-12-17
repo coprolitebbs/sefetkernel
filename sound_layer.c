@@ -97,16 +97,16 @@ static void snd_inject_runtime(snd_driver_t *drv)
 //поэтому смена активного драйвера просто переопределяет алиас.
 //Драйвер без user_api алиас снимает: Универсального Ring 3-интерфейса нет.
 //Драйвер с ненулевым debug1 (SND_DIAG_*: детект не прошел) алиас тоже
-//не получает: железа под ним нет, Ring 3 должен видеть живое устройство.
+//не получает: Железа под ним нет, Ring 3 должен видеть живое устройство.
 static void sound_layer_publish_active(void)
 {
     if (snd_active && snd_active->user_api && snd_active->debug1 == SND_DIAG_OK)
-        drv_user_register(SND_ACTIVE_NAME, DESCR_SOUND_DRIVER, snd_active->user_api);
+        drv_user_register(SND_ACTIVE_NAME, DESCR_SOUND_DRIVER, DRV_ACL_USER, snd_active->user_api);
     else
         drv_user_unregister(SND_ACTIVE_NAME);
 }
 
-//реестр драйверов
+//Реестр драйверов
 
 int sound_layer_register_driver(snd_driver_t *drv)
 {
@@ -141,12 +141,12 @@ int sound_layer_register_driver(snd_driver_t *drv)
     //Ring 3 может открыть конкретное железо через SYS_DRV_OPEN(drv->name) — в том
     //числе и драйвер с ненулевым debug1 (спросить карточку/диагностику)
     if (drv->user_api)
-        drv_user_register(drv->name, DESCR_SOUND_DRIVER, drv->user_api);
+        drv_user_register(drv->name, DESCR_SOUND_DRIVER, DRV_ACL_USER, drv->user_api);
 
     //Автопереключение:
     //Нет активного, или новый не менее приоритетный и с найденным железом (debug1 == SND_DIAG_OK) — заодно
-    //переопределяем алиас "sound". Драйвер без железа (например sb16 на машине без SB16)
-    //регистрируется, но активным не становится
+    //переопределяем алиас "sound".
+    //Драйвер без железа регистрируется, но активным не становится
     if (drv->debug1 == SND_DIAG_OK &&
             (!snd_active || drv->priority >= snd_active->priority))
     {

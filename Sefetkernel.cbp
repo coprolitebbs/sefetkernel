@@ -154,6 +154,21 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="f12ld.asm" />
+		<Unit filename="filesystem/config/boot/boot.cfg" />
+		<Unit filename="filesystem/config/boot/groups.cfg" />
+		<Unit filename="filesystem/config/boot/users.cfg" />
+		<Unit filename="filesystem/config/drivers/ac97.cfg" />
+		<Unit filename="filesystem/config/drivers/sb16.cfg" />
+		<Unit filename="filesystem/config/img/ewall-min.png" />
+		<Unit filename="filesystem/config/img/ewall.png" />
+		<Unit filename="filesystem/config/img/ewall.tga" />
+		<Unit filename="filesystem/config/img/sekhmet.png" />
+		<Unit filename="filesystem/config/img/sekhmet.tga" />
+		<Unit filename="filesystem/config/locales/en.cfg" />
+		<Unit filename="filesystem/config/locales/ru.cfg" />
+		<Unit filename="filesystem/config/sekhmet/config.cfg" />
+		<Unit filename="filesystem/config/sekhmet/sekhmet.hlp" />
+		<Unit filename="filesystem/demo.mod" />
 		<Unit filename="font.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -195,6 +210,7 @@
 		<Unit filename="include-kernel/kernel_heap.h" />
 		<Unit filename="include-kernel/kload_screen.h" />
 		<Unit filename="include-kernel/kpanic.h" />
+		<Unit filename="include-kernel/ksha256.h" />
 		<Unit filename="include-kernel/lib.h" />
 		<Unit filename="include-kernel/locale.h" />
 		<Unit filename="include-kernel/locale_types.h" />
@@ -252,6 +268,9 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="kpanic.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="ksha256.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="lib.c">
@@ -314,14 +333,6 @@
 		<Unit filename="userspace/examples/vfs_test/vfs_test.c">
 			<Option compilerVar="CC" />
 		</Unit>
-		<Unit filename="userspace/filesystem/config/boot/boot.cfg" />
-		<Unit filename="userspace/filesystem/config/boot/boot_usbtest.cfg" />
-		<Unit filename="userspace/filesystem/config/boot/groups.cfg" />
-		<Unit filename="userspace/filesystem/config/boot/users.cfg" />
-		<Unit filename="userspace/filesystem/config/drivers/ac97.cfg" />
-		<Unit filename="userspace/filesystem/config/drivers/sb16.cfg" />
-		<Unit filename="userspace/filesystem/config/sekhmet/config.cfg" />
-		<Unit filename="userspace/filesystem/config/sekhmet/sekhmet.hlp" />
 		<Unit filename="userspace/include/ac97_user.h" />
 		<Unit filename="userspace/include/fileattrs.h" />
 		<Unit filename="userspace/include/mount_structures.h" />

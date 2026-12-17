@@ -75,7 +75,7 @@ static bool check_user(const char *name, const char *pass,
     cfg_file_t *cfg = cfg_open(USERS_CFG_PATH, FS_OPEN_READ, true);
     if (!cfg)
     {
-        printf("\nlogin: База пользователей не найдена: " USERS_CFG_PATH "\n");
+        printf("\nЛогин: База пользователей не найдена: " USERS_CFG_PATH "\n");
         return false;
     }
 
@@ -192,6 +192,7 @@ int main(int argc, char *argv[])
 
     printf("\n");
     printf("Логин Сефет ОС\n");
+    printf("По умолчанию устанавливается пользователь user с паролем 123\n");
     printf("-------------\n");
 
     char name[MAX_INPUT];
