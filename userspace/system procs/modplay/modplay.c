@@ -106,18 +106,15 @@
 //окно подгоняется под терминал через mp_get_geometry() (u_get_console_geometry).
 //По завершении \x1B[0m + \x1B[2J восстанавливает обои.
 //Каждая строка кадра — CUP + контент (до cols-1 ячейки) + \x1B[K:
-//EL добивает хвост фоном и не двигает курсор, так что заворота/скролла не бывает.
-//Пробелы сами по себе ничего не закрашивают — красит именно активный фон.
 //Секции (высоты адаптируются под размер терминала):
-//  — шапка: название, ORD/PAT/ROW/SP/BPM, часы + оценка длины,
-//    индикаторы LOOP/PAUSE; строка громкости VOL — в верхней части окна;
+//  — В шапке: Название, ORD/PAT/ROW/SP/BPM, часы + оценка длины, индикаторы LOOP/PAUSE,
+//    строка громкости VOL
 //  — VU-столбики по каждому каналу + номер инструмента и нота
-//    (классика ProTracker/FT2);
-//  — просмотр паттерна: строки вокруг текущей, ноты и инструменты,
+//  — Просмотр паттерна: Строки вокруг текущей, ноты и инструменты,
 //    текущая строка подсвечена белым, опорные (кратны 4) — голубым;
-//  — панель плейлиста справа в верхней половине (если список не пуст);
-//  — осциллограф мастер-сигнала из кольца моно-суммы:
-//    огибающая колонок с автогейном, тишину показывает пунктир по центру;
+//  — Панель плейлиста справа в верхней половине (если список не пуст);
+//  — Осциллограф мастер-сигнала из кольца моно-суммы:
+//    Огибающая колонок с автогейном, тишину показывает пунктир по центру;
 //  — 8-полосный спектр-анализатор (Winamp-стиль):
 //    целочисленный FFT на 128 точек с окном Ханна, AGC, спадание полос и пик-маркеры;
 //    осциллограф и спектр берутся из сигнала после фильтра — показывают то, что реально слышно.
@@ -201,8 +198,8 @@ static uint32_t udiv64(uint64_t a, uint32_t b)
 
 //exp(-a) в Q16 для a = 0..4 (a задано в Q16). Без libm: ряд Тейлора
 //на a/16 (сходимость за несколько членов) + 4 квадратирования —
-//(e^(-a/16))^16. 64-битное умножение — расширение 32x32, GCC на i386
-//делает его инлайном без libgcc.
+//(e^(-a/16))^16.
+//64-битное умножение — расширение 32x32, GCC на i386 делает его инлайном без libgcc.
 static uint32_t exp_neg_q16(uint32_t a_q16)
 {
     uint32_t x    = a_q16 >> 4;          //a/16: при a <= 4 получаем x <= 0.25
@@ -303,8 +300,8 @@ static void tputs(const char *s)
     mp_console_write(s, s_len(s));
 }
 
-//Мини-printf: только %s %d %u %c %%. Ядро собирается одинаково на всех
-//платформах, поэтому свои преобразования вместо системного printf.
+//Мини-printf: Только %s %d %u %c %%.
+//Ядро собирается одинаково на всех платформах, поэтому свои преобразования вместо системного printf.
 static void tprintf(const char *fmt, ...)
 {
     char buf[512];
@@ -378,7 +375,8 @@ typedef struct
     int8_t         finetune;    //-8..+7
 } mod_inst_t;
 
-//«Призрачный» голос: копия состояния канала на момент перезапуска сэмпла.
+//"Призрачный" голос:
+//Копия состояния канала на момент перезапуска сэмпла.
 //Дорисывается поверх нового голоса, затухая за ~2 мс — crossfade гасит
 //щелчок обрыва старого сэмпла (иначе скачок сэмпл*громкость дает щелчок).
 typedef struct
@@ -398,7 +396,7 @@ typedef struct
 {
     //голос
     uint8_t        playing;
-    uint8_t        dying;               //хвост: сэмпл кончился/трек завершен —
+    uint8_t        dying;               //хвост: Сэмпл кончился/трек завершен —
                                         //держим байт и затухаем, не обрываем
     const uint8_t *data;
     uint32_t       len, loop_start, loop_len;
@@ -469,25 +467,26 @@ static uint8_t  loop_back_pending; uint8_t loop_row_pending;  //E60
 static uint8_t  loop_active;          //петля E6 активна: строка с E6x на витках
                                       //не перечитывается, иначе счетчик сбрасывался
                                       //бы заново и петля не завершалась
-static uint32_t row_delay;            //EEx: сколько раз повторить строку
+static uint32_t row_delay;            //EEx: Сколько раз повторить строку
 static uint8_t  row_repeat;           //строка повторяется — ноты не трогаем
 static uint8_t  song_ended;
-static uint8_t  song_fading;          //конец трека: каналы переводятся в затухание
+static uint8_t  song_fading;          //Конец трека: Каналы переводятся в затухание
 
 static uint32_t out_rate = 44100;     //фактическая частота драйвера
 static uint32_t out_ch = 2;
 static uint32_t master_q8 = 256;      //общая громкость Q8 (256 = 1.0)
 
-//Антиклик: рампа громкости. Длина ~2 мс (минимум 24 кадра — на низких
-//частотах меньше было бы ступенчато), шаг подгоняется под шкалу 64<<8.
+//Антиклик: Рампа громкости. Длина ~2 мс (минимум 24 кадра — на низких частотах меньше было бы
+//ступенчато), шаг подгоняется под шкалу 64<<8.
 static uint32_t ramp_frames;
 static uint32_t ramp_step;
 
-//Фильтр Amiga (см. шапку): статический RC ~4.9 кГц + LED-каскад ~3.3 кГц.
-//flt_master — общий выключатель (клавиша F, -nofilter); flt_led — LED
-//(E0x: E00 = вкл, E01 = выкл, прочие к выкл). Состояния 3 звеньев на каждый
-//выходной канал ([0..2] L, [3..5] R) считаются всегда — переключение без
-//щелчка, что бы ни происходило со включателями.
+//Фильтр Amiga (см. шапку):
+//Статический RC ~4.9 кГц + LED-каскад ~3.3 кГц.
+//flt_master — общий выключатель (клавиша F, -nofilter);
+//flt_led - LED (E0x: E00 = вкл, E01 = выкл, прочие к выкл).
+//Состояния 3 звеньев на каждый выходной канал ([0..2] L, [3..5] R)
+//считаются всегда - переключение без щелчка, что бы ни происходило со включателями.
 #define FLT_W_STATIC 30788u            //2*pi*4900 — срез статического RC
 #define FLT_W_LED    31969u            //2*pi*5088 = 2*pi*(3275/0.6436)
 static uint32_t flt_master = 1;
@@ -523,17 +522,17 @@ static uint8_t   pl_msg_full;         //плейлист переполнен �
 static uint8_t  *modbuf;              //буфер текущего модуля
 static uint32_t  modbuf_size;
 
-//  Визуализация: состояние и таблицы
+//  Визуализация: Состояние и таблицы
 //
 //  Полноэкранный режим:
 //  При старте экран заливается черным (\x1B[40m до \x1B[2J
 //  окно = весь терминал по u_get_console_geometry().
-//  Палитра: синий/ голубой/белый/красный (ANSI 34/36/37/31).
+//  Палитра: Синий/ голубой/белый/красный (ANSI 34/36/37/31).
 //  По завершении \x1B[0m + \x1B[2J возвращает обои.
-//  Каждая строка кадра: CUP + контент (не шире cols-1 ячеек) + \x1B[K —
+//  Каждая строка кадра: CUP + контент (не шире cols-1 ячеек) + \x1B[K -
 //  EL добивает хвост фоном и не двигает курсор
 
-#define VIZ_BUF_N 1024         //кольцо моно-суммы (~23 мс на 44.1 кГц)
+#define VIZ_BUF_N 1024         //Кольцо моно-суммы (~23 мс на 44.1 кГц)
 #define VIZ_OUT_SIZE 32768     //буфер кадра (худший случай ~20 КБ)
 
 static uint8_t  viz_on;                              //полноэкранный режим активен
@@ -549,6 +548,29 @@ static uint32_t viz_spec_peak[8];                    //пик-маркеры с�
 static uint32_t scope_agc;                           //автогейн осциллографа
 static char     viz_out[VIZ_OUT_SIZE];               //буфер кадра
 static uint32_t viz_out_n;                           //заполнение буфера кадра
+
+//Дифференциальная перерисовка:
+//Кадр рисуется в сетку ячеек, а в консоль уходят только изменившиеся ячейки.
+//На медленном VESA это убирает мерцание неподвижных областей
+#define VIZ_COL_BLUE   0u
+#define VIZ_COL_CYAN   1u
+#define VIZ_COL_WHITE  2u
+#define VIZ_COL_RED    3u
+#define VIZ_COL_SPACE  VIZ_COL_WHITE  //пустая ячейка кадра
+
+static const char *const viz_col_ansi[4] = { "34m", "36m", "37m", "31m" };
+
+typedef struct
+{
+    uint32_t cp;       //Кодпоинт ячейки
+    uint8_t  col;      //Индекс цвета VIZ_COL_*
+} viz_cell_t;
+
+static viz_cell_t *viz_cells;                    //текущий кадр
+static viz_cell_t *viz_prev;                     //предыдущий кадр (что на экране)
+static uint32_t    viz_cur_row, viz_cur_col;     //курсор в сетке, 0-based
+static uint8_t     viz_cur_color;                //текущий цвет
+static uint32_t    viz_alloc_cols, viz_alloc_rows;
 
 //раскладка (строки консоли, 0-based)
 static uint32_t lay_ch_top, lay_ch_rows;             //VU-каналы
@@ -712,8 +734,9 @@ static int mod_load(const uint8_t *buf, uint32_t size, mod_song_t *s)
     }
     if (!is31)
     {
-        //Ultimate SoundTracker: 15 сэмплов, паттерны с 600, сигнатуры нет.
-        //Эвристика: первый паттерн обязан состоять из валидных ячеек
+        //Ultimate SoundTracker:
+        //15 сэмплов, паттерны с 600, сигнатуры нет.
+        //Первый паттерн обязан состоять из валидных ячеек
         if (size < 600u + 64u * 4u * 4u) return -1;
         if (!pattern_sane(buf + 600, 64, 4, 15)) return -1;
         s->n_ch   = 4;
@@ -726,7 +749,7 @@ static int mod_load(const uint8_t *buf, uint32_t size, mod_song_t *s)
         pat_off   = 1084;
     }
 
-    //---- длина песни, рестарт, ордера ----
+    //---- Длина песни, рестарт, ордера ----
     if (is31)
     {
         s->n_orders = buf[950];
@@ -752,10 +775,10 @@ static int mod_load(const uint8_t *buf, uint32_t size, mod_song_t *s)
     for (i = 0; i < s->n_inst; i++)
         parse_inst(buf + 20 + i * 30, &s->inst[i]);
 
-    //---- геометрия паттернов и сэмплов ----
+    //---- Геометрия паттернов и сэмплов ----
     pat_cells = 64u * s->n_ch * 4u;
     data_off = pat_off + s->n_patterns * pat_cells;
-    if (data_off > size) return -1;          //паттерны не влезли — битый файл
+    if (data_off > size) return -1;          //Паттерны не влезли — битый файл
     s->pat_base = buf + pat_off;
 
     //Сэмплы лежат подряд после паттернов, обрезаем по концу файла
@@ -793,7 +816,8 @@ static int mod_load(const uint8_t *buf, uint32_t size, mod_song_t *s)
     return 0;
 }
 
-//Оценка длительности в секундах: Кол-во строк * скорость / частота тиков
+//Оценка длительности в секундах:
+//Кол-во строк * скорость / частота тиков
 static uint32_t song_seconds(void)
 {
     uint32_t rows = song.n_orders * 64u;
@@ -813,7 +837,7 @@ static void mod_print_info(void)
 }
 
 
-//  Воспроизведение: Инкремент, громкость, запуск ноты
+// Воспроизведение: Инкремент, громкость, запуск ноты
 
 //Значение волны вибрато/тремоло в позиции pos (0 синус, 1 пила, 2 меандр)
 static int32_t wave_val(uint32_t pos, uint32_t wave)
@@ -871,9 +895,8 @@ static void chan_set_vol(mod_chan_t *c, uint32_t v)
     update_mixvol(c);
 }
 
-//«Призрак»: сохранить старый голос перед перезапуском, если он был слышен.
-//Затухает в микшере за ramp_frames кадров; тихий канал (rvol == 0) не
-//щелкает, призрак ему не нужен.
+//Сохранить старый голос перед перезапуском, если он был слышен.
+//Затухает в микшере за ramp_frames кадров, тихий канал (rvol == 0) не щелкает
 static void spawn_ghost(mod_chan_t *c)
 {
     mod_ghost_t *g;
@@ -919,7 +942,7 @@ static void start_sample(mod_chan_t *c, uint32_t smpnum, uint32_t offset)
 {
     set_instrument(c, smpnum);
     c->dying = 0;
-    c->rvol  = 0;          //мягкая атака: громкость въезжает рампой (антиклик)
+    c->rvol  = 0;          //Мягкая атака: Громкость въезжает рампой (антиклик)
     c->dir   = 1;
     c->frac  = 0;
     c->pos   = (int32_t)offset;
@@ -943,7 +966,8 @@ static void trigger(mod_chan_t *c, uint32_t smpnum, int32_t period, uint32_t off
     update_inc(c);
 }
 
-//Пристыковать период к таблице (глиссандо): Ближайшая нота таблицы
+//Пристыковать период к таблице (глиссандо):
+//Ближайшая нота таблицы
 static int32_t snap_period(int32_t p)
 {
     uint32_t i, best = 0;
@@ -1362,8 +1386,8 @@ static void mod_tick(void)
 
 //  Микшер
 
-//Одно RC-звено фильтра: y += (x - y) * k, k в Q8. Состояние звена
-//обновляется всегда, независимо от включателей — переключение фильтра
+//Одно RC-звено фильтра: y += (x - y) * k, k в Q8.
+//Состояние звена обновляется всегда, независимо от включателей - переключение фильтра
 //в любой момент без щелчка.
 static int32_t flt_stage(int32_t x, int32_t *st, uint32_t k_q8)
 {
@@ -1372,8 +1396,8 @@ static int32_t flt_stage(int32_t x, int32_t *st, uint32_t k_q8)
 }
 
 //Цепочка фильтра одного выходного канала (3 состояния: static, led1, led2).
-//master выкл — сигнал как есть; master вкл — статический RC ~4.9 кГц плюс
-//(если LED горит) два звена с суммарным срезом ~3.3 кГц.
+//master выкл — сигнал как есть;
+//master вкл — статический RC ~4.9 кГц плюс (если LED горит) два звена с суммарным срезом ~3.3 кГц.
 static int32_t flt_process(int32_t x, int32_t *st)
 {
     int32_t s = flt_stage(x, &st[0], flt_k_static_q8);
@@ -1402,8 +1426,8 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
 
         if (song_ended && !song_fading)
         {
-            //Конец трека (естественный или смена по клавише): каналы
-            //переводим в затухание — трек уходит плавно, а не обрывом
+            //Конец трека (естественный или смена по клавише):
+            //Каналы переводим в затухание — трек уходит плавно, а не обрывом
             song_fading = 1;
             for (ch = 0; ch < song.n_ch; ch++)
                 if (chan[ch].playing)
@@ -1428,7 +1452,7 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
             mod_chan_t *c = &chan[ch];
             uint32_t fr;
 
-            //---- призрак: старый голос затухает поверх нового (crossfade) ----
+            //---- Призрак: Старый голос затухает поверх нового (crossfade) ----
             if (c->ghost_on)
             {
                 mod_ghost_t *g = &c->ghost;
@@ -1455,10 +1479,8 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
                 else { g->vol = 0; c->ghost_on = 0; }
             }
 
-            //---- рампа громкости: рабочий уровень едет к цели ----
-            //Шаг ограничен расстоянием до цели — без underflow на беззнаковом
-            //(rvol - ramp_step при малом rvol обернулся бы в ~4e9 и канал
-            //«затухал» бы вечно с инвертированной громкостью)
+            //---- Рампа громкости: Рабочий уровень едет к цели ----
+            //Шаг ограничен расстоянием до цели
             {
                 uint32_t tv = c->playing ? ((uint32_t)c->mixvol << 8) : 0u;
                 if (c->rvol < tv)
@@ -1492,9 +1514,9 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
                     }
                 }
 
-                //Шаг позиции — всегда, даже при нулевой громкости:
-                //молчащий канал в PT продолжает играть, и возврат громкости
-                //слайдом должен подхватить сэмпл с актуальной позиции
+                //Шаг позиции - всегда, даже при нулевой громкости:
+                //Молчащий канал в PT продолжает играть, и возврат громкости слайдом должен
+                //подхватить сэмпл с актуальной позиции
                 fr = c->frac + c->inc_frac;
                 c->pos += (int32_t)c->inc_int + (int32_t)(fr >> 16);
                 c->frac = fr & 0xFFFFu;
@@ -1514,8 +1536,8 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
                 }
                 else if (c->pos >= (int32_t)c->len)
                 {
-                    //Конец нецикличного сэмпла: не обрываем, а держим последний
-                    //байт и затухаем рампой (обрыв звучал бы щелчком)
+                    //Конец нецикличного сэмпла:
+                    //Не обрываем, а держим последний байт и затухаем рампой (обрыв звучал бы щелчком)
                     c->pos = (int32_t)c->len - 1;
                     c->playing = 0;
                     c->dying = 1;
@@ -1523,7 +1545,7 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
             }
             else if (c->dying && c->rvol && c->data)
             {
-                //Затухающий хвост: держим байт, громкость едет к нулю
+                //Затухающий хвост: Держим байт, громкость едет к нулю
                 int32_t s = (int8_t)c->data[c->pos];
                 int32_t cv = s * (int32_t)c->rvol;
                 accL += (cv * (int32_t)c->panL) >> 16;
@@ -1582,7 +1604,7 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
     return frames;
 }
 
-//  Визуализация: вывод кадра
+//  Визуализация: Вывод кадра
 
 static void viz_write(const char *buf, uint32_t n)
 {
@@ -1629,24 +1651,31 @@ static const char *utf8_next(const char *s, uint32_t *cp)
 
 static void vo_out_reset(void)
 {
+    uint32_t i, n;
+    viz_cur_row = 0;
+    viz_cur_col = 0;
+    viz_cur_color = VIZ_COL_SPACE;
     viz_out_n = 0;
-}
-
-//Сброс буфера кадра при переполнении — ANSI-парсер ядра сохраняет состояние между записями,
-//разрыв посреди строки безопасен
-static void vo_flush_if_full(uint32_t need)
-{
-    if (viz_out_n + need >= sizeof(viz_out))
+    if (viz_cells && viz_cols && viz_rows)
     {
-        viz_write(viz_out, viz_out_n);
-        viz_out_n = 0;
+        n = viz_rows * viz_cols;
+        for (i = 0; i < n; i++)
+        {
+            viz_cells[i].cp = ' ';
+            viz_cells[i].col = VIZ_COL_SPACE;
+        }
     }
 }
 
 static void vo_cp(uint32_t cp)
 {
-    vo_flush_if_full(8);
-    viz_out_n += (uint32_t)utf8_put(viz_out + viz_out_n, cp);
+    if (viz_cells && viz_cur_row < viz_rows && viz_cur_col < viz_cols)
+    {
+        viz_cell_t *c = &viz_cells[viz_cur_row * viz_cols + viz_cur_col];
+        c->cp = cp;
+        c->col = viz_cur_color;
+    }
+    if (viz_cur_col < viz_cols) viz_cur_col++;
 }
 
 //Шестнадцатеричное число с ведущими нулями (номер инструмента "0F")
@@ -1665,13 +1694,14 @@ static void vo_u_hex(uint32_t v, uint32_t width)
     while (t > 0) vo_cp((uint32_t)tmp[--t]);
 }
 
-//Строка UTF-8: Байты копируются как есть (внутренние строки только ASCII)
+//Строка UTF-8: Декодируем в кодпоинты и пишем в сетку
 static void vo_s(const char *s)
 {
     while (*s)
     {
-        vo_flush_if_full(4);
-        viz_out[viz_out_n++] = *s++;
+        uint32_t cp;
+        s = utf8_next(s, &cp);
+        vo_cp(cp);
     }
 }
 
@@ -1697,36 +1727,54 @@ static void vo_u_z(uint32_t v, uint32_t width)
     while (t > 0) vo_cp((uint32_t)tmp[--t]);
 }
 
-//CUP, 1-based координаты (1;1 — левый верхний угол)
+//CUP, 1-based координаты (1;1 — левый верхний угол): просто курсор в сетке
 static void vo_cup(int32_t row1, int32_t col1)
 {
-    vo_flush_if_full(24);
-    viz_out[viz_out_n++] = 0x1B;
-    viz_out[viz_out_n++] = '[';
-    vo_u((uint32_t)row1, 0);
-    viz_out[viz_out_n++] = ';';
-    vo_u((uint32_t)col1, 0);
-    viz_out[viz_out_n++] = 'H';
+    if (row1 < 1) row1 = 1;
+    if (col1 < 1) col1 = 1;
+    viz_cur_row = (uint32_t)row1 - 1u;
+    viz_cur_col = (uint32_t)col1 - 1u;
+    if (viz_cur_row >= viz_rows) viz_cur_row = viz_rows ? viz_rows - 1u : 0u;
+    if (viz_cur_col >= viz_cols) viz_cur_col = viz_cols ? viz_cols - 1u : 0u;
 }
 
-//EL (стирание до конца строки):
-//Добивает хвост строки фоном и не двигает курсор — kconsole заливает ячейки fill_rect'ом
-//при активном фоне, поэтому последняя ячейка тоже красится без риска заворота строки и скролла
+//EL (стирание до конца строки): заполняем хвост строки пробелами текущего цвета.
+//Курсор не двигается — как и настоящий EL.
 static void vo_el(void)
 {
-    vo_flush_if_full(8);
-    viz_out[viz_out_n++] = 0x1B;
-    viz_out[viz_out_n++] = '[';
-    viz_out[viz_out_n++] = 'K';
+    if (!viz_cells || !viz_cols || !viz_rows) return;
+    if (viz_cur_row >= viz_rows) return;
+    {
+        uint32_t col = viz_cur_col;
+        while (col < viz_cols)
+        {
+            viz_cell_t *c = &viz_cells[viz_cur_row * viz_cols + col];
+            c->cp = ' ';
+            c->col = viz_cur_color;
+            col++;
+        }
+    }
 }
 
-//Цвет: "34m" синий, "36m" голубой, "37m" белый, "31m" красный, "0m" сброс
+//Цвет: "34m" синий, "36m" голубой, "37m" белый, "31m" красный
+static uint8_t vo_color_index(const char *code)
+{
+    if (code[0] == '3')
+    {
+        switch (code[1])
+        {
+        case '4': return VIZ_COL_BLUE;
+        case '6': return VIZ_COL_CYAN;
+        case '7': return VIZ_COL_WHITE;
+        case '1': return VIZ_COL_RED;
+        }
+    }
+    return VIZ_COL_WHITE;
+}
+
 static void vo_color(const char *code)
 {
-    vo_flush_if_full(12);
-    viz_out[viz_out_n++] = 0x1B;
-    viz_out[viz_out_n++] = '[';
-    while (*code) viz_out[viz_out_n++] = *code++;
+    viz_cur_color = vo_color_index(code);
 }
 
 //Полоса с фоном ░: Видно весь диапазон регулировки (громкость)
@@ -1755,6 +1803,106 @@ static void vo_note(uint32_t period)
     }
     vo_s(viz_nn[best % 12u]);
     vo_cp((uint32_t)('1' + best / 12u));
+}
+
+//---- Вывод разницы с предыдущим кадром в ANSI ----
+//Каждая последовательность (CUP, цвет, UTF-8) пишется в буфер целиком:
+//при переполнении буфер сбрасывается в консоль, а ANSI-парсер ядра сохраняет
+//состояние между записями, поэтому разрыв между последовательностями безопасен.
+static void viz_emit_flush(uint32_t need)
+{
+    if (viz_out_n + need >= sizeof(viz_out))
+    {
+        viz_write(viz_out, viz_out_n);
+        viz_out_n = 0;
+    }
+}
+
+//Десятичное число в буфер (вызывающий код зарезервировал место)
+static void viz_emit_dec(uint32_t v)
+{
+    char tmp[12];
+    int t = 0;
+    if (!v) tmp[t++] = '0';
+    while (v && t < 12) { tmp[t++] = (char)('0' + (v % 10u)); v /= 10u; }
+    while (t > 0) viz_out[viz_out_n++] = tmp[--t];
+}
+
+static void viz_emit_cup(uint32_t row1, uint32_t col1)
+{
+    viz_emit_flush(24);
+    viz_out[viz_out_n++] = 0x1B;
+    viz_out[viz_out_n++] = '[';
+    viz_emit_dec(row1);
+    viz_out[viz_out_n++] = ';';
+    viz_emit_dec(col1);
+    viz_out[viz_out_n++] = 'H';
+}
+
+static void viz_emit_color(uint8_t col)
+{
+    const char *s;
+    if (col >= 4u) col = VIZ_COL_WHITE;
+    s = viz_col_ansi[col];
+    viz_emit_flush(8);
+    viz_out[viz_out_n++] = 0x1B;
+    viz_out[viz_out_n++] = '[';
+    while (*s) viz_out[viz_out_n++] = *s++;
+}
+
+static void viz_emit_cp(uint32_t cp)
+{
+    viz_emit_flush(4);
+    viz_out_n += (uint32_t)utf8_put(viz_out + viz_out_n, cp);
+}
+
+//Сравнивает текущий кадр с предыдущим и выводит только изменившиеся ячейки.
+//Неподвижные строки (плейлист, шапка, полоса громкости) больше не трогаются.
+static void viz_flush_diff(void)
+{
+    uint32_t row, col, idx;
+    uint8_t last_color = 0xFFu;
+
+    if (!viz_cells || !viz_prev || !viz_cols || !viz_rows) return;
+
+    for (row = 0; row < viz_rows; row++)
+    {
+        col = 0;
+        while (col < viz_cols)
+        {
+            idx = row * viz_cols + col;
+            if (viz_cells[idx].cp == viz_prev[idx].cp &&
+                viz_cells[idx].col == viz_prev[idx].col)
+            {
+                col++;
+                continue;
+            }
+
+            //Начало изменённого участка: CUP и только изменившиеся ячейки
+            viz_emit_cup(row + 1u, col + 1u);
+            while (col < viz_cols)
+            {
+                idx = row * viz_cols + col;
+                if (viz_cells[idx].cp == viz_prev[idx].cp &&
+                    viz_cells[idx].col == viz_prev[idx].col)
+                    break;
+                if (viz_cells[idx].col != last_color)
+                {
+                    viz_emit_color(viz_cells[idx].col);
+                    last_color = viz_cells[idx].col;
+                }
+                viz_emit_cp(viz_cells[idx].cp);
+                viz_prev[idx] = viz_cells[idx];
+                col++;
+            }
+        }
+    }
+
+    if (viz_out_n)
+    {
+        viz_write(viz_out, viz_out_n);
+        viz_out_n = 0;
+    }
 }
 
 //Целочисленный FFT на 128 точек (radix-2, Q14) -> 8 полос спектра
@@ -1839,11 +1987,10 @@ static void viz_spectrum(void)
 
 //  Полноэкранный кадр
 
-//  Каждая строка — CUP + контент (не шире cols-1 ячеек) + EL
+// Каждая строка — CUP + контент (не шире cols-1 ячеек) + EL
 
 //Транзитное сообщение:
-//Рисуется в строке футера вместо подсказок (заменяет printf во время игры — printf
-//поверх полного экрана ломал кадр)
+//Рисуется в строке футера вместо подсказок
 static void viz_msg_set(const char *m)
 {
     uint32_t i;
@@ -1879,7 +2026,7 @@ static void draw_viz(void)
     viz_spectrum();
     vo_out_reset();
 
-    //======== строка 0: имя модуля и часы ========
+    //======== Строка 0: Имя модуля и часы ========
     vo_cup(1, 1);
     vo_color("36m"); vo_s("modplay");
     vo_color("34m"); vo_s(" \xC2\xB7 ");
@@ -1941,7 +2088,7 @@ static void draw_viz(void)
         }
     }
 
-    //======== VU-каналы: полосы с градиентом, инструмент и нота ========
+    //======== VU-каналы: Полосы с градиентом, инструмент и нота ========
     for (r = 0; r < lay_ch_rows; r++)
     {
         vo_cup((int32_t)(lay_ch_top + r) + 1, 1);
@@ -2125,7 +2272,7 @@ static void draw_viz(void)
             }
             vo_el();
         }
-        //почти тишина: пунктир по центру (синий) — ось симметрии волны
+        //Почти тишина: Пунктир по центру (синий) - ось симметрии волны
         if (cur < 48)
         {
             vo_cup((int32_t)(lay_scope_top + quiet_row) + 1, 1);
@@ -2135,7 +2282,7 @@ static void draw_viz(void)
         }
     }
 
-    //======== Спектр: вертикальные полосы, градиент и пик-маркеры ========
+    //======== Спектр: Вертикальные полосы, градиент и пик-маркеры ========
     {
         uint32_t S = lay_spec_rows;
         uint32_t bw = (C - 2u - 7u) / 8u;         //ширина полосы, 1 ячейка между
@@ -2149,9 +2296,9 @@ static void draw_viz(void)
         }
         for (r = 0; r < S; r++)
         {
-            uint32_t base = (S - 1u - r) * 4u;    //низ ячейки в субуровнях
+            uint32_t base = (S - 1u - r) * 4u;    //Низ ячейки в субуровнях
             vo_cup((int32_t)(lay_spec_top + r) + 1, 1);
-            //градиент по высоте: верх белый, середина голубая, низ синий —
+            //Градиент по высоте: Верх белый, середина голубая, низ синий -
             //ярче там, где энергия выше (r = 0 — верхняя строка)
             vo_color(r < S / 3u ? "37m" :
                      (r < (2u * S) / 3u ? "36m" : "34m"));
@@ -2171,7 +2318,7 @@ static void draw_viz(void)
             }
             vo_el();
         }
-        //пик-маркеры ▀ (белые) над текущим уровнем полосы
+        //Пик-маркеры ▀ (белые) над текущим уровнем полосы
         for (k = 0; k < 8; k++)
         {
             uint32_t pk = viz_spec_peak[k];
@@ -2246,7 +2393,7 @@ static void draw_viz(void)
     }
     vo_el();
 
-    viz_write(viz_out, viz_out_n);
+    viz_flush_diff();
 }
 
 //Выход из полноэкранного режима:
@@ -2259,6 +2406,10 @@ static void viz_finish(void)
         viz_on = 0;
     }
     viz_msg_left = 0;
+    if (viz_cells) { mp_free(viz_cells); viz_cells = 0; }
+    if (viz_prev) { mp_free(viz_prev); viz_prev = 0; }
+    viz_alloc_cols = 0;
+    viz_alloc_rows = 0;
 }
 
 //Запуск полноэкранного режима:
@@ -2377,6 +2528,50 @@ static void viz_setup(void)
         if (lay_pl_rows < 4u) { lay_pl_rows = 0; lay_pl_w = 0; }
     }
 
+    //---- Сетка ячеек для дифференциальной перерисовки ----
+    //Если геометрия не менялась — используем существующие буферы,
+    //но сбрасываем предыдущий кадр: экран сейчас будет очищен.
+    if (viz_cells && viz_prev &&
+        viz_alloc_cols == viz_cols && viz_alloc_rows == viz_rows)
+    {
+        uint32_t n = viz_cols * viz_rows, i;
+        for (i = 0; i < n; i++)
+        {
+            viz_prev[i].cp = ' ';
+            viz_prev[i].col = VIZ_COL_SPACE;
+        }
+    }
+    else
+    {
+        uint32_t n = viz_cols * viz_rows;
+
+        if (viz_cells) { mp_free(viz_cells); viz_cells = 0; }
+        if (viz_prev) { mp_free(viz_prev); viz_prev = 0; }
+
+        viz_cells = (viz_cell_t *)mp_malloc(n * sizeof(viz_cell_t));
+        viz_prev = (viz_cell_t *)mp_malloc(n * sizeof(viz_cell_t));
+        if (!viz_cells || !viz_prev)
+        {
+            if (viz_cells) { mp_free(viz_cells); viz_cells = 0; }
+            if (viz_prev) { mp_free(viz_prev); viz_prev = 0; }
+            viz_alloc_cols = 0;
+            viz_alloc_rows = 0;
+            viz_on = 0;
+            tprintf("modplay: нет памяти для визуализации\n");
+            return;
+        }
+        viz_alloc_cols = viz_cols;
+        viz_alloc_rows = viz_rows;
+        {
+            uint32_t n = viz_cols * viz_rows, i;
+            for (i = 0; i < n; i++)
+            {
+                viz_prev[i].cp = ' ';
+                viz_prev[i].col = VIZ_COL_SPACE;
+            }
+        }
+    }
+
     //---- Экран: Черный фон до очистки, курсор в угол ----
     viz_write("\x1b[40m\x1b[2J\x1b[H", 12);
 
@@ -2390,11 +2585,10 @@ static void viz_setup(void)
     scope_agc = 1024;
     viz_msg_left = 0;
     viz_on = 1;
-    draw_viz();                       //мгновенный первый кадр (данные нулевые)
+    draw_viz();                       //Мгновенный первый кадр (данные нулевые)
 }
 
-//Сброс визуализационного состояния при смене трека + мгновенный кадр:
-//агc-и полосы спектра не должны тащить хвосты от предыдущей песни
+//Сброс визуализационного состояния при смене трека + мгновенный кадр
 static void viz_track_reset(void)
 {
     s_zero8((void *)viz_peak, sizeof(viz_peak));
@@ -2471,7 +2665,7 @@ static void player_init(void)
 }
 
 
-//  Плейлист: сборка из аргументов командной строки и каталогов
+//  Плейлист: Сборка из аргументов командной строки и каталогов
 
 static void pl_add(const char *path)
 {
@@ -2664,7 +2858,7 @@ static void core_poll_keys(void)
             pl_action = PL_ACT_PREV;
             song_ended = 1;
             paused = 0;
-            return;               //Не чистим дальше: повторные нажатия должны сработать на следующем треке
+            return;               //Не чистим дальше: Повторные нажатия должны сработать на следующем треке
         case ']':
             pl_action = PL_ACT_NEXT;
             song_ended = 1;
@@ -2877,7 +3071,7 @@ int mp_main(int argc, char *argv[])
 
     if (opt_wav_path) mp_audio_set_wav(opt_wav_path);
 
-    //плейлист: файлы и каталоги из командной строки
+    //Плейлист: Файлы и каталоги из командной строки
     pl_build(inputs, n_inputs);
     if (!pl_count)
     {
