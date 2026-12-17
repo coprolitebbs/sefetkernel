@@ -242,12 +242,14 @@ static void parse_and_execute_ansi(char cmd)
             if (col >= current_tty->console_cols) col = current_tty->console_cols - 1;//CONSOLE_COLS - 1;
             current_tty->cursor_x = col * current_tty->cell_w;//8;
             current_tty->cursor_y = row * current_tty->cell_h;//LINE_HEIGHT;
+            current_tty->pending_wrap = false;   //CUP задает позицию явно
         }
         else
         {
             // \x1B[H — Перевод в начало (Home)
             current_tty->cursor_x = 0;
             current_tty->cursor_y = 0;
+            current_tty->pending_wrap = false;
         }
         break;
     }
@@ -447,8 +449,8 @@ void kconsole_line_cursor_hide(void)
     kconsole_line_cursor_render_at(current_tty->line_cursor_cell_x, current_tty->line_cursor_cell_y, false);
 }
 
-//Вариант для канонического редактора ядра (cooked STDIN): ячейка уже
-//пересчитана редактором от конца строки, рисуем/стираем как есть
+//Вариант для канонического редактора ядра (cooked STDIN):
+//Ячейка уже пересчитана редактором от конца строки, рисуем/стираем как есть
 void kconsole_line_cursor_draw_at(uint32_t cell_x, uint32_t cell_y, bool draw_glyph)
 {
     if (!current_tty) return;
@@ -534,6 +536,18 @@ void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
 
     if (cp == '\b')
     {
+        //Курсор логически стоит в последней колонке (перенос отложен).
+        if (current_tty->pending_wrap)
+        {
+            current_tty->pending_wrap = false;
+            uint32_t pcell_x = current_tty->cursor_x / current_tty->cell_w;
+            uint32_t pcell_y = current_tty->cursor_y / current_tty->cell_h;
+            if (pcell_y < current_tty->console_rows && pcell_x < current_tty->console_cols)
+                current_tty->matrix[pcell_y][pcell_x].codepoint = ' ';
+            if (fb && fb->clear_tile) fb->clear_tile(current_tty->cursor_x, current_tty->cursor_y, console_bgcolor);
+            else if (fb && fb->draw_codepoint) fb->draw_codepoint(current_tty->cursor_x, current_tty->cursor_y, current_tty->cursor_code, console_bgcolor);
+            return;
+        }
         uint32_t current_row = current_tty->cursor_y / current_tty->cell_h;
         if (current_row > current_tty->input_start_y)
         {
@@ -576,6 +590,7 @@ void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
 
     if (cp == '\n')
     {
+        current_tty->pending_wrap = false;   //отложенный перенос поглощается реальным
         current_tty->cursor_x = 0;
         current_tty->cursor_y += current_tty->cell_h;
         if (current_tty->cursor_y >= (current_tty->console_rows * current_tty->cell_h)) kconsole_scroll_up();
@@ -585,12 +600,14 @@ void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
 
     if (cp == '\r')
     {
+        current_tty->pending_wrap = false;
         current_tty->cursor_x = 0;
         return;
     }
 
     if (cp == '\t')
     {
+        current_tty->pending_wrap = false;
         current_tty->cursor_x += 4 * current_tty->cell_w;
         if (current_tty->cursor_x >= (current_tty->console_cols * current_tty->cell_w))
         {
@@ -600,6 +617,18 @@ void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
             else sync_input_grid_down();
         }
         return;
+    }
+
+    //Реализация отложенного переноса: Если предыдущий символ попал в последнюю колонку,
+    //курсор всё ещё стоит на ней;
+    //Реальный перенос делаем только сейчас, когда действительно печатаем следующий символ
+    if (current_tty->pending_wrap)
+    {
+        current_tty->pending_wrap = false;
+        current_tty->cursor_x = 0;
+        current_tty->cursor_y += current_tty->cell_h;
+        if (current_tty->cursor_y >= (current_tty->console_rows * current_tty->cell_h)) kconsole_scroll_up();
+        else sync_input_grid_down();
     }
 
     uint32_t cell_x = current_tty->cursor_x / current_tty->cell_w;
@@ -622,9 +651,6 @@ void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
     else if (fb && fb->clear_tile)
     {
         //Глиф печатается без заливки и ложится поверх старых пикселей ячейки.
-        //Сперва возвращаем ячейке исходный вид (пиксели обоев или цвет фона),
-        //и только потом рисуем глиф — иначе при перерисовке строки (история команд, backspace)
-        //новый текст печатается поверх старого и остается грязь из символов
         fb->clear_tile(current_tty->cursor_x, current_tty->cursor_y, console_bgcolor);
     }
 
@@ -635,10 +661,10 @@ void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
     current_tty->cursor_x += current_tty->cell_w;
     if (current_tty->cursor_x >= (current_tty->console_cols * current_tty->cell_w))
     {
-        current_tty->cursor_x = 0;
-        current_tty->cursor_y += current_tty->cell_h;
-        if (current_tty->cursor_y >= (current_tty->console_rows * current_tty->cell_h)) kconsole_scroll_up();
-        else sync_input_grid_down();
+        //VT100/xterm: Курсор остается в последней колонке,
+        //перенос откладывается до печати следующего символа.
+        current_tty->cursor_x -= current_tty->cell_w;
+        current_tty->pending_wrap = true;
     }
 }
 
@@ -775,6 +801,7 @@ void kconsole_scroll_up(void)
     }
 
     current_tty->cursor_y = (current_tty->console_rows - 1) * current_tty->cell_h;
+    current_tty->pending_wrap = false;   //после скролла перенос уже состоялся
 }
 
 
@@ -835,10 +862,11 @@ void kconsole_clear_screen(void)
     current_tty->input_start_x = 0;
     current_tty->input_start_y = 0;
     current_tty->line_cursor_pos = 0;
+    current_tty->pending_wrap = false;
 
     if (console_bg_active && fb->fill_rect)
     {
-        //заливаем по фактическим размерам текущего режима графического слоя:
+        //Заливаем по фактическим размерам текущего режима графического слоя:
         //bootinfo описывает только загрузочный режим и после смены
         //разрешения на ходу (SYS_GRAPH_INFO, GRAPH_INFO_SET_MODE) устаревает
         uint32_t w = boot_info ? boot_info->width : 0;

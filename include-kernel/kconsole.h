@@ -120,6 +120,11 @@ typedef struct tty
     uint32_t cursor_x;
     uint32_t cursor_y;
 
+    //Deferred wrap (семантика VT100/xterm): Печать в последней колонке не
+    //переносит курсор немедленно — перенос откладывается до печати следующего
+    //символа.
+    bool pending_wrap;
+
     //Ширина/высота консоли в знакоместах
     uint32_t console_cols;
     uint32_t console_rows;
@@ -139,7 +144,7 @@ typedef struct tty
 
     uint32_t cooked_reader_pid;
 
-    //Сессия терминала (Unix DAC): креды юзера, выполнившего вход через login.
+    //Сессия терминала (Unix DAC): Креды юзера, выполнившего вход через login.
     //UID_NOBODY (0xFFFF, см. task.h) = вход еще не выполнен. Заполняется
     //SYS_LOGIN; по непустой сессии kernel_init_thread продолжает загрузку
     uint32_t session_uid;

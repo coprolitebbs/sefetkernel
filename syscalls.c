@@ -1858,7 +1858,7 @@ static uint32_t sys_chuser_is_superuser(const char *name)
 //SYS_CHUSER (ebx = const char *name, ecx = const char *pass):
 //Смена пользователя текущей задачей — команда chuser в shell.
 //Аутентификация в ядре: имя/пароль сверяются с /config/boot/users.cfg
-//(hash = SHA256(salt || password)), su — по groups.cfg.
+//(hash = SHA256(salt || password)), su - по groups.cfg.
 //Разрешён только залогиненной задаче: Начальный вход — через login (SYS_LOGIN).
 //На успехе (eax = 0) креды получают вызвавшая задача и сессия терминала;
 //дети (команды shell) наследуют новые креды через task_init_creds.
@@ -1871,7 +1871,7 @@ void systemcall_chuser(struct regs *r)
         return;
     }
 
-    //Смена — только для залогиненных; UID_NOBODY должен идти через login
+    //Смена - только для залогиненных; UID_NOBODY должен идти через login
     if (t->uid == UID_NOBODY)
     {
         r->eax = (uint32_t)-1;
@@ -1924,45 +1924,10 @@ void systemcall_chuser(struct regs *r)
         return;
     }
 
-    //--- salt || password -> SHA-256 -> hex ---
-    uint8_t msg[8 + sizeof(kpass)];
-    uint32_t msg_len = 0;
-
-    //соль: hex -> байты
-    for (int i = 0; i < 8; i++)
-    {
-        uint8_t hi = 0, lo = 0;
-        char ch = salt_hex[i * 2];
-        hi = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
-           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10) : 0;
-        ch = salt_hex[i * 2 + 1];
-        lo = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
-           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10) : 0;
-        msg[msg_len++] = (uint8_t)((hi << 4) | lo);
-    }
-
-    uint32_t pass_len = 0;
-    while (kpass[pass_len]) pass_len++;
-    for (uint32_t i = 0; i < pass_len; i++) msg[msg_len++] = (uint8_t)kpass[i];
-
-    uint8_t digest[KSHA256_DIGEST_SIZE];
-    char calc_hex[KSHA256_HEX_SIZE];
-    ksha256(msg, msg_len, digest);
-    ksha256_hex(digest, calc_hex);
-
-
-    //Сравнение без чувствительности к регистру (как в login)
-    int match = 1;
-    for (int i = 0; i < KSHA256_DIGEST_SIZE * 2; i++)
-    {
-        char a = calc_hex[i];
-        char b = hash_hex[i];
-        if (a >= 'A' && a <= 'F') a += 32;
-        if (b >= 'A' && b <= 'F') b += 32;
-        if (a != b) { match = 0; break; }
-    }
-
-    if (!match)
+    //--- salt || password -> SHA-256 -> сравнение с записью hash ---
+    //Схема целиком в ksha256.c — общем модуле с login (ksha256_password_verify):
+    //hex-соль, склейка salt||password, хэш и сравнение без учёта регистра
+    if (!ksha256_password_verify(salt_hex, kpass, hash_hex))
     {
         //Пауза при неверном пароле — замедляем перебор из Ring 3
         for (volatile uint32_t s = 0; s < 4000000; s++) { }
@@ -2611,8 +2576,6 @@ void systemcall_graph_info(struct regs *r)
         //com_puts("\n");
         //Внутри ядро меняет глобальное состояние графического слоя, а трамплин real mode
         //(vbe_rm_exec) уходит в BIOS int 10h.
-        //Прилетевший посреди этого IRQ0 с schedule() переключает CR3/esp, и контекст продолжения
-        //смены режима становится мусором.
         //Держим блокировку до конца redraw консолей
         uint8_t saved_sched_lock = kernel_schedule_lock;
         kernel_schedule_lock = 1;
@@ -2625,7 +2588,7 @@ void systemcall_graph_info(struct regs *r)
             r->eax = (uint32_t)rc;
             return;
         }
-        //геометрия консолей привязана к разрешению: пересчитываем окна TTY под новый режим и очищаем экран
+        //геометрия консолей привязана к разрешению: Пересчитываем окна TTY под новый режим и очищаем экран
         kconsole_mode_changed();
         kernel_schedule_lock = saved_sched_lock;
         r->eax = 0;
@@ -2640,7 +2603,7 @@ void systemcall_graph_info(struct regs *r)
 
 
 
-//SYS_GR_PRIM: примитивы графического слоя из Ring-3 —
+//SYS_GR_PRIM: примитивы графического слоя из Ring-3 -
 //заливка, линия (диагонали на Geode идут аппаратным векторным движком GP),
 //копирование области внутри экрана (GP BLT) и блит RAM->FB.
 //Примитивы сознательно идут через gr_* активного драйвера, а не через fb-драйвер:

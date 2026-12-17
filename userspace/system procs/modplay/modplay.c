@@ -74,17 +74,16 @@
 //Модули писались под фильтрованный звук настоящей машины.
 //
 //Вывод:
-//общая для SefetOS аудио-библиотека uaudio (стерео S16_LE 44.1 кГц или -rate,
-//при отказе — моно;
+//Общая для SefetOS аудио-библиотека uaudio (стерео S16_LE 44.1 кГц или -rate, при отказе — моно;
 //Кольцо семплов пополняется кусками по 256 кадров, старт после двух залитых буферов);
 //POSIX/Windows — OSS /dev/dsp либо WAV-файл (-wav FILE, по умолчанию modplay-out.wav;
-//вывод в реальном времени, -fast — быстрый рендер без выдерживания темпа).
+//вывод в реальном времени, -fast - быстрый рендер без выдерживания темпа).
 //
 //Плейлист:
 //В плейлист попадают все файлы, перечисленные в командной строке;
 //Каталог в командной строке добавляет свои .mod-файлы первого уровня
 //(с параметром -r — рекурсивно, глубина до 8, скрытые записи пропускаются, имена сортируются).
-//Клавиши [ и ] — предыдущий/следующий трек.
+//Клавиши [ и ] - предыдущий/следующий трек.
 //
 //Кроссплатформенность:
 //Ядро modplay.c не знает о платформе и зовет только обертки mp_* из include/mp_platform.h.
@@ -507,7 +506,7 @@ static uint32_t cur_smp[32];          //текущий инструмент ка
 
 static uint32_t viz_mixed_frames;     //смешано кадров всего (для часов визуализации)
 
-//---- плейлист ----
+//---- Плейлист ----
 #define PL_MAX           256          //максимальное число треков
 #define PL_PATH_MAX      512          //максимальная длина пути
 #define PL_DIR_MAX_DEPTH 8            //глубина рекурсии (-r)
@@ -1176,7 +1175,7 @@ static void process_cell(uint32_t ch)
             break;
     }
 
-    //---- ноты ----
+    //---- Ноты ----
     if (cmd == 0x3 || cmd == 0x5)
     {
         //tone portamento - инструмент меняется без перезапуска сэмпла
@@ -1215,7 +1214,7 @@ static void process_cell(uint32_t ch)
         if (period) viz_note[ch] = (uint16_t)period;
     }
 
-    //---- отложенные громкостные команды ----
+    //---- Отложенные громкостные команды ----
     if (pending_vol >= 0)
     {
         //C00 и EC0 — просто громкость 0
@@ -1252,7 +1251,7 @@ static void apply_tick(uint32_t ch)
         c->cut_tick = -1;
     }
 
-    //retrigger (E9x): перезапуск с crossfade и мягкой атакой
+    //retrigger (E9x): Перезапуск с crossfade и мягкой атакой
     if (c->retrig_speed && tick_in_row &&
         tick_in_row % c->retrig_speed == 0)
     {
@@ -1495,7 +1494,7 @@ static uint32_t mix_frames(int16_t *out, uint32_t frames)
                 }
             }
 
-            //---- основной голос ----
+            //---- Основной голос ----
             if (c->playing && c->data)
             {
                 if (c->rvol)
@@ -1673,7 +1672,8 @@ static void vo_cp(uint32_t cp)
     {
         viz_cell_t *c = &viz_cells[viz_cur_row * viz_cols + viz_cur_col];
         c->cp = cp;
-        c->col = viz_cur_color;
+        //Нормализация: Цвет пробела на вид не влияет (глиф пустой)
+        c->col = (cp == ' ') ? VIZ_COL_SPACE : viz_cur_color;
     }
     if (viz_cur_col < viz_cols) viz_cur_col++;
 }
@@ -1727,7 +1727,7 @@ static void vo_u_z(uint32_t v, uint32_t width)
     while (t > 0) vo_cp((uint32_t)tmp[--t]);
 }
 
-//CUP, 1-based координаты (1;1 — левый верхний угол): просто курсор в сетке
+//CUP, 1-based координаты (1;1 — левый верхний угол): Просто курсор в сетке
 static void vo_cup(int32_t row1, int32_t col1)
 {
     if (row1 < 1) row1 = 1;
@@ -1738,8 +1738,9 @@ static void vo_cup(int32_t row1, int32_t col1)
     if (viz_cur_col >= viz_cols) viz_cur_col = viz_cols ? viz_cols - 1u : 0u;
 }
 
-//EL (стирание до конца строки): заполняем хвост строки пробелами текущего цвета.
-//Курсор не двигается — как и настоящий EL.
+//EL (стирание до конца строки): Заполняем хвост строки пробелами.
+//Цвет пробелов не влияет на вид (глиф пустой) - пишем общий VIZ_COL_SPACE,
+//чтобы дифф не считал хвост строки изменённым при смене текущего цвета.
 static void vo_el(void)
 {
     if (!viz_cells || !viz_cols || !viz_rows) return;
@@ -1750,7 +1751,7 @@ static void vo_el(void)
         {
             viz_cell_t *c = &viz_cells[viz_cur_row * viz_cols + col];
             c->cp = ' ';
-            c->col = viz_cur_color;
+            c->col = VIZ_COL_SPACE;
             col++;
         }
     }
@@ -2530,7 +2531,7 @@ static void viz_setup(void)
 
     //---- Сетка ячеек для дифференциальной перерисовки ----
     //Если геометрия не менялась — используем существующие буферы,
-    //но сбрасываем предыдущий кадр: экран сейчас будет очищен.
+    //но сбрасываем предыдущий кадр: Экран сейчас будет очищен.
     if (viz_cells && viz_prev &&
         viz_alloc_cols == viz_cols && viz_alloc_rows == viz_rows)
     {

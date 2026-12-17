@@ -16,8 +16,8 @@
  */
 
 //Ядерный SHA-256 (FIPS 180-4), только freestanding C.
-//Алгоритм совпадает с userspace/system procs/login/sha256.c — там он проверяет
-//пароли при входе в систему, здесь — при смене пользователя (SYS_CHUSER).
+//Единственный источник SHA-256 и схемы паролей users.cfg:
+//Компилируется и в ядро (SYS_CHUSER), и в пользовательские программы (login)
 
 #include "include-kernel/ksha256.h"
 
@@ -182,4 +182,71 @@ void ksha256_hex(const uint8_t *digest, char *out_hex)
         out_hex[i * 2 + 1] = hexdig[digest[i] & 0xF];
     }
     out_hex[KSHA256_DIGEST_SIZE * 2] = '\0';
+}
+
+//=== Пароли users.cfg (общий код login и SYS_CHUSER) ===
+
+//Хэширование пароля с солью:
+//hash = SHA256(salt_bytes || password_bytes).
+//Соль переводится из hex-строки users.cfg побайтово и подаётся в контекст
+//порциями по байту — без промежуточного буфера и без ограничения на длину
+//пароля (ctx-функции этого же файла).
+int ksha256_password_hex(const char *salt_hex, const char *password, char *out_hex)
+{
+    ksha256_ctx_t ctx;
+    uint8_t digest[KSHA256_DIGEST_SIZE];
+    uint32_t sn = 0, pn = 0, i;
+
+    if (!salt_hex || !password) return -1;
+
+    while (salt_hex[sn]) sn++;
+    if (sn == 0 || (sn & 1u)) return -1;   //пустая или нечётная hex-строка
+
+    ksha256_init(&ctx);
+    for (i = 0; i < sn; i += 2)
+    {
+        uint8_t hi, lo, sb;
+        char ch = salt_hex[i];
+        hi = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
+           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10)
+           : (ch >= 'A' && ch <= 'F') ? (uint8_t)(ch - 'A' + 10) : 0;
+        ch = salt_hex[i + 1];
+        lo = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
+           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10)
+           : (ch >= 'A' && ch <= 'F') ? (uint8_t)(ch - 'A' + 10) : 0;
+        sb = (uint8_t)((hi << 4) | lo);
+        ksha256_update(&ctx, &sb, 1);
+    }
+
+    while (password[pn]) pn++;
+    ksha256_update(&ctx, (const uint8_t *)password, pn);
+
+    ksha256_final(&ctx, digest);
+    ksha256_hex(digest, out_hex);
+    return 0;
+}
+
+//Сравнение двух hex-хэшей без учёта регистра.
+//calc_hex всегда полные 64 символа (генерируются ksha256_hex),
+//поэтому повреждённая (короткая) запись из users.cfg просто не совпадёт.
+int ksha256_hex_equal_ci(const char *a, const char *b)
+{
+    for (int i = 0; i < KSHA256_DIGEST_SIZE * 2; i++)
+    {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'F') ca += 32;
+        if (cb >= 'A' && cb <= 'F') cb += 32;
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
+//Полная проверка пароля против записи "hash" из users.cfg
+int ksha256_password_verify(const char *salt_hex, const char *password,
+                            const char *stored_hex)
+{
+    char calc[KSHA256_HEX_SIZE];
+    if (!stored_hex) return 0;
+    if (ksha256_password_hex(salt_hex, password, calc) != 0) return 0;
+    return ksha256_hex_equal_ci(calc, stored_hex);
 }

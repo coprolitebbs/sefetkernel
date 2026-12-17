@@ -423,10 +423,6 @@
 		<Unit filename="userspace/system procs/login/login.c">
 			<Option compilerVar="CC" />
 		</Unit>
-		<Unit filename="userspace/system procs/login/sha256.c">
-			<Option compilerVar="CC" />
-		</Unit>
-		<Unit filename="userspace/system procs/login/sha256.h" />
 		<Unit filename="userspace/system procs/ls/ls.c">
 			<Option compilerVar="CC" />
 		</Unit>

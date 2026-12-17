@@ -244,6 +244,10 @@ $CC $USER_CCFLAGS_ELF -c userspace/lib/umemory.c -o bin/u_memory_elf.o
 #Библиотечка стандартных функций
 $CC $USER_CCFLAGS -c lib.c -o bin/u_lib.o
 $CC $USER_CCFLAGS_ELF -c lib.c -o bin/u_lib_elf.o
+#SHA-256 и схема паролей users.cfg — общий модуль ядра и юзерспейса (как lib.c):
+#его использует и login, и SYS_CHUSER внутри ядра
+$CC $USER_CCFLAGS -c ksha256.c -o bin/u_ksha256.o
+$CC $USER_CCFLAGS_ELF -c ksha256.c -o bin/u_ksha256_elf.o
 #Библиотечка чтения секционированных конфигов
 $CC $USER_CCFLAGS -c userspace/lib/uconfig.c -o bin/u_uconfig.o
 $CC $USER_CCFLAGS_ELF -c userspace/lib/uconfig.c -o bin/u_uconfig_elf.o
@@ -333,9 +337,8 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/sbconfig/sbconfig.c" -o bin/u_s
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/modplay.c" -o bin/u_modplay.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bin/u_modplay_sefet.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/main_sefet.c" -o bin/u_modplay_main.o
-#login — программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 + SYS_LOGIN
+#login — программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 (ksha256.c) + SYS_LOGIN
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/login.c" -o bin/u_login.o
-$CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/sha256.c" -o bin/u_login_sha256.o
 
 # Линк flat-бинарника без ELF-заголовков
 # Базовый адрес 0x48000000 - USER_VA_BASE из task.h: выше identity-окна видео
@@ -381,7 +384,7 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_sbconfig.o -o bin/s
 #modplay
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o bin/u_modplay_sefet.o bin/u_modplay_main.o -o bin/modplay.elf
 #login — вход в систему
-$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_login.o bin/u_login_sha256.o -o bin/login.elf
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_ksha256_elf.o bin/u_login.o -o bin/login.elf
 
 #clear
 #Чистим объектники после линковки
@@ -487,7 +490,7 @@ create_fat_image() {
 
 }
 
-create_fat_image output/fat12_720.img 720 bin/boot_720.bin
+#create_fat_image output/fat12_720.img 720 bin/boot_720.bin
 create_fat_image output/fat12_1440.img 1440 bin/boot_1440.bin
 
 #rm -rf tmp_fat12

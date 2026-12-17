@@ -23,7 +23,8 @@
 //
 //Схема входа:
 //  1. Читает /config/boot/users.cfg ({user:имя}: uid, gid, salt, hash);
-//  2. hash = SHA256(salt_hex || пароль), соль лежит в users.cfg открытым текстом;
+//  2. hash = SHA256(salt_hex || пароль) — проверка через ksha256.c (общий
+//     модуль ядра, тот же код использует SYS_CHUSER при chuser);
 //  3. При совпадении проверяет /config/boot/groups.cfg: членство в группе
 //     superuser даёт флаг su (все проверки прав ядром пропускаются);
 //  4. Вызывает SYS_LOGIN — ядро пишет креды в задачу и в сессию терминала.
@@ -33,8 +34,8 @@
 #include "../../include/uconfig.h"
 #include "../../include/fileattrs.h"
 #include "../../include/syscall.h"   //TTY_ECHO (маскирование пароля)
-#include "../../../include-kernel/lib.h"  //strlen и прочие строки lib.c
-#include "sha256.h"
+#include "../../../include-kernel/lib.h"    //strlen и прочие строки lib.c
+#include "../../../include-kernel/ksha256.h" //SHA-256 и проверка пароля (принцип lib.c)
 
 #define USERS_CFG_PATH   "/config/boot/users.cfg"
 #define GROUPS_CFG_PATH  "/config/boot/groups.cfg"
@@ -88,7 +89,7 @@ static bool check_user(const char *name, const char *pass,
     section[pos] = '\0';
 
     char salt_hex[SALT_HEX_LEN + 1];
-    char hash_hex[SHA256_HEX_SIZE];
+    char hash_hex[KSHA256_HEX_SIZE];
 
     int uid_val = cfg_read_int(cfg, section, "uid", -1);
     int gid_val = cfg_read_int(cfg, section, "gid", -1);
@@ -98,48 +99,15 @@ static bool check_user(const char *name, const char *pass,
 
     if (uid_val < 0 || gid_val < 0 || !got_salt || !got_hash ||
         (int)strlen(salt_hex) != SALT_HEX_LEN ||
-        (int)strlen(hash_hex) != SHA256_DIGEST_SIZE * 2)
+        (int)strlen(hash_hex) != KSHA256_DIGEST_SIZE * 2)
     {
         return false;   //нет такого пользователя или запись повреждена
     }
 
-    //--- salt || password -> SHA-256 -> hex ---
-    uint8_t msg[SALT_HEX_LEN / 2 + MAX_INPUT];
-    uint32_t msg_len = 0;
-
-    //соль: hex -> байты
-    for (int i = 0; i < SALT_HEX_LEN / 2; i++)
-    {
-        uint8_t hi = 0, lo = 0;
-        char ch = salt_hex[i * 2];
-        hi = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
-           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10) : 0;
-        ch = salt_hex[i * 2 + 1];
-        lo = (ch >= '0' && ch <= '9') ? (uint8_t)(ch - '0')
-           : (ch >= 'a' && ch <= 'f') ? (uint8_t)(ch - 'a' + 10) : 0;
-        msg[msg_len++] = (uint8_t)((hi << 4) | lo);
-    }
-
-    uint32_t pass_len = strlen(pass);
-    for (uint32_t i = 0; i < pass_len; i++) msg[msg_len++] = (uint8_t)pass[i];
-
-    uint8_t digest[SHA256_DIGEST_SIZE];
-    char calc_hex[SHA256_HEX_SIZE];
-    sha256(msg, msg_len, digest);
-    sha256_hex(digest, calc_hex);
-
-    //Сравнение без чувствительности к регистру (хэш в конфиге обычно в нижнем)
-    bool match = true;
-    for (int i = 0; i < SHA256_DIGEST_SIZE * 2; i++)
-    {
-        char a = calc_hex[i];
-        char b = hash_hex[i];
-        if (a >= 'A' && a <= 'F') a += 32;
-        if (b >= 'A' && b <= 'F') b += 32;
-        if (a != b) { match = false; break; }
-    }
-
-    if (!match) return false;
+    //--- salt || password -> SHA-256 -> сравнение с записью hash ---
+    //Вся схема (hex-соль, склейка, хэш, сравнение без учёта регистра) —
+    //в ksha256.c, общем модуле с SYS_CHUSER (см. ksha256_password_verify)
+    if (!ksha256_password_verify(salt_hex, pass, hash_hex)) return false;
 
     *out_uid = (uint32_t)uid_val;
     *out_gid = (uint32_t)gid_val;
