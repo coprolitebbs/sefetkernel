@@ -38,6 +38,11 @@ typedef struct {
 } fm_stat_t;
 
 #define FM_ATTR_DIRECTORY 0x01
+// Численно совпадает с FS_ATTR_* из fileattrs.h (SEFETOS)
+#define FM_ATTR_READONLY  0x02
+#define FM_ATTR_HIDDEN    0x04
+#define FM_ATTR_SYSTEM    0x08
+#define FM_ATTR_ARCHIVE   0x10
 
 // Численно совпадает с FS_OPEN_* из fileattrs.h (SEFETOS)
 #define FM_OPEN_READ     0x01

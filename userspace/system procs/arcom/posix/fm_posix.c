@@ -45,7 +45,7 @@ void fm_platform_init(void)
     raw.c_iflag &= ~(IXON | ICRNL);
     raw.c_cc[VMIN]  = 1;
     raw.c_cc[VTIME] = 0;
-    tcsetattr(0, TCSAFLUSH, &raw);   // тут TCSAFLUSH уместен: на входе мусор не нужен
+    tcsetattr(0, TCSAFLUSH, &raw);   // тут TCSAFLUSH нужен: На входе мусор не нужен
 }
 
 void fm_platform_shutdown(void)
@@ -83,9 +83,9 @@ void fm_get_geometry(uint32_t *cols, uint32_t *rows)
 // -------- Ввод --------
 
 // Читает 1 байт с таймаутом ~ms миллисекунд.
-// ВАЖНО: восстанавливаем termios через TCSANOW, а НЕ TCSAFLUSH —
-// иначе хвост escape-последовательности (стрелки, F-клавиши)
-// сбрасывается прямо из TTY-очереди, и мы видим только одиночный ESC.
+// Восстанавливаем termios через TCSANOW, а НЕ TCSAFLUSH -
+// иначе хвост escape-последовательности (стрелки, F-клавиши) сбрасывается прямо из TTY-очереди,
+// и мы видим только одиночный ESC.
 static int read_byte_timeout(unsigned char *out, int ms)
 {
     struct termios orig, raw;
@@ -103,7 +103,7 @@ static int read_byte_timeout(unsigned char *out, int ms)
     }
     while (r < 0 && errno == EINTR);
 
-    tcsetattr(0, TCSANOW, &orig);        // TCSANOW, не TCSAFLUSH — иначе теряем хвост ESC-последовательности
+    tcsetattr(0, TCSANOW, &orig);
     return r > 0 ? 1 : 0;
 }
 
@@ -286,6 +286,7 @@ int fm_readdir(fm_dir_handle_t *h, fm_dirent_t *out)
         {
             out->size = (uint32_t)st.st_size;
             if (S_ISDIR(st.st_mode)) out->attributes |= FM_ATTR_DIRECTORY;
+            if (!(st.st_mode & S_IWUSR)) out->attributes |= FM_ATTR_READONLY;
         }
         return FM_OK;
     }
@@ -306,6 +307,7 @@ int fm_stat(const char *path, fm_stat_t *st)
     st->size       = (uint32_t)s.st_size;
     st->attributes = 0;
     if (S_ISDIR(s.st_mode)) st->attributes |= FM_ATTR_DIRECTORY;
+    if (!(s.st_mode & S_IWUSR)) st->attributes |= FM_ATTR_READONLY;
     return FM_OK;
 }
 

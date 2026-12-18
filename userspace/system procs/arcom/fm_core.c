@@ -30,6 +30,12 @@
 
 
 // ============================================================
+// Режим отображения атрибутов (по F9).
+// По умолчанию выключен
+// ============================================================
+static int g_show_attrs = 0;
+
+// ============================================================
 // Панель
 // ============================================================
 
@@ -140,7 +146,32 @@ static int load_panel(panel_t *p)
 
     int base = (strcmp(p->path, "/") != 0) ? 1 : 0;
     sort_entries(&p->entries[base], p->count - base);
+
+    // Режим атрибутов:
+    //Добираем атрибуты каждого реального элемента отдельным stat (синтетический ".." пропускаем — он всегда каталог).
+    // readdir на FAT12 отдаёт атрибуты сразу(это байты записи каталога),
+    //на EXT2 в dirent попадает только признак каталога,
+    //остальное живёт в иноде, и за ним приходится ходить отдельно.
+    if (g_show_attrs) {
+        for (int i = base; i < p->count; i++) {
+            char full[FM_PATH_MAX];
+            join_path(full, p->path, p->entries[i].name);
+            fm_stat_t st;
+            if (fm_stat(full, &st) == FM_OK)
+                p->entries[i].attributes |= (uint8_t)st.attributes;
+        }
+    }
+
     return FM_OK;
+}
+
+// Перечитать каталог, сохранив позицию курсора
+// (нужно при переключении режима отображения атрибутов)
+static void reload_panel_keep_sel(panel_t *p)
+{
+    int sel = p->selected;
+    load_panel(p);
+    if (sel < p->count) p->selected = sel;
 }
 
 // ============================================================
@@ -165,6 +196,21 @@ static void scrollbar_geom(int total, int visible,
         *out_thumb_top = (scroll * (visible - th)) / max_top;
 }
 
+// Тег атрибутов в квадратных скобках
+// D - каталог, R - read-only, H - hidden, S - system, A - archive.
+// Отсутствующий атрибут рисуется как '-'. Фиксированная ширина тега (7  знакомест)
+//держит имена во всех строках выровненными в одну колонку.
+static void draw_attr_tag(const fm_dirent_t *e)
+{
+    ui_putc('[');
+    ui_putc((e->attributes & FM_ATTR_DIRECTORY) ? 'D' : '-');
+    ui_putc((e->attributes & FM_ATTR_READONLY)  ? 'R' : '-');
+    ui_putc((e->attributes & FM_ATTR_HIDDEN)    ? 'H' : '-');
+    ui_putc((e->attributes & FM_ATTR_SYSTEM)    ? 'S' : '-');
+    ui_putc((e->attributes & FM_ATTR_ARCHIVE)   ? 'A' : '-');
+    ui_putc(']');
+}
+
 static void draw_entry(fm_dirent_t *e, int sel, int is_active, int content_w)
 {
     if (sel && is_active) {
@@ -175,17 +221,22 @@ static void draw_entry(fm_dirent_t *e, int sel, int is_active, int content_w)
         ui_color_rgb(FM_FILE_FG, FM_BG);           // amber on black
     }
 
+    // Ширина префикса: "[D] " (4) в обычном режиме или "[D-RHSA]" (7) с атрибутами
+    int tag_w = g_show_attrs ? 7 : 4;
+
     if (is_dir(e)) {
-        ui_putc('['); ui_putc('D'); ui_putc(']'); ui_putc(' ');
-        int mn = content_w - 4;
+        if (g_show_attrs) draw_attr_tag(e);
+        else { ui_putc('['); ui_putc('D'); ui_putc(']'); ui_putc(' '); }
+        int mn = content_w - tag_w;
         if (mn < 1) mn = 1;
         int nl = (int)strlen(e->name);
         if (nl > mn) nl = mn;
         for (int i = 0; i < nl; i++) ui_putc(e->name[i]);
         for (int i = nl; i < mn; i++) ui_putc(' ');
-    } else if (content_w >= 14) {
-        ui_putc(' '); ui_putc(' '); ui_putc(' '); ui_putc(' ');
-        int mn = content_w - 13;
+    } else if (content_w >= tag_w + 10) {
+        if (g_show_attrs) draw_attr_tag(e);
+        else { ui_putc(' '); ui_putc(' '); ui_putc(' '); ui_putc(' '); }
+        int mn = content_w - tag_w - 9;
         if (mn < 1) mn = 1;
         int nl = (int)strlen(e->name);
         if (nl > mn) nl = mn;
@@ -200,13 +251,24 @@ static void draw_entry(fm_dirent_t *e, int sel, int is_active, int content_w)
         while (sn) ui_putc(sz[--sn]);
         ui_putc(' ');
     } else {
-        ui_putc(' '); ui_putc(' ');
-        int mn = content_w - 2;
-        if (mn < 1) mn = 1;
-        int nl = (int)strlen(e->name);
-        if (nl > mn) nl = mn;
-        for (int i = 0; i < nl; i++) ui_putc(e->name[i]);
-        for (int i = nl; i < mn; i++) ui_putc(' ');
+        if (g_show_attrs && content_w >= tag_w + 1) {
+            // Узкий экран: Рисуем тег без колонки размера
+            draw_attr_tag(e);
+            int mn = content_w - tag_w;
+            if (mn < 1) mn = 1;
+            int nl = (int)strlen(e->name);
+            if (nl > mn) nl = mn;
+            for (int i = 0; i < nl; i++) ui_putc(e->name[i]);
+            for (int i = nl; i < mn; i++) ui_putc(' ');
+        } else {
+            ui_putc(' '); ui_putc(' ');
+            int mn = content_w - 2;
+            if (mn < 1) mn = 1;
+            int nl = (int)strlen(e->name);
+            if (nl > mn) nl = mn;
+            for (int i = 0; i < nl; i++) ui_putc(e->name[i]);
+            for (int i = nl; i < mn; i++) ui_putc(' ');
+        }
     }
 }
 
@@ -308,7 +370,7 @@ static void draw_status_and_help(void)
     ui_reset_color();
 
     const char *help =
-        " F3 View  F4 Edit  F5 Copy  F6 Move  F7 MkDir  F8 Del  F10 Quit ";
+        " F3 View  F4 Edit  F5 Copy  F6 Move  F7 MkDir  F8 Del  F9 Attrs  F10 Quit ";
     ui_goto(0, help_y);
     ui_color_rgb(FM_HELP_FG, FM_HELP_BG);
     ui_putn_eol(help, (int)g_screen_cols);
@@ -560,7 +622,7 @@ int fm_run(void)
 
     if (g_screen_rows < 6 || g_screen_cols < 40) {
         ui_goto(0, 0);
-        ui_color(FM_FG, FM_BG, 0);
+        ui_color_rgb(FM_FG, FM_BG);
         ui_puts("Terminal too small: need at least 40x6");
         ui_reset_color();
         fm_read_key();
@@ -634,6 +696,15 @@ int fm_run(void)
         case FM_KEY_F6: act_copy_move(p, other, 1); render_all(); break;
         case FM_KEY_F7: act_mkdir(p);     render_all(); break;
         case FM_KEY_F8: act_delete(p);    render_all(); break;
+        case FM_KEY_F9:
+            g_show_attrs = !g_show_attrs;
+            set_status(g_show_attrs ? "Attributes on" : "Attributes off");
+            // Переопрос обеих панелей: в режиме атрибутов каждый элемент
+            // добирается stat-вызовом, поэтому перечитываем каталоги целиком
+            reload_panel_keep_sel(&g_left);
+            reload_panel_keep_sel(&g_right);
+            render_all();
+            break;
         case FM_KEY_F10: g_quit_requested = 1; break;
         default: break;
         }
