@@ -176,11 +176,12 @@ static uint32_t utf8_feed_byte(uint8_t b)
 static void parse_and_execute_ansi(char cmd)
 {
     ansi_buffer[ansi_buf_idx] = '\0';
-    //Переменные для парсинга числовых аргументов (поддерживаем до 3 параметров)
-    int args[3] = {0, 0, 0};
+    //Переменные для парсинга числовых аргументов
+    //(до 10 параметров: truecolor SGR 38;2;R;G;B / 48;2;R;G;B требует 5)
+    int args[10] = {0};
     int arg_count = 0;
     char *p = ansi_buffer;
-    while (*p && arg_count < 3)
+    while (*p && arg_count < 10)
     {
         if (*p >= '0' && *p <= '9')
         {
@@ -224,6 +225,38 @@ static void parse_and_execute_ansi(char cmd)
                     console_bgcolor = ansi_color_table[code - 40];
                     console_bg_active = true;                //взвод
                     if (fb && fb->set_bg) fb->set_bg(console_bgcolor);
+                }
+                else if (code == 38 && i + 4 < arg_count && args[i + 1] == 2)
+                {
+                    //SGR 38;2;R;G;B — прямой цвет текста (0x00RRGGBB)
+                    uint32_t r = (args[i + 2] > 255) ? 255 : (uint32_t)args[i + 2];
+                    uint32_t g = (args[i + 3] > 255) ? 255 : (uint32_t)args[i + 3];
+                    uint32_t b = (args[i + 4] > 255) ? 255 : (uint32_t)args[i + 4];
+                    console_fgcolor = 0x00000000u | (r << 16) | (g << 8) | b;
+                    if (fb && fb->set_fg) fb->set_fg(console_fgcolor);
+                    i += 4;
+                }
+                else if (code == 48 && i + 4 < arg_count && args[i + 1] == 2)
+                {
+                    //SGR 48;2;R;G;B — прямой цвет фона (0x00RRGGBB)
+                    uint32_t r = (args[i + 2] > 255) ? 255 : (uint32_t)args[i + 2];
+                    uint32_t g = (args[i + 3] > 255) ? 255 : (uint32_t)args[i + 3];
+                    uint32_t b = (args[i + 4] > 255) ? 255 : (uint32_t)args[i + 4];
+                    console_bgcolor = 0x00000000u | (r << 16) | (g << 8) | b;
+                    console_bg_active = true;                //взвод
+                    if (fb && fb->set_bg) fb->set_bg(console_bgcolor);
+                    i += 4;
+                }
+                else if (code == 39) //цвет текста по умолчанию
+                {
+                    console_fgcolor = DEFAULT_FG_COLOR;
+                    if (fb && fb->set_fg) fb->set_fg(DEFAULT_FG_COLOR);
+                }
+                else if (code == 49) //цвет фона по умолчанию
+                {
+                    console_bgcolor = DEFAULT_BG_COLOR;
+                    console_bg_active = false;
+                    if (fb && fb->set_bg) fb->set_bg(DEFAULT_BG_COLOR);
                 }
             }
         }

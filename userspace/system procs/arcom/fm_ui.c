@@ -93,6 +93,27 @@ void ui_color(int fg, int bg, int bold)
     out_put('m');
 }
 
+// Цвет из палитры как 0x00RRGGBB (kconsole: SGR 38;2;R;G;B / 48;2;R;G;B).
+void ui_color_rgb(unsigned fg, unsigned bg)
+{
+    out_str("\x1B[38;2;");
+    out_uint((fg >> 16) & 0xFFu);
+    out_put(';');
+    out_uint((fg >> 8) & 0xFFu);
+    out_put(';');
+    out_uint(fg & 0xFFu);
+    out_put('m');
+
+    out_str("\x1B[48;2;");
+    out_uint((bg >> 16) & 0xFFu);
+    out_put(';');
+    out_uint((bg >> 8) & 0xFFu);
+    out_put(';');
+    out_uint(bg & 0xFFu);
+    out_put('m');
+}
+
+
 void ui_reset_color(void) { out_str("\x1B[0m"); }
 void ui_inverse(void)     { out_str("\x1B[7m"); }
 void ui_puts(const char *s) { out_str(s); }

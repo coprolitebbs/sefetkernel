@@ -209,7 +209,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    printf("Сэнэбти, %s\n", name);
+    printf("\nСэнэбти, %s\n\n", name);
     if (su) printf("(superuser)\n");
 
     //Короткая пауза, чтобы приветствие успело отрисоваться, и выход:

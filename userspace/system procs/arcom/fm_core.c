@@ -25,69 +25,9 @@
 #include "include/fm_types.h"
 #include "include/fm_platform.h"
 #include "include/fm_core.h"
+#include "include/fm_ui.h"
 
-// -------- UI-примитив (fm_ui.c) --------
-void ui_init(void);
-void ui_shutdown(void);
-void ui_begin_frame(void);
-void ui_end_frame(void);
-void ui_goto(int x, int y);
-void ui_color(int fg, int bg, int bold);
-void ui_reset_color(void);
-void ui_inverse(void);
-void ui_puts(const char *s);
-void ui_putc(char c);
-void ui_pad(int count);
-void ui_putn(const char *s, int max);
-void ui_putn_eol(const char *s, int max);
-void ui_clear_eol(void);
 
-// ============================================================
-// Палитра в духе kload_screen.h, сведённая к 8-цветному ANSI
-// (kconsole.c понимает только SGR 30-37 / 40-47 + 1/0 bold)
-// ============================================================
-#define FM_BG          4   // blue   — фон панелей
-#define FM_FG          7   // white  — базовый текст на панели
-#define FM_BRDR_FG     7   // white  — рамка
-#define FM_TITLE_FG    7   // white  — путь в заголовке
-#define FM_DIR_FG      3   // yellow — каталоги
-#define FM_FILE_FG     7   // white  — файлы
-#define FM_SEL_FG      0   // black  — выделенная строка (текст)
-#define FM_SEL_BG      6   // cyan   — выделенная строка (фон)
-#define FM_STATUS_FG   0   // black  — статус-бар
-#define FM_STATUS_BG   6   // cyan
-#define FM_HELP_FG     0   // black  — нижняя подсказка
-#define FM_HELP_BG     7   // light-gray
-#define FM_SB_THUMB_FG 6   // cyan   — бегунок скроллбара
-#define FM_SB_TRACK_FG 4   // blue   — трек скроллбара (сливается с bg)
-
-// ============================================================
-// Псевдографика (U+2500..U+2518, Block: Box Drawing)
-// Все глифы занимают ровно 1 знакоместо; в UTF-8 — 3 байта.
-// Если на каком-то шрифте их вдруг нет — определите FM_ASCII_BOX,
-// и рамки вернутся к проверенному "+-|".
-// ============================================================
-//#define FM_ASCII_BOX 1
-
-#ifdef FM_ASCII_BOX
-  #define BOX_TL "+"
-  #define BOX_TR "+"
-  #define BOX_BL "+"
-  #define BOX_BR "+"
-  #define BOX_H  "-"
-  #define BOX_V  "|"
-  #define BOX_THUMB " "
-  #define BOX_TRACK " "
-#else
-  #define BOX_TL "\xE2\x94\x8C"   // ┌
-  #define BOX_TR "\xE2\x94\x90"   // ┐
-  #define BOX_BL "\xE2\x94\x94"   // └
-  #define BOX_BR "\xE2\x94\x98"   // ┘
-  #define BOX_H  "\xE2\x94\x80"   // ─
-  #define BOX_V  "\xE2\x94\x82"   // │
-  #define BOX_THUMB "\xE2\x96\x88" // █ (U+2588, есть в шрифте — thoth)
-  #define BOX_TRACK "\xE2\x96\x91" // ░ (U+2591, "светлый")
-#endif
 
 // ============================================================
 // Панель
@@ -228,11 +168,11 @@ static void scrollbar_geom(int total, int visible,
 static void draw_entry(fm_dirent_t *e, int sel, int is_active, int content_w)
 {
     if (sel && is_active) {
-        ui_color(FM_SEL_FG, FM_SEL_BG, 0);         // black on cyan
+        ui_color_rgb(FM_SEL_FG, FM_SEL_BG);        // black on amber block
     } else if (is_dir(e)) {
-        ui_color(FM_DIR_FG, FM_BG, 0);             // yellow on blue
+        ui_color_rgb(FM_DIR_FG, FM_BG);            // bright amber on black
     } else {
-        ui_color(FM_FILE_FG, FM_BG, 0);            // white on blue
+        ui_color_rgb(FM_FILE_FG, FM_BG);           // amber on black
     }
 
     if (is_dir(e)) {
@@ -291,10 +231,10 @@ static void draw_panel(panel_t *p, int is_active)
 
     // ---- Верхняя рамка: ┌──── /path ────┐ ----
     ui_goto(p->x, p->y);
-    ui_color(FM_BRDR_FG, FM_BG, 0);
+    ui_color_rgb(FM_BRDR_FG, FM_BG);
     ui_puts(BOX_TL);
 
-    // ВАЖНО: title_w == inner_w, а не inner_w - 2.
+    // title_w == inner_w, а не inner_w - 2.
     // Два угловых глифа (BOX_TL/BOX_TR) добавляются отдельно,
     // поэтому середина должна занимать ровно внутреннюю ширину.
     int title_w = inner_w;
@@ -306,9 +246,9 @@ static void draw_panel(panel_t *p, int is_active)
     int rpad = title_w - lpad - path_len;
 
     for (int i = 0; i < lpad; i++) ui_puts(BOX_H);
-    ui_color(FM_TITLE_FG, FM_BG, 1);              // путь — bold
+    ui_color_rgb(FM_TITLE_FG, FM_BG);             // путь
     for (int i = 0; i < path_len; i++) ui_putc(p->path[i]);
-    ui_color(FM_BRDR_FG, FM_BG, 0);
+    ui_color_rgb(FM_BRDR_FG, FM_BG);
     for (int i = 0; i < rpad; i++) ui_puts(BOX_H);
     ui_puts(BOX_TR);
 
@@ -318,39 +258,39 @@ static void draw_panel(panel_t *p, int is_active)
         ui_goto(p->x, p->y + 1 + row);
 
         // Левая рамка
-        ui_color(FM_BRDR_FG, FM_BG, 0);
+        ui_color_rgb(FM_BRDR_FG, FM_BG);
         ui_puts(BOX_V);
 
         // Контент
         if (idx < p->count) {
             draw_entry(&p->entries[idx], idx == p->selected, is_active, content_w);
         } else {
-            // Пустая строка должна явно закрасить blue-фон, иначе
+            // Пустая строка должна явно закрасить фон, иначе
             // ui_pad напишет пробелы без bg, и старая надпись из
-            // предыдущей директории останется в фреймбуфере SEFETOS
-            ui_color(FM_FG, FM_BG, 0);
+            // предыдущей директории останется в фреймбуфере SefetOS
+            ui_color_rgb(FM_FG, FM_BG);
             ui_pad(content_w);
         }
 
         // Скроллбар
         if (show_sb) {
             if (row >= thumb_top && row < thumb_top + thumb_h) {
-                ui_color(FM_SB_THUMB_FG, FM_BG, 1);   // █ cyan bold
+                ui_color_rgb(FM_SB_THUMB_FG, FM_BG);  // █
                 ui_puts(BOX_THUMB);
             } else {
-                ui_color(FM_SB_TRACK_FG, FM_BG, 0);   // ░ blue on blue
+                ui_color_rgb(FM_SB_TRACK_FG, FM_BG);  // ░
                 ui_puts(BOX_TRACK);
             }
         }
 
         // Правая рамка
-        ui_color(FM_BRDR_FG, FM_BG, 0);
+        ui_color_rgb(FM_BRDR_FG, FM_BG);
         ui_puts(BOX_V);
     }
 
     // ---- Нижняя рамка ----
     ui_goto(p->x, p->y + p->h - 1);
-    ui_color(FM_BRDR_FG, FM_BG, 0);
+    ui_color_rgb(FM_BRDR_FG, FM_BG);
     ui_puts(BOX_BL);
     for (int i = 0; i < inner_w; i++) ui_puts(BOX_H);
     ui_puts(BOX_BR);
@@ -363,14 +303,14 @@ static void draw_status_and_help(void)
     int help_y   = (int)g_screen_rows - 1;
 
     ui_goto(0, status_y);
-    ui_color(FM_STATUS_FG, FM_STATUS_BG, 0);
+    ui_color_rgb(FM_STATUS_FG, FM_STATUS_BG);
     ui_putn_eol(g_status, (int)g_screen_cols);
     ui_reset_color();
 
     const char *help =
         " F3 View  F4 Edit  F5 Copy  F6 Move  F7 MkDir  F8 Del  F10 Quit ";
     ui_goto(0, help_y);
-    ui_color(FM_HELP_FG, FM_HELP_BG, 1);
+    ui_color_rgb(FM_HELP_FG, FM_HELP_BG);
     ui_putn_eol(help, (int)g_screen_cols);
     ui_reset_color();
 }
@@ -402,7 +342,7 @@ static int prompt_input(const char *label, char *out, int max)
         draw_status_and_help();
 
         ui_goto(0, y);
-        ui_color(FM_HELP_FG, FM_HELP_BG, 1);
+        ui_color_rgb(FM_FG, FM_BG);
         for (int i = 0; label[i]; i++) ui_putc(label[i]);
         for (int i = 0; i < len; i++) ui_putc(out[i]);
         ui_putc('_');
