@@ -387,6 +387,11 @@
 		<Unit filename="userspace/system procs/arcom/include/fm_core.h" />
 		<Unit filename="userspace/system procs/arcom/include/fm_platform.h" />
 		<Unit filename="userspace/system procs/arcom/include/fm_types.h" />
+		<Unit filename="userspace/system procs/arcom/include/fm_ui.h">
+			<Option compilerVar="CC" />
+			<Option compile="1" />
+			<Option link="1" />
+		</Unit>
 		<Unit filename="userspace/system procs/arcom/posix/fm_posix.c">
 			<Option compilerVar="CC" />
 		</Unit>
