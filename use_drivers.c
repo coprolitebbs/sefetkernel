@@ -42,6 +42,7 @@
 #include "include-kernel/ports_io.h"
 #include "include-kernel/drv_user.h"
 #include "include-kernel/comdebug.h"
+#include "include-kernel/vfs.h"
 
 //указатель на api драйвера framebuffer
 fb_driver_api_t *fb = 0;
@@ -112,7 +113,7 @@ void drivers_init(void)
 
     //Реестр драйверов для Ring 3 (SYS_DRV_OPEN/IOCTL/CLOSE).
     //Драйверы регистрируются по мере загрузки ниже;
-    //без Ring 3 интерфейса — с user_api = NULL (видны через DRV_IOCTL_GET_INFO, ioctl -> DRV_ERR_NOIF)
+    //без Ring 3 интерфейса - с user_api = NULL (видны через DRV_IOCTL_GET_INFO, ioctl -> DRV_ERR_NOIF)
     drv_user_init();
 
     m = &boot_info->modules[0];
@@ -186,7 +187,7 @@ void drivers_init(void)
         //main_filesystem_fs_api->block = blockdevice_driver;
         //Драйвер доступен Ring 3 под именем "block" (без ioctl-операций пока).
 
-        //ACL DRV_ACL_SU: Прямой блочный доступ мимо проверок прав VFS —
+        //ACL DRV_ACL_SU: Прямой блочный доступ мимо проверок прав VFS -
         //разрешаем только суперпользователю
         drv_user_register("block", DESCR_BLOCKDEVICE_DRIVER, DRV_ACL_SU, 0);
     }
@@ -333,8 +334,8 @@ void drivers_init(void)
 }
 
 
-//Единая расшифровка SND_DIAG_* для загрузочного экрана (коды — из driver_sound_layer.h,
-//заполнение — в driver_main/late_init звукового драйвера, по образцу MPST_* драйвера мыши).
+//Единая расшифровка SND_DIAG_* для загрузочного экрана (коды - из driver_sound_layer.h,
+//заполнение - в driver_main/late_init звукового драйвера, по образцу MPST_* драйвера мыши).
 static void snd_report_detect(const char *drv_name, const snd_driver_t *sdrv)
 {
     if (!sdrv)
@@ -403,8 +404,8 @@ int load_additional_drivers(cfg_file_t *cfg)
     //и ответ на команду 0x20 приходит как обычный байт с AUX==0
     uint8_t pic1_imr = inb(0x21);
     uint8_t pic2_imr = inb(0xA1);
-    outb(0x21, pic1_imr | 0x02);   //IRQ1 — клавиатура
-    outb(0xA1, pic2_imr | 0x10);   //IRQ12 — AUX
+    outb(0x21, pic1_imr | 0x02);   //IRQ1 - клавиатура
+    outb(0xA1, pic2_imr | 0x10);   //IRQ12 - AUX
 
     //Последовательный перебор секций [driver_1], [driver_2]...
     for (int i = 1; i <= drivers_count; i++)
@@ -422,7 +423,7 @@ int load_additional_drivers(cfg_file_t *cfg)
 
         cfg_read_string(cfg, section_name, "name", "", drv_name, 64);
 
-        //Если параметры в секции отсутствуют или повреждены — пропускаем слот
+        //Если параметры в секции отсутствуют или повреждены - пропускаем слот
         if (drv_name[0] == '\0' /* || drv_type[0] == '\0'*/)
         {
             //kprintf("Slot [%s] parsing failed or empty\n", section_name);
@@ -502,7 +503,7 @@ int load_additional_drivers(cfg_file_t *cfg)
                 {
                     res = DRV_STATUS_LOAD_ERROR;
                     //Кривой модуль (ни ядровых pcm/mixer, ни Ring 3 API):
-                    //расшифровываем diag — и продолжаем загрузку остальных
+                    //расшифровываем diag - и продолжаем загрузку остальных
                     snd_report_detect(drv_name, sdrv);
                     com_puts("[SND] ");
                     com_puts(drv_name);
@@ -559,7 +560,7 @@ int load_additional_drivers(cfg_file_t *cfg)
                     mouse_driver_api->drain_ptr = kernel_i8042_drain;
                     if (mouse_driver_api->enabled)
                     {
-                        //bit1 в debug6 — провайдер зарегистрирован без handshake (fallback-детект), полезно знать при отладке
+                        //bit1 в debug6 - провайдер зарегистрирован без handshake (fallback-детект), полезно знать при отладке
                         if (mouse_driver_api->debug6 & 2)
                             load_screen_add_string("Mouse drv %s: %d dev(s), packets=%d (fallback, no handshake)",
                                                    drv_name, mouse_driver_api->debug1, mouse_driver_api->debug2);
@@ -635,27 +636,210 @@ int load_additional_drivers(cfg_file_t *cfg)
 
 // ==== Автомонтирование не-корневых файловых систем ====
 //Вызывается из kernel_init_thread после загрузки всех драйверов, когда VFS уже работает.
-//Конфиг — /config/boot/amount.cfg (в дискетных образах файла нет, поэтому там
-//автомонтирование не выполняется):
+//К этому моменту реестр блочного драйвера уже полный:
+//ATA-диски (sda и его разделы) сканируются в block_init,
+//USB-диски (usb0 и его разделы) регистрируются синхронно в usb_start() (usb_driver.c),
+//Конфиг - /config/boot/amount.cfg (в дискетных образах файла нет,
+//поэтому там автомонтирование не выполняется):
 //
 //  {mount_N}
-//  device=sda5     блочное устройство (раздел диска или отдельный диск)
-//  path=/home      точка монтирования в общей ФС
-//  fs=ext2         имя ФС-драйвера (fs_name); пусто — корневая ФС
+//  device=(disk0,partition5)   что монтировать (два формата, см. ниже)
+//  path=/home                  точка монтирования в общей ФС
+//  fs=ext2                     имя ФС-драйвера (fs_name); пусто - корневая ФС
+//
+//device= понимает два формата:
+//
+//1) "(diskN,partitionM)" - портативная ссылка, не привязанная к шине:
+//   disk0 - первый диск, всегда загрузочный; это тот носитель, который VFS уже
+//   смонтировала корнем "/" (имя и id берём из таблицы монтирований VFS);
+//   disk1.. - остальные физические диски реестра в порядке регистрации
+//   (до вторичных дисков дело пока не доходило, но схема к ним готова);
+//   partition1..partition4 - первые 4 логических диска MBR классического
+//   DOS-носителя (первичные разделы), partition5.. - логические диски в
+//   extended (DOS-нумерация: sda5/usb0p5); partition0 - диск целиком.
+//   Имя устройства (sda5, usb0p5 или как его ещё назовёт блок-драйвер)
+//   расшифровывается из реестра в момент монтирования, поэтому один и тот же
+//   конфиг работает и при IDE-, и при USB-загрузке.
+//
+//2) "sda5", "usb0p1", "sdb" - прямое имя устройства в реестре блочного драйвера.
+//   Такой конфиг привязан к способу загрузки; формат оставлен для совместимости
+//   со старыми образами и для указания диска конкретной шины.
 //
 //Разделы регистрируются блок-драйвером при скане MBR/EBR (block_driver.c),
-//поэтому в device можно указывать и целые диски (sda, usb0), и разделы.
+//поэтому в device можно указывать и целые диски, и разделы.
+
+//Число в хвосте имени устройства: "sda5" -> 5, "usb0p15" -> 15,
+//"sda"/"usb0" -> 0 (целый диск).
+//Подряд идущие цифры строго в конце строки, поэтому "usb0p5" даёт 5, а не 0 от нуля в середине имени.
+//DOS-номер раздела блок-драйвер кладёт в имя при регистрации (block_driver.c)
+static uint32_t automount_name_partnum(const char *name)
+{
+    uint32_t len = 0;
+    while (name[len]) len++;
+    uint32_t val = 0, mul = 1;
+    while (len > 0 && name[len - 1] >= '0' && name[len - 1] <= '9')
+    {
+        val += (uint32_t)(name[len - 1] - '0') * mul;
+        mul *= 10u;
+        len--;
+    }
+    return val;
+}
+
+//Разбор "(diskN,partitionM)".
+//Разбор строгий: скобки, ключевые слова disk/partition, десятичные числа;
+//пробелы и табы вокруг элементов допускаются.
+//true - числа записаны в out_disk/out_part;
+//false - device= трактуется как прямое имя устройства
+static bool automount_parse_disk_spec(const char *spec, uint32_t *out_disk,
+                                      uint32_t *out_part)
+{
+    const char *p = spec;
+    if (!p) return false;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '(') return false;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+
+    if (p[0] != 'd' || p[1] != 'i' || p[2] != 's' || p[3] != 'k') return false;
+    p += 4;
+    if (*p < '0' || *p > '9') return false;
+    uint32_t disk = 0;
+    while (*p >= '0' && *p <= '9')
+    {
+        disk = disk * 10u + (uint32_t)(*p - '0');
+        p++;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ',') return false;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+
+    const char *kw = "partition";
+    while (*kw)
+    {
+        if (*p != *kw) return false;
+        p++;
+        kw++;
+    }
+    if (*p < '0' || *p > '9') return false;
+    uint32_t part = 0;
+    while (*p >= '0' && *p <= '9')
+    {
+        part = part * 10u + (uint32_t)(*p - '0');
+        p++;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ')') return false;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '\0') return false;   //мусор после закрывающей скобки
+
+    *out_disk = disk;
+    *out_part = part;
+    return true;
+}
+
+//Физический диск по номеру diskN из спецификации "(diskN,partitionM)".
+//disk0 - загрузочный диск:
+//VFS уже смонтировала на нём корень "/", поэтому id берём из таблицы монтирований VFS
+//(vfs_get_mount_info, точка "/"), а не из подсказки BIOS.
+//Если корень вдруг лежит на разделе, физдиск - его родитель.
+//disk1.. - N-й физический диск реестра после загрузочного:
+//Не раздел (BLK_PARTITION), не дискета (fd0/fd1/fduN) и не сам загрузочный диск.
+//boot_disk_id - id загрузочного диска, посчитанный заранее в automount_filesystems
+//(0xFFFFFFFF - определить не удалось, тогда diskN тоже неразрешимы)
+static int automount_resolve_disk(uint32_t disk_num, uint32_t boot_disk_id,
+                                  uint32_t *out_id)
+{
+    if (!out_id) return FS_IO_ERROR;
+    if (boot_disk_id == 0xFFFFFFFFu) return FS_NOT_FOUND;
+
+    if (disk_num == 0)
+    {
+        *out_id = boot_disk_id;
+        return FS_OK;
+    }
+
+    block_info_t bi;
+    uint32_t seen = 0;
+    for (int i = 0; i < 64; i++)   //enum_devices возвращает FS_NOT_FOUND в конце
+    {
+        if (blockdevice_driver->enum_devices(i, &bi) != FS_OK) break;
+        if (bi.flags & BLK_PARTITION) continue;               //раздел - не физический диск
+        if (bi.name[0] == 'f' && bi.name[1] == 'd') continue; //fd0/fd1/fduN - дискеты
+        if (bi.id == boot_disk_id) continue;                  //загрузочный уже занял disk0
+        if (seen == disk_num - 1)
+        {
+            *out_id = bi.id;
+            return FS_OK;
+        }
+        seen++;
+    }
+    return FS_NOT_FOUND;
+}
+
+//Раздел диска по DOS-номеру из спецификации "(diskN,partitionM)".
+//get_partition нумерует детей подряд по регистрации (не по DOS-номерам:
+//у диска с sda1+sda5 всего два ребёнка, и "пятого по счёту" не существует),
+//поэтому ищем ребёнка с нужным числом в хвосте имени: 5 -> "sda5"/"usb0p5".
+//part_num == 0 (диск целиком) обрабатывается до вызова
+static int automount_find_disk_partition(uint32_t disk_id, uint32_t part_num,
+                                         uint32_t *out_id)
+{
+    block_info_t bi;
+    for (int i = 0; i < 64; i++)
+    {
+        if (blockdevice_driver->enum_devices(i, &bi) != FS_OK) break;
+        if (bi.parent_id != disk_id) continue;
+        if (automount_name_partnum(bi.name) == part_num)
+        {
+            *out_id = bi.id;
+            return FS_OK;
+        }
+    }
+    return FS_NOT_FOUND;
+}
+
 void automount_filesystems(void)
 {
     cfg_file_t *cfg = cfg_open("/config/boot/amount.cfg", FS_OPEN_READ, true);
     if (!cfg)
     {
-        //Нет конфига (например, дискета) — монтировать нечего
+        //Нет конфига (например, дискета) - монтировать нечего
         com_puts("[AUTOMNT] no /config/boot/amount.cfg - skip\n");
         return;
     }
 
     char section[32], device[64], path[128], fsname[32], num_buf[16];
+
+    //disk0 в терминах amount.cfg - загрузочный диск, на котором VFS уже смонтировала корень "/".
+    //Идентификатор носителя берём из VFS:
+    //Первое монтирование "/" и его drive_id (vfs_get_mount_info), затем переводим в запись
+    //реестра блочного драйвера (get_info).
+    //0xFFFFFFFF - определить не удалось (нет корневого монтирования или записи в реестре) -
+    //diskN в спецификациях останутся неразрешимыми
+    uint32_t boot_disk_id = 0xFFFFFFFFu;
+    if (blockdevice_driver && blockdevice_driver->enabled && blockdevice_driver->get_info)
+    {
+        for (int mi = 0; mi < 8; mi++)
+        {
+            char mp[16];
+            uint32_t root_drive = 0;
+            if (vfs_get_mount_info(mi, mp, sizeof(mp), &root_drive, NULL, NULL) != FS_OK)
+                break;
+            if (mp[0] != '/' || mp[1] != '\0') continue;   //именно корень "/"
+
+            block_info_t bi;
+            if (blockdevice_driver->get_info(root_drive, &bi) == FS_OK)
+            {
+                //Корень на разделе:
+                //Физдиск - родитель раздела
+                boot_disk_id = (bi.flags & BLK_PARTITION) ? bi.parent_id : root_drive;
+            }
+            break;   //корень нашли (даже если записи в реестре нет) - дальше не ищем
+        }
+    }
 
     for (int n = 1; n <= 16; n++)
     {
@@ -664,7 +848,7 @@ void automount_filesystems(void)
         strcat(section, num_buf);
 
         cfg_read_string(cfg, section, "device", "", device, sizeof(device));
-        if (device[0] == '\0') continue;   //секции нет/пуста — идём дальше
+        if (device[0] == '\0') continue;   //секции нет/пуста - идём дальше
         cfg_read_string(cfg, section, "path", "", path, sizeof(path));
         cfg_read_string(cfg, section, "fs", "", fsname, sizeof(fsname));
 
@@ -674,7 +858,7 @@ void automount_filesystems(void)
             continue;
         }
 
-        //ФС-драйвер: По имени среди зарегистрированных, пусто — корневая ФС.
+        //ФС-драйвер: По имени среди зарегистрированных, пусто - корневая ФС.
         //Драйвер без fs_name опознаём по типу из реестра (ext2/fat12)
         fs_driver_api_t *fapi = NULL;
         if (fsname[0] == '\0')
@@ -713,16 +897,61 @@ void automount_filesystems(void)
             continue;
         }
 
-        //Блочное устройство по имени (sda5, usb0p1, sdb...)
+        //Блочный слой должен работать:
+        //Его реестр - источник имён и разделов для обоих форматов device=
         if (!blockdevice_driver || !blockdevice_driver->enabled ||
-            !blockdevice_driver->find_by_name)
+            !blockdevice_driver->find_by_name || !blockdevice_driver->enum_devices ||
+            !blockdevice_driver->get_info)
         {
             load_screen_add_string("Automount: block layer disabled");
             break;
         }
         uint32_t dev_id = 0;
-        if (blockdevice_driver->find_by_name(device, &dev_id) != FS_OK)
+        uint32_t spec_disk = 0, spec_part = 0;
+        //Имя реально смонтированного устройства для сообщений (usb0p5 при USB-загрузке, sda5 при IDE)
+        const char *dev_shown = device;
+        if (automount_parse_disk_spec(device, &spec_disk, &spec_part))
         {
+            //Портативная форма "(diskN,partitionM)":
+            //Диск и раздел разрешаются по реестру в момент монтирования, конфиг не привязан к шине
+            uint32_t disk_id = 0;
+            char nb_disk[12], nb_part[12];
+            if (automount_resolve_disk(spec_disk, boot_disk_id, &disk_id) != FS_OK)
+            {
+                itoa((int)spec_disk, nb_disk, 10);
+                load_screen_add_string("Automount %s: no disk%s", section, nb_disk);
+                com_puts("[AUTOMNT] ");
+                com_puts(section);
+                com_puts(": no disk");
+                com_puts(nb_disk);
+                com_puts("\n");
+                continue;
+            }
+            if (spec_part == 0)
+            {
+                dev_id = disk_id;   //partition0 - диск целиком
+            }
+            else if (automount_find_disk_partition(disk_id, spec_part, &dev_id) != FS_OK)
+            {
+                //Раздела с таким DOS-номером на диске нет (таблицы разделов нет,
+                //partitionN за пределами MBR/EBR и т.п.)
+                itoa((int)spec_disk, nb_disk, 10);
+                itoa((int)spec_part, nb_part, 10);
+                load_screen_add_string("Automount %s: no partition%s on disk%s",
+                                       section, nb_part, nb_disk);
+                com_puts("[AUTOMNT] ");
+                com_puts(section);
+                com_puts(": no partition ");
+                com_puts(nb_part);
+                com_puts(" on disk");
+                com_puts(nb_disk);
+                com_puts("\n");
+                continue;
+            }
+        }
+        else if (blockdevice_driver->find_by_name(device, &dev_id) != FS_OK)
+        {
+            //Прямое имя (формат 2) не нашлось в реестре
             load_screen_add_string("Automount %s: no device %s", section, device);
             com_puts("[AUTOMNT] ");
             com_puts(section);
@@ -732,15 +961,20 @@ void automount_filesystems(void)
             continue;
         }
 
+        //Реальное имя устройства из реестра - его и показываем в сообщениях
+        block_info_t mnt_bi;
+        if (blockdevice_driver->get_info(dev_id, &mnt_bi) == FS_OK && mnt_bi.name[0])
+            dev_shown = mnt_bi.name;
+
         int r = vfs_mount(path, fapi, dev_id);
         if (r == VFS_STATUS_OK)
         {
-            load_screen_add_string("Mounted %s on %s (%s)", device, path,
+            load_screen_add_string("Mounted %s on %s (%s)", dev_shown, path,
                                    fapi->fs_name ? fapi->fs_name : fsname);
             com_puts("[AUTOMNT] ");
             com_puts(path);
             com_puts(" <- ");
-            com_puts(device);
+            com_puts(dev_shown);
             com_puts("\n");
         }
         else

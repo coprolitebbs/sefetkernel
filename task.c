@@ -46,7 +46,7 @@ static spinlock_t sched_spinlock = {0};
 //Внутри окна CR3 указывает на каталог новой задачи
 //Окно делается атомарным по прерываниям:
 //IF=0 на время окна, IRQ0 копится в PIC и доставляется сразу после восстановления флагов.
-//Save/restore вместо cli/sti — чтобы не потерять вложенное cli вызывающего
+//Save/restore вместо cli/sti - чтобы не потерять вложенное cli вызывающего
 static inline uint32_t task_irq_barrier_begin(void)
 {
     uint32_t efl;
@@ -190,7 +190,7 @@ void schedule(struct regs *r)
         while (t != start);
     }
 
-    //Если готовых пользовательских задач нет — уходим в системный idle_task (PID=0)
+    //Если готовых пользовательских задач нет - уходим в системный idle_task (PID=0)
     if(!next_task)
     {
         next_task = &idle_task;
@@ -288,9 +288,9 @@ void prepare_task_stack(task_t *task, uint32_t entry)
 
 
 //Креды нового процесса (Unix DAC):
-//- родитель — поток ядра/драйвера (TASK_DRIVER: kernel_init_thread, драйверы) —
+//- родитель - поток ядра/драйвера (TASK_DRIVER: kernel_init_thread, драйверы) -
 //  ребёнок стартует не залогиненным (UID_NOBODY),
-//- родитель — пользовательский процесс — креды наследуются
+//- родитель - пользовательский процесс - креды наследуются
 //  (spawn из sekhmet/login сохраняет uid/gid/su юзера)
 static void task_init_creds(task_t *task, task_t *parent)
 {
@@ -338,7 +338,7 @@ task_t* create_task(uint32_t entry)
     task->state = TASK_READY;
     task->parameter = 0;
     task->heap_next = 0x50000000;//0x40001000;
-    task->tty_flags = TTY_DEFAULT;   //по умолчанию — ASCII
+    task->tty_flags = TTY_DEFAULT;   //по умолчанию - ASCII
     task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
 
     //task->heap_next = virt_addr + pages * PAGE_SIZE;
@@ -399,7 +399,7 @@ void cleanup_tasks(void)
                 int global_fd = cur->fds[fd];
                 if (global_fd < 0) continue;
 
-                //STDOUT/STDERR/STDIN (0, 1, 2) не закрываем — это маркеры
+                //STDOUT/STDERR/STDIN (0, 1, 2) не закрываем - это маркеры
                 if (global_fd < 3)
                 {
                     cur->fds[fd] = -1;
@@ -445,7 +445,7 @@ void cleanup_tasks(void)
             }
 
             //Освобождаем PD и все PT, эксклюзивно принадлежащие задаче
-            //Для kernel-потоков (page_dir == kernel_directory) — no-op
+            //Для kernel-потоков (page_dir == kernel_directory) - no-op
 
             if (cur->page_dir)
             {
@@ -628,10 +628,10 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
             }
             // наследуем, увеличивая refcount
             task->fds[i] = pfd;
-            // (refcount неявный — считается по всем fds всех задач)
+            // (refcount неявный - считается по всем fds всех задач)
         }
         // Специально для STDOUT/STDERR redirect:
-        // если у родителя fds[1] != 1 — наследуем именно это
+        // если у родителя fds[1] != 1 - наследуем именно это
         if (current_task->fds[1] > 2) task->fds[1] = current_task->fds[1];
         if (current_task->fds[2] > 2) task->fds[2] = current_task->fds[2];
         if (current_task->fds[0] > 2) task->fds[0] = current_task->fds[0];
@@ -650,7 +650,7 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
     task->state = TASK_READY;
     task->parameter = 0;
     task->heap_next = 0x50000000;//0x40001000;
-    task->tty_flags = TTY_DEFAULT;   // по умолчанию — ASCII
+    task->tty_flags = TTY_DEFAULT;   // по умолчанию - ASCII
     task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
     //task->heap_next = virt_addr + pages * PAGE_SIZE;
 
@@ -770,7 +770,7 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
 
     //Окно между vmm_create_address_space() и enqueue: kmalloc из этой функции
     //(args_tokens, загрузка драйверов и т.д.) мог создать новые kernel-PDE
-    //Молодая задача ещё не в ready_queue, поэтому хук её не видел — догоняем вручную
+    //Молодая задача ещё не в ready_queue, поэтому хук её не видел - догоняем вручную
     vmm_sync_kernel_pdes(task->page_dir);
 
     uint32_t eflags = spin_lock_irqsave(&sched_spinlock);
@@ -830,7 +830,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
     task->pid = next_pid++;
     task->state = TASK_READY;
     task->heap_next = 0x50000000;
-    task->tty_flags = TTY_DEFAULT;   //по умолчанию — ASCII
+    task->tty_flags = TTY_DEFAULT;   //по умолчанию - ASCII
     task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
 
     uint32_t pd_phys;
@@ -881,7 +881,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
 
                 //Проверяем именно USER-доступность PTE, а не просто PRESENT
                 //Для critical user-PDE (LFB/MMIO) vmm_create_address_space скопировал PTE
-                //без PAGE_USER — Ring 3 туда не достанет
+                //без PAGE_USER - Ring 3 туда не достанет
                 uint32_t pd_i = page_vaddr >> 22;
                 uint32_t pt_i = (page_vaddr >> 12) & 0x3FF;
                 uint32_t pt_e = 0;
@@ -1271,7 +1271,7 @@ void task_mirror_kernel_pde(uint32_t pd_index)
 }
 
 //Зеркалит один kernel-PTE в user-PD, если у того в этом PDE свежая PT
-//(а не шаренная — шаренная и так видит изменения). Актуально для critical PDE (LFB/MMIO)
+//(а не шаренная - шаренная и так видит изменения). Актуально для critical PDE (LFB/MMIO)
 void task_propagate_kernel_pte(uint32_t pd_index, uint32_t pt_index, uint32_t pte_val)
 {
     if (!ready_queue) return;
@@ -1284,13 +1284,13 @@ void task_propagate_kernel_pte(uint32_t pd_index, uint32_t pt_index, uint32_t pt
             uint32_t kernel_pde  = (*kernel_directory)[pd_index];
             if (user_pde == 0)
             {
-                //PDE у задачи еще нет — создаем на месте в расчете на spawn-sync:
+                //PDE у задачи еще нет - создаем на месте в расчете на spawn-sync:
                 //он перенесет в user-PD только critical PDE диапазона 256..511
                 vmm_sync_pde_into_user_pd(t->page_dir, pd_index);
                 user_pde = (*t->page_dir)[pd_index];
                 if (user_pde == 0) continue;          //диапазон не попадает в user-PD
             }
-            if (user_pde == kernel_pde) continue;//PT шаренная — PTE уже виден
+            if (user_pde == kernel_pde) continue;//PT шаренная - PTE уже виден
             //Свежая PT: копируем PTE
             page_table_t *user_pt = (page_table_t*)(user_pde & 0xFFFFF000);
             //Если по этому VA у процесса своя страница (PAGE_USER), затирать ее kernel-PTE нельзя:
@@ -1373,7 +1373,7 @@ static void vmm_stress_test_cross_pde(void)
 static char kernel_autostart[128];
 //Программа входа ({main} login=/bin/login.elf) и дефолтный командный процессор
 //терминала ({main} shell=/bin/sekhmet.elf).
-//Пустой login = загрузка без входа (например, 720K-дискета без login.elf) — по старой схеме, всё разрешено
+//Пустой login = загрузка без входа (например, 720K-дискета без login.elf) - по старой схеме, всё разрешено
 static char kernel_login[128];
 static char kernel_shell[128];
 
@@ -1405,9 +1405,9 @@ void kernel_init_thread(void)
 
     //__asm__ __volatile__("sti" ::: "memory");
 
-    // Освобождаем образы модулей загрузчика — они уже скопированы
+    // Освобождаем образы модулей загрузчика - они уже скопированы
     // в область драйверов (0xC00000..0x1000000) и больше не нужны.
-    // Экономия — до ~1-2 MB нижней памяти на 4 драйвера.
+    // Экономия - до ~1-2 MB нижней памяти на 4 драйвера.
     //for (uint32_t i = 0; i < boot_info->module_count; i++){
     //module_info_t *m = &boot_info->modules[i];
     //if (m->start != 0 && m->size != 0){
@@ -1444,7 +1444,7 @@ void kernel_init_thread(void)
             load_screen_add_string("Additional drv loading ok");
         }
         //Автозапуск программы из boot.cfg: {main} autostart=/bin/beep.bin.
-        //Читаем до cfg_close, спавним ниже — после логина, вместе с shell
+        //Читаем до cfg_close, спавним ниже - после логина, вместе с shell
         cfg_read_string(cfg, "main", "autostart", "", kernel_autostart, sizeof(kernel_autostart));
         //Программа входа и дефолтный командный процессор терминала.
         //Пустой login = загрузка без входа (FAT12-дискета без login.elf)
@@ -1467,6 +1467,7 @@ void kernel_init_thread(void)
         {
             load_screen_add_string("Blockdevice driver disabled");
         }
+        //for(;;);
     }
     else
     {
@@ -1480,15 +1481,15 @@ void kernel_init_thread(void)
         }
         //load_screen_add_string("VFS init error: %x s:%x",r,main_filesystem_fs_api->__ext2_dbg_hit_lba);
         kernel_load_animation_stop_nohide();
-        for(;;);
+        //for(;;);
     }
 
-    //Загрузочная панель больше не нужна — освобождаем консоль для login.
+    //Загрузочная панель больше не нужна - освобождаем консоль для login.
     kernel_load_animation_stop();
 
     //=== Гейт входа в систему (Unix DAC) ===
     //Первая консоль создаётся без сессии (uid = UID_NOBODY).
-    //Если в boot.cfg задана программа входа — спавним её и ждём:
+    //Если в boot.cfg задана программа входа - спавним её и ждём:
     //Успешный SYS_LOGIN (его делает login после сверки пароля с /config/boot/users.cfg)
     //проставит сессию консоли, после чего можно продолжать загрузку userspace
     uint32_t session_uid = UID_NOBODY, session_gid = UID_NOBODY, session_su = 0;
@@ -1516,7 +1517,7 @@ void kernel_init_thread(void)
         else
         {
             //Программы входа нет (например, 720K-дискета без login.elf) или её
-            //не удалось загрузить — продолжаем по старой схеме:
+            //не удалось загрузить - продолжаем по старой схеме:
             //Креды superuser для совместимости со старым поведением
             com_puts("[LOGIN] program not found - skip\n");
             session_uid = 0;
@@ -1534,11 +1535,11 @@ void kernel_init_thread(void)
     task_t *shell_task = task_spawn_from_file(shell_path, USER_VA_BASE, NULL);
     kernel_task_set_session(shell_task, session_uid, session_gid, session_su);
 
-    //chorus — визуальный монитор (спавнится до shell, как и раньше)
-    task_t *chorus_task = task_spawn_from_file("/bin/chorus.bin", USER_VA_BASE, NULL);
-    kernel_task_set_session(chorus_task, session_uid, session_gid, session_su);
+    //chorus - визуальный монитор (спавнится до shell, как и раньше)
+    //task_t *chorus_task = task_spawn_from_file("/bin/chorus.bin", USER_VA_BASE, NULL);
+    //kernel_task_set_session(chorus_task, session_uid, session_gid, session_su);
 
-    //Автозагрузка из boot.cfg — тоже только после логина
+    //Автозагрузка из boot.cfg - тоже только после логина
     if (kernel_autostart[0] != '\0')
     {
         task_t *auto_task = task_spawn_from_file(kernel_autostart, USER_VA_BASE, NULL);

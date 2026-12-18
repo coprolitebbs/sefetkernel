@@ -1,4 +1,4 @@
-SefetOS — документация драйверов
+SefetOS - документация драйверов
 
 Эта директория содержит документацию по драйверам SefetOS: принцип работы каждого
 драйвера, схема взаимодействия с ядром, используемые аппаратные ресурсы и API.
@@ -13,7 +13,7 @@ SefetOS — документация драйверов
 | Файловая система FAT12 (флоппи) | [fat12_driver/README.md](fat12_driver/README.md) | `drivers/fat12_driver/` | `fs_driver_api_t` |
 | Клавиатура PS/2 (i8042) | [kbd_driver/README.md](kbd_driver/README.md) | `drivers/kbd_driver/` | `kbd_driver_api_t` |
 | USB-стек (UHCI/EHCI/MSC) | [usb_driver/README.md](usb_driver/README.md) | `drivers/usb_driver/` | `usb_stack_driver_api_t` |
-| Загрузчик (stage2 -> boot_info) | [loader/README.md](loader/README.md) | `f12ld.asm`, `hddld.asm`, `bootinfo.c` | — |
+| Загрузчик (stage2 -> boot_info) | [loader/README.md](loader/README.md) | `f12ld.asm`, `hddld.asm`, `bootinfo.c` | - |
 
 Общий заголовок ABI всех драйверов: [`drivers/include_drivers/drv_format.h`](../drivers/include_drivers/drv_format.h).
 
@@ -74,9 +74,9 @@ DESCR_USB_DRIVER           5
 
 Есть два канала загрузки:
 
-1. **Модули загрузчика** (`boot_info->modules[]`) — обязательные драйверы,
+1. **Модули загрузчика** (`boot_info->modules[]`) - обязательные драйверы,
    уложенные на диск сразу после ядра ещё на этапе сборки образа.
-2. **Каталог `/adrv/`** — дополнительные драйверы, перечисленные в конфиге
+2. **Каталог `/adrv/`** - дополнительные драйверы, перечисленные в конфиге
    `/config/boot/boot.cfg` (секции `[driver_1]`, `[driver_2]`, ... ,
    ключ `name`). Загружаются `load_additional_drivers()` уже через VFS,
    так клавиатура попадает в систему.
@@ -92,7 +92,7 @@ DESCR_USB_DRIVER           5
  /adrv/...  kbd_driver    ── kbd_driver_api_t* kbd_driver_api
 ```
 
-При загрузке каждому драйверу ядро внедряет указатели на свои функции —
+При загрузке каждому драйверу ядро внедряет указатели на свои функции -
 драйверы никогда не линкуются с ядром напрямую:
 
 ```
@@ -128,9 +128,9 @@ DESCR_USB_DRIVER           5
 
 - Драйвер работает в Ring 0 и вызывается и из задач, и из обработчиков IRQ;
   длительные дисковые операции обязаны брать `KSL_ACQUIRE(schedule_lock_ptr)`
-  и отпускать его через `KSL_RELEASE` — см. макросы в `drv_format.h`.
+  и отпускать его через `KSL_RELEASE` - см. макросы в `drv_format.h`.
 - Память выделяется только через `malloc_ptr`/`free_ptr` (kernel heap),
-  DMA-память — только через `dma_alloc_ptr` (физически непрерывные,
+  DMA-память - только через `dma_alloc_ptr` (физически непрерывные,
   uncached-страницы).
 - Аппаратные порты читаются/пишутся через функции `inb/outb/insw/outsw`
   из `ports_io.c` (объект `drv_ports_io.o` линкуется с каждым драйвером).

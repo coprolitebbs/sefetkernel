@@ -244,7 +244,7 @@ $CC $USER_CCFLAGS_ELF -c userspace/lib/umemory.c -o bin/u_memory_elf.o
 #Библиотечка стандартных функций
 $CC $USER_CCFLAGS -c lib.c -o bin/u_lib.o
 $CC $USER_CCFLAGS_ELF -c lib.c -o bin/u_lib_elf.o
-#SHA-256 и схема паролей users.cfg — общий модуль ядра и юзерспейса (как lib.c):
+#SHA-256 и схема паролей users.cfg - общий модуль ядра и юзерспейса (как lib.c):
 #его использует и login, и SYS_CHUSER внутри ядра
 $CC $USER_CCFLAGS -c ksha256.c -o bin/u_ksha256.o
 $CC $USER_CCFLAGS_ELF -c ksha256.c -o bin/u_ksha256_elf.o
@@ -313,7 +313,7 @@ $CC $USER_CCFLAGS -c "userspace/system procs/mkdir/mkdir.c" -o bin/u_mkdir.o
 $CC $USER_CCFLAGS -c "userspace/system procs/rmdir/rmdir.c" -o bin/u_rmdir.o
 #setbg
 $CC $USER_CCFLAGS -c "userspace/system procs/setbg/setbg.c" -o bin/u_setbg.o
-#thoth — исходники удалены из репозитория, блок выключен до возвращения файлов
+#thoth - исходники удалены из репозитория, блок выключен до возвращения файлов
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/thoth.c" -o bin/u_thoth.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/thoth/platform_sefetos.c" -o bin/u_thoth_platform.o
 #lsusb
@@ -322,7 +322,7 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/lsusb/lsusb.c" -o bin/u_lsusb.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/lspci/lspci.c" -o bin/u_lspci.o
 #arfetch
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arfetch/arfetch.c" -o bin/u_arfetch.o
-#graphinfo — отчет о видеодрайвере и режимах
+#graphinfo - отчет о видеодрайвере и режимах
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/graphinfo/graphinfo.c" -o bin/u_graphinfo.o
 #df
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/df/df.c" -o bin/u_df.o
@@ -331,13 +331,13 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/fm_ui.c" -o bin/u_arcom_u
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/fm_core.c" -o bin/u_arcom_core.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/fm_sefetos.c" -o bin/u_arcom_ah.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/main_sefetos.c" -o bin/u_arcom_am.o
-#sbconfig — настройка SB16 из Ring 3: карточка драйвера + /config/drivers/sb16.cfg
+#sbconfig - настройка SB16 из Ring 3: карточка драйвера + /config/drivers/sb16.cfg
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/sbconfig/sbconfig.c" -o bin/u_sbconfig.o
-#modplay — проигрыватель трекерной музыки
+#modplay - проигрыватель трекерной музыки
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/modplay.c" -o bin/u_modplay.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bin/u_modplay_sefet.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/main_sefet.c" -o bin/u_modplay_main.o
-#login — программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 (ksha256.c) + SYS_LOGIN
+#login - программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 (ksha256.c) + SYS_LOGIN
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/login.c" -o bin/u_login.o
 
 # Линк flat-бинарника без ELF-заголовков
@@ -383,7 +383,7 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_sbconfig.o -o bin/sbconfig.elf
 #modplay
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o bin/u_modplay_sefet.o bin/u_modplay_main.o -o bin/modplay.elf
-#login — вход в систему
+#login - вход в систему
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_ksha256_elf.o bin/u_login.o -o bin/login.elf
 
 #clear
@@ -423,7 +423,7 @@ create_fat_image() {
     #mcopy -i "$IMG" bin/geodegx.elf ::/ADRV/GEODEGX.DRV
     mcopy -i "$IMG" bin/mouse_driver.elf ::/ADRV/MOUSE.DRV
     #mcopy -i "$IMG" bin/ac97.elf ::/ADRV/AC97.DRV
-    #sb16.drv ~23K — на 720K не влезает (как beep/sine), только 1440K;
+    #sb16.drv ~23K - на 720K не влезает (как beep/sine), только 1440K;
     #на 720K boot.cfg напечатает "Driver sb16.drv not found" и продолжит
     #if [ "$SIZE" -eq 1440 ]; then
         #mcopy -i "$IMG" bin/sb16.elf ::/ADRV/SB16.DRV
@@ -439,14 +439,14 @@ create_fat_image() {
     mmd -i "$IMG" ::/BIN
     mcopy -i "$IMG" bin/sekhmet.elf ::/BIN/
     mcopy -i "$IMG" bin/halt.bin ::/BIN/
-    #beep.bin/sine.bin — звуковые тесты (boot.cfg: autostart=/bin/beep.bin);
-    #на 720K дискету не влезают — только в 1440K
+    #beep.bin/sine.bin - звуковые тесты (boot.cfg: autostart=/bin/beep.bin);
+    #на 720K дискету не влезают - только в 1440K
     #if [ "$SIZE" -eq 1440 ]; then
         #mcopy -i "$IMG" bin/beep.bin ::/BIN/BEEP.BIN
         #mcopy -i "$IMG" bin/sine.bin ::/BIN/SINE.BIN
     #fi
-    #sbconfig — настройка SB16 (args работают при запуске из kconsole);
-    #на 720K может не влезть — как beep/sine, только 1440K
+    #sbconfig - настройка SB16 (args работают при запуске из kconsole);
+    #на 720K может не влезть - как beep/sine, только 1440K
     #if [ "$SIZE" -eq 1440 ]; then
         #mcopy -i "$IMG" bin/sbconfig.bin ::/BIN/SBCONFIG.BIN
     #fi
@@ -502,11 +502,11 @@ sleep 1
 
 # ---- Создание HDD образа (EXT2, MBR-разделы + LBA) ----
 # Раскладка образа (всего 128 МБ = 262144 секторов):
-#   LBA 0          — MBR: boot_hdd.bin + таблица разделов (пишет mkmbr)
-#   LBA 1..63      — hddld.bin (stage2)
-#   LBA 64         — первичный раздел 1 (sda1): ext2, корневая ФС
-#   LBA 131072     — extended-раздел (тип 0x0F), внутри EBR
-#   LBA 131104     — логический диск (sda5): ext2, монтируется как /home
+#   LBA 0          - MBR: boot_hdd.bin + таблица разделов (пишет mkmbr)
+#   LBA 1..63      - hddld.bin (stage2)
+#   LBA 64         - первичный раздел 1 (sda1): ext2, корневая ФС
+#   LBA 131072     - extended-раздел (тип 0x0F), внутри EBR
+#   LBA 131104     - логический диск (sda5): ext2, монтируется как /home
 echo -e "${GREEN}Creating HDD image (128M) with EXT2, MBR partitions and LBA...${NC}"
 HDD_IMG="output/hdd_ext2.img"
 rm -f "$HDD_IMG"
@@ -558,7 +558,7 @@ ext2_put_tree() {
 # e2tools создаёт файлы с uid/gid запустившего процесса и без битов исполнения,
 # Sefet OS проверяет права по i_uid/i_gid/i_mode, поэтому после копирования
 # нужно патчить inode'ы образа напрямую (аналог debugfs "sif", но без зависимости
-# от debugfs/libss — только dd/od).
+# от debugfs/libss - только dd/od).
 #
 # Правила задаются путями, без списков имен файлов:
 #   каталоги                                -> 0755 root:root
@@ -635,7 +635,7 @@ _ext2_set_perm() {  # <inode> <mode-с-типом> <uid> <gid>
     m=$(printf '%02x%02x' $(( $2 & 255 )) $(( ($2 >> 8) & 255 )))
     u=$(printf '%02x%02x' $(( $3 & 255 )) $(( ($3 >> 8) & 255 )))
     g=$(printf '%02x%02x' $(( $4 & 255 )) $(( ($4 >> 8) & 255 )))
-    # i_mode(@0) + i_uid(@2) одной записью, i_gid(@24) — второй
+    # i_mode(@0) + i_uid(@2) одной записью, i_gid(@24) - второй
     printf "\\x${m:0:2}\\x${m:2:2}\\x${u:0:2}\\x${u:2:2}" \
         | dd of="$EXT2_IMG" bs=1 seek="$off" conv=notrunc 2>/dev/null
     printf "\\x${g:0:2}\\x${g:2:2}" \
@@ -730,7 +730,7 @@ mbr_put_entry() {
 # запись 2 - extended-контейнер (0x0F),
 # записи 3/4 - нули;
 # Код загрузчика (байты 0..445) не трогается. Extended покрывает EBR + отступ + логический диск.
-# EBR (первый сектор extended): запись 0 — логический диск со стартом
+# EBR (первый сектор extended): запись 0 - логический диск со стартом
 # относительно этого EBR, запись 1 пустая (следующих логических дисков нет).
 mkmbr() {
     local img=$1 ext_start=$4 logical_rel=$5 logical_count=$6
@@ -828,8 +828,8 @@ ext2_put_tree tmp_ext2.img "filesystem/root"
 ext2_fix_perms tmp_ext2.img
 
 # ---- Домашний раздел (sda5, /home) ----
-# Тот же размер, что и у корневого раздела; конфиг автомонтирования
-# /config/boot/amount.cfg уже лежит в корневой ФС (filesystem/root/)
+# Тот же размер, что и у корневого раздела;
+#конфиг автомонтирования /config/boot/amount.cfg уже лежит в корневой ФС (filesystem/root/)
 rm -f tmp_home.img
 dd if=/dev/zero of=tmp_home.img bs=512 count=$HOME_PART_SECTORS 2>/dev/null
 $MKFS_EXT2 -T small -b 1024 -I 128 -O ^filetype,^dir_index,^ext_attr -F tmp_home.img
@@ -867,7 +867,7 @@ echo -e "${GREEN}Все образы собраны в output/${NC}"
 # ---- Запуск QEMU с дискетой или hdd ----
 #qemu-system-i386 -drive file=output/fat12_720.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 #qemu-system-i386 -drive file=output/fat12_1440.img,format=raw,if=floppy -vga std -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
-#qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device AC97,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
+qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device AC97,audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #Sound blaster
 #qemu-system-i386 -drive file=output/hdd_ext2.img,format=raw,if=ide -audiodev coreaudio,id=snd0 -device sb16,audiodev=snd0 -machine pcspk-audiodev=snd0 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
@@ -902,7 +902,7 @@ echo -e "${GREEN}Все образы собраны в output/${NC}"
 #sudo qemu-system-i386 -device ich9-usb-ehci1,id=ehci -drive id=usbdisk,file=/dev/rdisk4,if=none,format=raw -device usb-bot,bus=ehci.0,id=bot1 -device scsi-hd,bus=bot1.0,drive=usbdisk,bootindex=1 -vga std -m 1536 -display cocoa -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #qemu EHCI
-qemu-system-i386 -M pc -device usb-ehci,id=ehci -drive id=d1,file=output/hdd_ext2.img,if=none,format=raw -device usb-storage,bus=ehci.0,drive=d1 -vga std -m 1536 -debugcon stdio -global isa-debugcon.iobase=0xe9
+#qemu-system-i386 -M pc -device usb-ehci,id=ehci -drive id=d1,file=output/hdd_ext2.img,if=none,format=raw -device usb-storage,bus=ehci.0,drive=d1 -vga std -m 1536 -debugcon stdio -global isa-debugcon.iobase=0xe9
 
 #file bin/kernel.elf
 #target symbols add bin/kernel.elf
