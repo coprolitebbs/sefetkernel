@@ -196,8 +196,20 @@ void schedule(struct regs *r)
         next_task = &idle_task;
     }
 
+    //Возврат в ту же задачу (в кольце нет других READY-задач).
+    //cleanup_tasks() выше уже мог переключить CR3 на kernel_directory -
+    //это окно зачистки завершившихся задач (сброс TLB).
     if (next_task == old_task && old_task->state != TASK_TERMINATED)
     {
+        if (current_task->page_dir_phys != 0)
+        {
+            uint32_t self_cr3;
+            __asm__ __volatile__("mov %%cr3, %0" : "=r"(self_cr3) : : "memory");
+            if ((self_cr3 & 0xFFFFF000) != (current_task->page_dir_phys & 0xFFFFF000))
+            {
+                vmm_switch_directory(current_task->page_dir_phys);
+            }
+        }
         current_task->state = TASK_RUNNING;
         return;
     }
@@ -221,6 +233,8 @@ void schedule(struct regs *r)
 
     //Передаем в switch_task чистую, изолированную локальную переменную target_esp,
     //исключая ложное чтение мусора из чужих структур и Page Fault / GPF
+    //Диагностика: Счетчик реальных переключений контекста (поле Sched в панике ядра)
+    shedule_count++;
     switch_task(target_esp);
 
     for(;;);
@@ -406,7 +420,7 @@ void cleanup_tasks(void)
                     continue;
                 }
 
-                //Проверяем refcount: есть ли другие задачи/слоты с этим global_fd
+                //Проверяем refcount: Есть ли другие задачи/слоты с этим global_fd
                 int refs = 0;
 
                 //У этой же задачи (в других её слотах)
@@ -768,8 +782,8 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
 
     prepare_task_stack(task, entry_virt);
 
-    //Окно между vmm_create_address_space() и enqueue: kmalloc из этой функции
-    //(args_tokens, загрузка драйверов и т.д.) мог создать новые kernel-PDE
+    //Окно между vmm_create_address_space() и enqueue:
+    //kmalloc из этой функции (args_tokens, загрузка драйверов и т.д.) мог создать новые kernel-PDE
     //Молодая задача ещё не в ready_queue, поэтому хук её не видел - догоняем вручную
     vmm_sync_kernel_pdes(task->page_dir);
 
@@ -796,7 +810,7 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
 task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, const char *cmdline)
 {
     Elf32_Ehdr *ehdr = (Elf32_Ehdr*)elf_image;
-    //Sanity: пользовательский ELF длжен быть PIE, иначе безопасно релоцировать не выйдет
+    //Пользовательский ELF длжен быть PIE, иначе безопасно релоцировать не выйдет
     if (ehdr->type != 3)     // ET_DYN
     {
         com_puts("[ELF] Not PIE, rejecting\n");
@@ -806,7 +820,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
     //Базовый адрес (Delta) для релокации PIE-исполняемого файла
     //Если файл статический (ehdr->type == ET_EXEC), load_base будет 0.
     //Если файл позиционно-независимый (ehdr->type == ET_DYN), сажаем на USER_VA_BASE.
-    //0x48000000: на Geode GX1 низ окна 0x40000000 занят identity-маппингом MMIO/LFB ядра
+    //0x48000000: На Geode GX1 низ окна 0x40000000 занят identity-маппингом MMIO/LFB ядра
     uint32_t load_base = (ehdr->type == 3) ? USER_VA_BASE : 0; //ET_DYN = 3
 
     task_t *task = (task_t*)kmalloc(sizeof(task_t));
@@ -1270,8 +1284,8 @@ void task_mirror_kernel_pde(uint32_t pd_index)
     while (t != ready_queue);
 }
 
-//Зеркалит один kernel-PTE в user-PD, если у того в этом PDE свежая PT
-//(а не шаренная - шаренная и так видит изменения). Актуально для critical PDE (LFB/MMIO)
+//Зеркалит один kernel-PTE в user-PD, если у того в этом PDE свежая PT.
+//Актуально для critical PDE (LFB/MMIO)
 void task_propagate_kernel_pte(uint32_t pd_index, uint32_t pt_index, uint32_t pte_val)
 {
     if (!ready_queue) return;
