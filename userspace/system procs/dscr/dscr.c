@@ -18,9 +18,11 @@
 /*
  * dscr.c — скринсейвер "Ядерная триада" для Sefet OS.
  *
- * Из позиций в пределах РФ и США стартуют баллистические ракеты,
+ * Из позиций в пределах РФ, США и Европы стартуют баллистические ракеты,
  * часть запусков сопровождается противоракетами с расчетной точкой встречи.
-
+ * Когда первый обмен завершен, система «Периметр» выпускает багровый
+ * ретранслятор: по мере его пролета из РФ уходит повторный удар,
+ * США отвечает собственным залпом.
  */
 
 #include "../../include/ustd.h"
@@ -33,16 +35,24 @@
 // Конфигурация (правится по вкусу)
 // ============================================================
 #define DSCR_WAVE_PAUSE_SEC      20    // пауза между циклами, секунд (с отсчетом)
-#define DSCR_MISSILES_RU         26    // ракет из РФ за цикл
+#define DSCR_MISSILES_RU         30    // ракет из РФ за цикл (первый обмен)
 #define DSCR_MISSILES_US         18    // ракет из США за цикл
+#define DSCR_MISSILES_EU_MIN      3    // ракет из Европы за цикл: минимум
+#define DSCR_MISSILES_EU_MAX      5    // ...и максимум
+#define DSCR_RU_TO_EU_PERCENT    35    // доля ракет РФ, целящих в Европу, %
+#define DSCR_SECOND_RU_MIN       10    // «повторный удар» из РФ: минимум ракет
+#define DSCR_SECOND_RU_MAX       20    // ...и максимум
+#define DSCR_US_RESPONSE_MIN      3    // ответный залп США: минимум ракет
+#define DSCR_US_RESPONSE_MAX      5    // ...и максимум
+#define DSCR_PERIM_FLIGHT_TICKS  900   // полет ракеты «Периметра» (9 c)
 #define DSCR_ABM_PROB_PERCENT    35    // шанс противоракеты на запуск, %
 #define DSCR_LAUNCH_SPREAD_TICKS 800   // разброс запусков внутри цикла (100 Гц)
 #define DSCR_FLIGHT_MIN_TICKS    600   // минимальное время полета (6 c)
 #define DSCR_FLIGHT_VAR_TICKS    600   // + случайная добавка (еще до 6 c)
 #define DSCR_MSG_LIFETIME_TICKS  250   // время жизни бегущей надписи (2.5 c)
 #define DSCR_MAX_MSGS            8
-#define DSCR_MAX_BOOMS           32
-#define DSCR_MAX_MISSILES        64
+#define DSCR_MAX_BOOMS           48
+#define DSCR_MAX_MISSILES        160   // с запасом на второй обмен и противоракеты
 #define DSCR_INTERCEPT_RADIUS    8     // радиус подрыва противоракеты, px
 
 // ============================================================
@@ -55,6 +65,8 @@
 #define COL_FRAME       0x003C4A46   // рамка карты и метки позиций
 #define COL_TRAJ_RU     0x00FF7A18   // дуги из РФ (оранжевый)
 #define COL_TRAJ_US     0x00FFC24A   // дуги из США (янтарный)
+#define COL_TRAJ_EU     0x0048D068   // дуги из Европы (зеленый)
+#define COL_PERIM       0x00FF1E28   // ракета «Периметра» (багровый)
 #define COL_ABM         0x0058C8FF   // противоракеты (циан)
 #define COL_FLASH       0x00FFF6D8   // вспышка (белый каленый)
 #define COL_RING        0x00FF8C2A   // ударная волна
@@ -411,17 +423,26 @@ static const int BASES_US[][2] = {
     { -1230, 410 }, { -1190, 370 }, { -1040, 410 }, { -1010, 350 },
     { -960, 380 }, { -800, 340 }
 };
+static const int BASES_EU[][2] = {
+    {   -5, 515 }, {   24, 489 }, {  134, 525 },
+    {  -37, 404 }, {  210, 522 }, {  125, 419 }
+};
 #define BASES_RU_N (int)(sizeof(BASES_RU) / sizeof(BASES_RU[0]))
 #define BASES_US_N (int)(sizeof(BASES_US) / sizeof(BASES_US[0]))
+#define BASES_EU_N (int)(sizeof(BASES_EU) / sizeof(BASES_EU[0]))
 
 // ============================================================
 // Сущности
 // ============================================================
 enum { MS_WAIT = 0, MS_FLY = 1, MS_HIT = 2, MS_DOWN = 3 };
+enum { TGT_RU = 0, TGT_US = 1, TGT_EU = 2 };    // чья территория у цели
+enum { WV_FIRST = 1, WV_PERIM = 2, WV_SECOND = 3, WV_RESP = 4 };  // волна
 
 typedef struct {
     int state;          // MS_*
-    int side;           // 0 = РФ, 1 = США
+    int side;           // 0 = РФ, 1 = США, 2 = Европа
+    int wave;           // WV_*
+    int tgt_side;       // TGT_*: куда летит
     int is_abm;
     int target;         // для противоракеты: индекс цели
     int launch_at;      // тик запуска
@@ -463,6 +484,19 @@ static int g_targets_in_air, g_intercepted, g_struck;
 static int g_wave_running = 0;
 static int g_aftermath_start = 0;
 static uint32_t g_now = 0;
+static int g_wave1_ru_total = 0;      // ракет РФ в первом обмене
+static int g_perimeter_launched = 0;  // «Периметр» уже стартовал
+static int g_second_msg_done = 0;     // надпись повторного удара показана
+static int g_us_msg_done = 0;         // надпись ответа США показана
+
+//Цвет траектории/маркера ракеты по стороне и роли
+static uint32_t traj_color(const ms_t *m)
+{
+    if (m->wave == WV_PERIM) return COL_PERIM;
+    if (m->side == 0) return COL_TRAJ_RU;
+    if (m->side == 1) return COL_TRAJ_US;
+    return COL_TRAJ_EU;
+}
 
 // ============================================================
 // Фон: сетка, континенты, рамка, метки позиций
@@ -757,7 +791,9 @@ static void led_draw(void)
     static const char *p1 = "ЦЕЛЕЙ:";
     static const char *p2 = "  ПЕРЕХВАЧЕНО:";
     static const char *p3 = "  ПОРАЖЕНО:";
-    static const char *p4 = "   /// СПРН-Д АКТИВЕН";
+    const char *p4 = g_perimeter_launched ?
+        "   /// СПРН-Д АКТИВЕН /// ПЕРИМЕТР" :
+        "   /// СПРН-Д АКТИВЕН";
     int k = 0, v;
     const char *s = p1;
     while (*s) buf[k++] = *s++;
@@ -783,30 +819,37 @@ static void led_draw(void)
 // ============================================================
 // Ракеты
 // ============================================================
-static void missile_place(ms_t *m, int from_ru)
+static void missile_place(ms_t *m)
 {
     //позиция запуска: у своей базы + случайный сдвиг
-    const int *base = from_ru ? BASES_RU[rnd() % BASES_RU_N]
-                              : BASES_US[rnd() % BASES_US_N];
-    int lon = base[0] + rnd_range(-40, 40);
-    int lat = base[1] + rnd_range(-30, 30);
+    const int (*base)[2];
+    int nb;
+    if (m->side == 0)      { base = BASES_RU; nb = BASES_RU_N; }
+    else if (m->side == 1) { base = BASES_US; nb = BASES_US_N; }
+    else                   { base = BASES_EU; nb = BASES_EU_N; }
+    const int *bp = base[rnd() % nb];
+    int lon = bp[0] + rnd_range(-40, 40);
+    int lat = bp[1] + rnd_range(-30, 30);
     m->sx = lon_to_x(lon);
     m->sy = lat_to_y(lat);
 
-    //цель: случайная точка в границах противника
+    //цель: случайная точка на территории жертвы
     int lon_t, lat_t;
-    if (from_ru) { lon_t = rnd_range(-1230, -740); lat_t = rnd_range(290, 470); }
-    else         { lon_t = rnd_range(420, 1600);   lat_t = rnd_range(520, 700); }
+    if      (m->tgt_side == TGT_US) { lon_t = rnd_range(-1230, -740); lat_t = rnd_range(290, 470); }
+    else if (m->tgt_side == TGT_EU) { lon_t = rnd_range(-120, 260);   lat_t = rnd_range(370, 610); }
+    else                            { lon_t = rnd_range(420, 1600);   lat_t = rnd_range(520, 700); }
     m->tx = lon_to_x(lon_t);
     m->ty = lat_to_y(lat_t);
 }
 
 //Квадратичная дуга (Де Кастельжо, чистые целые): старт -> вершина -> цель
-static void missile_path(ms_t *m)
+//loft != 0: прижать вершину дуги к верхней кромке карты (полет «Периметра»)
+static void missile_path_ex(ms_t *m, int loft)
 {
     int ctrl_x = (m->sx + m->tx) / 2;
     int arc = (15 + (int)(rnd() % 16)) * g_mh / 100;
     int ctrl_y = (m->sy + m->ty) / 2 - arc;
+    if (loft) ctrl_y = (4 * (g_my + 6) - m->sy - m->ty) / 2;
     if (ctrl_y < g_my + 4) ctrl_y = g_my + 4;
     int n = TRAIL_N - 1;
     for (int i = 0; i <= n; i++) {
@@ -817,6 +860,11 @@ static void missile_path(ms_t *m)
         m->px[i] = l0x + (l1x - l0x) * i / n;
         m->py[i] = l0y + (l1y - l0y) * i / n;
     }
+}
+
+static void missile_path(ms_t *m)
+{
+    missile_path_ex(m, 0);
 }
 
 static void missile_pos(const ms_t *m, int prog, int *ox, int *oy)
@@ -851,21 +899,41 @@ static void spawn_wave(void)
 
     uint32_t wave_start = g_now + 60;
     int id = 0;
+    g_wave1_ru_total = 0;
+    //РФ: первый обмен, цели — США и Европа
     for (int i = 0; i < DSCR_MISSILES_RU && id < DSCR_MAX_MISSILES; i++, id++) {
         ms_t *m = &g_ms[id];
-        m->state = MS_WAIT; m->side = 0; m->is_abm = 0;
+        m->state = MS_WAIT; m->side = 0; m->is_abm = 0; m->wave = WV_FIRST;
+        m->tgt_side = ((rnd() % 100) < DSCR_RU_TO_EU_PERCENT) ? TGT_EU : TGT_US;
+        m->launch_at = (int)wave_start + (int)(rnd() % DSCR_LAUNCH_SPREAD_TICKS);
+        m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
+        m->target = -1;
+        g_wave1_ru_total++;
+    }
+    //США
+    for (int i = 0; i < DSCR_MISSILES_US && id < DSCR_MAX_MISSILES; i++, id++) {
+        ms_t *m = &g_ms[id];
+        m->state = MS_WAIT; m->side = 1; m->is_abm = 0; m->wave = WV_FIRST;
+        m->tgt_side = TGT_RU;
         m->launch_at = (int)wave_start + (int)(rnd() % DSCR_LAUNCH_SPREAD_TICKS);
         m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
         m->target = -1;
     }
-    for (int i = 0; i < DSCR_MISSILES_US && id < DSCR_MAX_MISSILES; i++, id++) {
+    //Европа: 3-5 пусков по РФ
+    int n_eu = DSCR_MISSILES_EU_MIN +
+               (int)(rnd() % (uint32_t)(DSCR_MISSILES_EU_MAX - DSCR_MISSILES_EU_MIN + 1));
+    for (int i = 0; i < n_eu && id < DSCR_MAX_MISSILES; i++, id++) {
         ms_t *m = &g_ms[id];
-        m->state = MS_WAIT; m->side = 1; m->is_abm = 0;
+        m->state = MS_WAIT; m->side = 2; m->is_abm = 0; m->wave = WV_FIRST;
+        m->tgt_side = TGT_RU;
         m->launch_at = (int)wave_start + (int)(rnd() % DSCR_LAUNCH_SPREAD_TICKS);
         m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
         m->target = -1;
     }
     g_ms_n = id;
+    g_perimeter_launched = 0;
+    g_second_msg_done = 0;
+    g_us_msg_done = 0;
     g_wave_running = 1;
 }
 
@@ -873,7 +941,7 @@ static void missile_launch(ms_t *m)
 {
     m->state = MS_FLY;
     m->born = (int)g_now;
-    missile_place(m, m->side == 0);
+    missile_place(m);
     missile_path(m);
     int flight = DSCR_FLIGHT_MIN_TICKS + (int)(rnd() % DSCR_FLIGHT_VAR_TICKS);
     m->speed = TRAIL_TOTAL / flight;
@@ -884,19 +952,27 @@ static void missile_launch(ms_t *m)
     boom_start(BOOM_LAUNCH, m->sx, m->sy);
     g_targets_in_air++;
 
-    //противоракета: расчет в момент старта ракеты
-    if ((int)(rnd() % 100) < DSCR_ABM_PROB_PERCENT && g_ms_n < DSCR_MAX_MISSILES) {
+    //противоракета: расчет в момент старта ракеты.
+    //Ответный залп США (WV_RESP) сопровождается противоракетами всегда
+    int abm_p = (m->wave == WV_RESP) ? 100 : DSCR_ABM_PROB_PERCENT;
+    if ((int)(rnd() % 100) < abm_p && g_ms_n < DSCR_MAX_MISSILES) {
         int meet_pct = rnd_range(50, 75);                       // доля пути цели
         int meet_tick = m->born + flight * meet_pct / 100;      // тик встречи
         //точка встречи — по дуге цели
         int mx_, my_;
         missile_pos(m, TRAIL_TOTAL * meet_pct / 100, &mx_, &my_);
-        //противоракета стартует с базы обороняющейся стороны
-        const int *dbase = (m->side == 0) ? BASES_US[rnd() % BASES_US_N]
-                                          : BASES_RU[rnd() % BASES_RU_N];
+        //противоракета стартует с базы стороны-жертвы
+        const int (*dbarr)[2];
+        int dn;
+        if      (m->tgt_side == TGT_US) { dbarr = BASES_US; dn = BASES_US_N; }
+        else if (m->tgt_side == TGT_EU) { dbarr = BASES_EU; dn = BASES_EU_N; }
+        else                            { dbarr = BASES_RU; dn = BASES_RU_N; }
+        const int *dbase = dbarr[rnd() % dn];
         ms_t *a = &g_ms[g_ms_n++];
         a->state = MS_WAIT;
         a->side = m->side;
+        a->wave = 0;
+        a->tgt_side = 0;
         a->is_abm = 1;
         a->target = (int)(m - g_ms);
         a->launch_at = m->born + rnd_range(10, 40);             // реакция ПВО
@@ -912,7 +988,72 @@ static void missile_launch(ms_t *m)
         a->abm_prog = 0;
     }
 
+    //текстовое сопровождение второго обмена
+    if (m->wave == WV_SECOND && !g_second_msg_done) {
+        g_second_msg_done = 1;
+        msg_spawn("Повторный удар санкционирован", g_my + g_mh + 6, COL_ALERT);
+    }
+    if (m->wave == WV_RESP && !g_us_msg_done) {
+        g_us_msg_done = 1;
+        msg_spawn("Ответный залп США", g_my + g_mh + 6, COL_TEXT);
+    }
     if ((rnd() % 100) < 55) msg_random_flight();
+}
+
+// ============================================================
+// Система «Периметр»: багровый ретранслятор и повторный удар
+// ============================================================
+static void perimeter_launch(void)
+{
+    if (g_ms_n + 1 > DSCR_MAX_MISSILES) { g_perimeter_launched = 1; return; }
+    g_perimeter_launched = 1;
+
+    ms_t *m = &g_ms[g_ms_n++];
+    m->state = MS_WAIT; m->side = 0; m->is_abm = 0; m->wave = WV_PERIM;
+    m->tgt_side = TGT_RU;
+    m->target = -1; m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
+
+    //старт с глубинной позиции в РФ, маршрут — Северная Атлантика
+    const int *bp = BASES_RU[rnd() % BASES_RU_N];
+    m->sx = lon_to_x(bp[0] + rnd_range(-40, 40));
+    m->sy = lat_to_y(bp[1] + rnd_range(-30, 30));
+    m->tx = lon_to_x(-1200);
+    m->ty = lat_to_y(720);
+
+    m->state = MS_FLY;
+    m->born = (int)g_now;
+    m->prog = 0;
+    m->speed = TRAIL_TOTAL / DSCR_PERIM_FLIGHT_TICKS;
+    if (m->speed < 1) m->speed = 1;
+    missile_path_ex(m, 1);                  // верхняя дуга через карту
+    boom_start(BOOM_LAUNCH, m->sx, m->sy);
+    led_draw();                             // табло сообщает: ПЕРИМЕТР
+
+    msg_spawn("Система «Периметр» активирована", g_my + g_mh + 6, COL_ALERT);
+    msg_spawn("Боевой сигнал ретранслируется", g_my + g_mh + 6, COL_TEXT);
+
+    //повторный удар: ракеты РФ активируются по мере пролета ретранслятора
+    int n = DSCR_SECOND_RU_MIN +
+            (int)(rnd() % (uint32_t)(DSCR_SECOND_RU_MAX - DSCR_SECOND_RU_MIN + 1));
+    int flight = TRAIL_TOTAL / m->speed;
+    for (int i = 0; i < n && g_ms_n < DSCR_MAX_MISSILES; i++) {
+        ms_t *s = &g_ms[g_ms_n++];
+        s->state = MS_WAIT; s->side = 0; s->is_abm = 0; s->wave = WV_SECOND;
+        s->tgt_side = TGT_US;
+        s->launch_at = m->born + flight * (i + 1) / (n + 1);
+        s->target = -1; s->cx = -1; s->abm_bx = -1; s->trail_i = 0;
+    }
+    //ответ США: с середины пролета «Периметра», с разбросом
+    int n2 = DSCR_US_RESPONSE_MIN +
+             (int)(rnd() % (uint32_t)(DSCR_US_RESPONSE_MAX - DSCR_US_RESPONSE_MIN + 1));
+    for (int i = 0; i < n2 && g_ms_n < DSCR_MAX_MISSILES; i++) {
+        ms_t *s = &g_ms[g_ms_n++];
+        s->state = MS_WAIT; s->side = 1; s->is_abm = 0; s->wave = WV_RESP;
+        s->tgt_side = TGT_RU;
+        s->launch_at = m->born + flight / 2 +
+                       (int)(rnd() % (uint32_t)(flight / 3 + 1));
+        s->target = -1; s->cx = -1; s->abm_bx = -1; s->trail_i = 0;
+    }
 }
 
 // ============================================================
@@ -925,7 +1066,8 @@ static void frame(int dt)
         ms_t *m = &g_ms[i];
         if (m->cx >= 0) {
             //cx/cy — экранные координаты; bg_blit ждет координаты карты
-            bg_blit(m->cx - 3 - g_mx, m->cy - 3 - g_my, 7, 7);
+            //(9x9 накрывает и точку 3x3, и маркер «Периметра» 5x5)
+            bg_blit(m->cx - 4 - g_mx, m->cy - 4 - g_my, 9, 9);
             m->cx = -1;
         }
     }
@@ -961,11 +1103,17 @@ static void frame(int dt)
         if (m->state != MS_FLY || m->is_abm) continue;
         m->prog += m->speed * dt;
         if (m->prog >= TRAIL_TOTAL) {
-            boom_start(BOOM_IMPACT, m->tx, m->ty);
-            m->state = MS_HIT;
-            g_targets_in_air--;
-            g_struck++;
-            if ((rnd() % 100) < 35) msg_spawn("Цель поражена", g_my + g_mh + 6, COL_ALERT);
+            if (m->wave == WV_PERIM) {
+                m->state = MS_DOWN;    // ретранслятор сошел с траектории
+                msg_spawn("Ретрансляция боевого сигнала завершена",
+                          g_my + g_mh + 6, COL_TEXT);
+            } else {
+                boom_start(BOOM_IMPACT, m->tx, m->ty);
+                m->state = MS_HIT;
+                g_targets_in_air--;
+                g_struck++;
+                if ((rnd() % 100) < 35) msg_spawn("Цель поражена", g_my + g_mh + 6, COL_ALERT);
+            }
         }
     }
     for (int i = 0; i < g_ms_n; i++) {
@@ -973,6 +1121,17 @@ static void frame(int dt)
         if (a->state != MS_FLY || !a->is_abm) continue;
         a->abm_prog += a->abm_speed * dt;
         if (a->abm_prog >= 1024) a->abm_prog = 1024;
+    }
+
+    //---- 3.5 «Периметр»: первый обмен ракетами из РФ завершен ----
+    if (!g_perimeter_launched && g_wave1_ru_total > 0) {
+        int done = 0;
+        for (int i = 0; i < g_ms_n; i++) {
+            const ms_t *m = &g_ms[i];
+            if (m->side == 0 && m->wave == WV_FIRST &&
+                (m->state == MS_HIT || m->state == MS_DOWN)) done++;
+        }
+        if (done >= g_wave1_ru_total) perimeter_launch();
     }
 
     //---- 4. Перехват: сближение противоракеты с целью ----
@@ -1036,13 +1195,20 @@ static void frame(int dt)
         } else {
             int mx_, my_;
             missile_pos(m, m->prog, &mx_, &my_);
+            uint32_t col = traj_color(m);
             //пунктирный след (как на трекинговых дисплеях)
             int seg = m->prog / SEG_SUB;
             if (seg / 2 > m->trail_i) {
                 m->trail_i = seg / 2;
-                burn_px(mx_, my_, m->side == 0 ? COL_TRAJ_RU : COL_TRAJ_US);
+                burn_px(mx_, my_, col);
             }
-            gr_fill(mx_ - 1, my_ - 1, 3, 3, m->side == 0 ? COL_TRAJ_RU : COL_TRAJ_US);
+            if (m->wave == WV_PERIM) {
+                gr_fill(mx_ - 2, my_ - 2, 5, 5, col);   // маркер крупнее
+                if ((g_now / 10) & 1)                   // боевой сигнал мигает
+                    gr_fill(mx_ - 1, my_ - 1, 3, 3, COL_FLASH);
+            } else {
+                gr_fill(mx_ - 1, my_ - 1, 3, 3, col);
+            }
             m->cx = mx_; m->cy = my_;
         }
     }
