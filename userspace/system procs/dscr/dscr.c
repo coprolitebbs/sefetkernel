@@ -16,25 +16,11 @@
  */
 
 /*
- * dscr.c — скринсейвер «Ядерная триада» для Sefet OS.
+ * dscr.c — скринсейвер "Ядерная триада" для Sefet OS.
  *
- * Схематичная векторная карта мира в духе трекинговых дисплеев эпохи
- * «Аполлона»: черное поле, светлые континенты, тусклая координатная сетка,
- * оранжевые дуги траекторий, красные цифровые табло.
- * Из позиций в пределах РФ и США стартуют баллистические ракеты
- * (из РФ — чуть больше), часть запусков сопровождается противоракетами
- * с расчетной точкой встречи. Попадания рисуются зоной поражения,
- * воронка выжигается в фон и остается до конца цикла. После отлета
- * всех ракет — итоговые надписи и обратный отсчет до нового цикла.
- *
- * Техника:
- *  - Рисуем только поверх текущей консоли (поле = геометрия консоли),
- *    чтобы однажды перенести отрисовку в оконную систему.
- *  - Полная перерисовка ТОЛЬКО на старте цикла. В кадре обновляются
- *    исключительно «грязные» прямоугольники: стирание = blit из буфера
- *    фона (GR_PRIM_BLIT), поэтому экран не мерцает.
- *  - Вся математика целочисленная: ядро не сохраняет FPU-контекст задачи.
- *  - Любая клавиша завершает программу.
+ * Из позиций в пределах РФ и США стартуют баллистические ракеты,
+ * часть запусков сопровождается противоракетами с расчетной точкой встречи.
+
  */
 
 #include "../../include/ustd.h"
@@ -60,7 +46,7 @@
 #define DSCR_INTERCEPT_RADIUS    8     // радиус подрыва противоракеты, px
 
 // ============================================================
-// Палитра (трекинговый дисплей «Аполлона»)
+// Палитра
 // ============================================================
 #define COL_BG          0x0005070A   // поле экрана (почти черный)
 #define COL_GRID        0x00161F26   // координатная сетка
@@ -141,7 +127,8 @@ static int g_mx, g_my, g_mw, g_mh;     // область карты
 
 //Буфер фона карты: авторитетная копия (суша+сетка+следы+воронки).
 //Стирание = blit под-прямоугольника из него, поэтому фон всегда точен.
-static uint32_t *g_bg = 0;
+//Пиксели хранятся в НАТИВНОМ формате текущего видеорежима (см. ниже)
+static uint8_t *g_bg = 0;
 static int g_bg_w = 0, g_bg_h = 0;
 
 #define TRAIL_N    64                  // точек в полилинии траектории
@@ -150,7 +137,101 @@ static int g_bg_w = 0, g_bg_h = 0;
 
 #define BLIT_TMP_W 72
 #define BLIT_TMP_H 72
-static uint32_t *g_blit_tmp = 0;       // из той же кучи (см. main)
+static uint8_t *g_blit_tmp = 0;        // из той же кучи (см. main)
+
+// ============================================================
+// Формат пикселей текущего видеорежима — как в gputest.
+// fill/line/строки принимают 0x00RRGGBB и пакует их само ядро,
+// а BLIT ждет буфер УЖЕ в формате текущего bpp (строки без padding).
+// Буферы держим в нативном формате режима и пакуем сами,
+// иначе на режимах 15/16/24 bpp blit разваливается в мусор.
+// ============================================================
+static u_gr_mode_info_t g_mode;
+static int g_bpp_bytes = 4;            // байт на пиксель текущего режима
+static int g_blit_ok = 1;              // bpp < 16: паковать нечего, рисуем заливками
+
+static uint32_t scale8(uint32_t v, uint32_t len)
+{
+    if (len == 0) return 0;
+    if (len >= 8) return v & 0xFF;
+    return (((v & 0xFF) * ((1u << len) - 1)) + 127) / 255;
+}
+
+static uint32_t unscale8(uint32_t v, uint32_t len)
+{
+    if (len == 0) return 0;
+    uint32_t max = (1u << len) - 1;
+    return (((v & max) * 255) + max / 2) / max;
+}
+
+//0x00RRGGBB -> пиксель формата текущего режима (зеркало gr_pack_color ядра)
+static uint32_t pack_color(uint32_t rgb)
+{
+    if (g_mode.bpp >= 24) return rgb;
+    uint32_t r = (rgb >> 16) & 0xFF;
+    uint32_t g = (rgb >> 8)  & 0xFF;
+    uint32_t b =  rgb        & 0xFF;
+    return (scale8(r, g_mode.red.length)   << g_mode.red.offset)
+           | (scale8(g, g_mode.green.length) << g_mode.green.offset)
+           | (scale8(b, g_mode.blue.length)  << g_mode.blue.offset);
+}
+
+//пиксель формата режима -> 0x00RRGGBB (зеркало gr_unpack_color ядра);
+//для дегенеративных bpp < 16 отдаем индекс палитры как есть
+static uint32_t unpack_color(uint32_t packed)
+{
+    if (g_mode.bpp >= 24) return packed;
+    if (g_mode.bpp < 16) return packed & 0xFF;
+    uint32_t r = unscale8(packed >> g_mode.red.offset,   g_mode.red.length);
+    uint32_t g = unscale8(packed >> g_mode.green.offset, g_mode.green.length);
+    uint32_t b = unscale8(packed >> g_mode.blue.offset,  g_mode.blue.length);
+    return (r << 16) | (g << 8) | b;
+}
+
+//запись/чтение одного пикселя в формате режима (выравнивать не полагаемся)
+static void px_store(uint8_t *p, uint32_t packed)
+{
+    switch (g_mode.bpp)
+    {
+    case 32:
+        *(uint32_t *)p = packed;
+        break;
+    case 24:
+        p[0] =  packed        & 0xFF;
+        p[1] = (packed >> 8)  & 0xFF;
+        p[2] = (packed >> 16) & 0xFF;
+        break;
+    case 8:
+        *p = (uint8_t)(packed & 0xFF);
+        break;
+    default:                          //15/16
+        *(uint16_t *)p = (uint16_t)packed;
+        break;
+    }
+}
+
+static uint32_t px_load(const uint8_t *p)
+{
+    switch (g_mode.bpp)
+    {
+    case 32: return *(const uint32_t *)p;
+    case 24: return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+    case 8:  return *p;
+    default: return *(const uint16_t *)p;   //15/16
+    }
+}
+
+//кеш последнего пакованного цвета: палитра повторяется массово
+static uint32_t g_pack_rgb = 0xFFFFFFFFu, g_pack_val = 0;
+static uint32_t pack_cached(uint32_t rgb)
+{
+    if (rgb != g_pack_rgb)
+    {
+        g_pack_rgb = rgb;
+        g_pack_val = pack_color(rgb);
+    }
+    return g_pack_val;
+}
 
 // ============================================================
 // Примитивы графического слоя (клип — в поле консоли)
@@ -166,6 +247,12 @@ static void gr_fill(int x, int y, int w, int h, uint32_t color)
     u_gr_prim(GR_PRIM_FILL_RECT, p);
 }
 
+//адрес пикселя (x,y) в буфере фона; координаты — ОТНОСИТЕЛЬНО КАРТЫ
+static uint8_t *bg_at(int x, int y)
+{
+    return g_bg + ((uint32_t)y * (uint32_t)g_bg_w + (uint32_t)x) * (uint32_t)g_bpp_bytes;
+}
+
 //Точный blit под-прямоугольника фона карты на экран.
 //Координаты — ОТНОСИТЕЛЬНО КАРТЫ (row 0 = верх карты), не экрана!
 static void bg_blit(int x, int y, int w, int h)
@@ -175,23 +262,27 @@ static void bg_blit(int x, int y, int w, int h)
     if (x + w > g_mw) w = g_mw - x;
     if (y + h > g_mh) h = g_mh - y;
     if (w <= 0 || h <= 0) return;
-    if (w > BLIT_TMP_W || h > BLIT_TMP_H) {   // крупный блок — построчно
+    if (!g_blit_ok || w > BLIT_TMP_W || h > BLIT_TMP_H) {
+        //резервный путь: построчно цветами фона (пакует само ядро)
         for (int r = 0; r < h; r++)
-            gr_fill(g_mx + x, g_my + y + r, w, 1, g_bg[(y + r) * g_bg_w + x]);
+            for (int cx = 0; cx < w; cx++)
+                gr_fill(g_mx + x + cx, g_my + y + r, 1, 1,
+                        unpack_color(px_load(bg_at(x + cx, y + r))));
         return;
     }
     for (int r = 0; r < h; r++)
-        d_memcpy(g_blit_tmp + r * w, g_bg + (y + r) * g_bg_w + x, w * 4);
+        d_memcpy(g_blit_tmp + (uint32_t)r * w * g_bpp_bytes,
+                 bg_at(x, y + r), (uint32_t)w * g_bpp_bytes);
     int32_t p[6] = { g_mx + x, g_my + y, w, h, (int32_t)(uintptr_t)g_blit_tmp, 0 };
     u_gr_prim(GR_PRIM_BLIT, p);
 }
 
-//Прямая запись пикселя в фон (не трогает экран).
+//Прямая запись пикселя в фон (не трогает экран). Цвет — 0x00RRGGBB, пакуем тут.
 //Координаты — ОТНОСИТЕЛЬНО КАРТЫ (row 0 = верх карты), не экрана!
 static void bg_px(int x, int y, uint32_t c)
 {
     if (x < 0 || y < 0 || x >= g_mw || y >= g_mh) return;
-    g_bg[y * g_bg_w + x] = c;
+    px_store(bg_at(x, y), pack_cached(c));
 }
 
 //Записать пиксель в фон И вывести на экран (выжигание следа/воронки).
@@ -200,7 +291,7 @@ static void burn_px(int x, int y, uint32_t c)
 {
     int bx = x - g_mx, by = y - g_my;
     if (bx < 0 || by < 0 || bx >= g_mw || by >= g_mh) return;
-    g_bg[by * g_bg_w + bx] = c;
+    px_store(bg_at(bx, by), pack_cached(c));
     gr_fill(x, y, 1, 1, c);
 }
 
@@ -376,26 +467,59 @@ static uint32_t g_now = 0;
 // ============================================================
 // Фон: сетка, континенты, рамка, метки позиций
 // ============================================================
+//Залить весь буфер фона одним цветом (0x00RRGGBB)
+static void bg_fill_all(uint32_t rgb)
+{
+    uint32_t packed = pack_cached(rgb);
+    uint32_t total = (uint32_t)g_bg_w * (uint32_t)g_bg_h;
+    switch (g_mode.bpp)
+    {
+    case 32:
+        d_memset32((uint32_t *)g_bg, packed, (int)total);
+        break;
+    case 24:
+        for (uint32_t i = 0; i < total; i++)
+            px_store(g_bg + i * 3, packed);
+        break;
+    case 8:
+    {
+        uint8_t v = (uint8_t)(packed & 0xFF);
+        uint8_t *p = g_bg;
+        while (total--) *p++ = v;
+        break;
+    }
+    default:                              //15/16
+    {
+        uint16_t *p = (uint16_t *)g_bg;
+        while (total--) *p++ = (uint16_t)packed;
+        break;
+    }
+    }
+}
+
 static void rasterize_map(void)
 {
-    d_memset32(g_bg, COL_BG, g_bg_w * g_bg_h);
+    bg_fill_all(COL_BG);
 
     //Координатная сетка (под сушей): шаг 30 градусов
+    uint32_t grid_p = pack_cached(COL_GRID);
     int step_x = g_mw / 12;
     int step_y = g_mh / 6;
     for (int i = 0; i <= 12; i++) {
         int x = i * step_x;
         if (x >= g_mw) x = g_mw - 1;
-        for (int y = 0; y < g_mh; y++) g_bg[y * g_bg_w + x] = COL_GRID;
+        for (int y = 0; y < g_mh; y++) px_store(bg_at(x, y), grid_p);
     }
     for (int i = 0; i <= 6; i++) {
         int y = i * step_y;
         if (y >= g_mh) y = g_mh - 1;
-        uint32_t *row = g_bg + y * g_bg_w;
-        for (int x = 0; x < g_mw; x++) row[x] = COL_GRID;
+        uint8_t *row = bg_at(0, y);
+        for (int x = 0; x < g_mw; x++)
+            px_store(row + (uint32_t)x * g_bpp_bytes, grid_p);
     }
 
     //Суша: сканлайн-заливка + береговая линия (Брезенхэм)
+    uint32_t land_p = pack_cached(COL_LAND);
     static int xs[96];
     for (int p = 0; p < POLY_N; p++) {
         const poly_t *pl = &POLYS[p];
@@ -421,12 +545,13 @@ static void rasterize_map(void)
                 while (j >= 0 && xs[j] > v) { xs[j + 1] = xs[j]; j--; }
                 xs[j + 1] = v;
             }
-            uint32_t *row = g_bg + r * g_bg_w;
+            uint8_t *row = bg_at(0, r);
             for (int i = 0; i + 1 < nx; i += 2) {
                 int a = xs[i] - g_mx, b = xs[i + 1] - g_mx;
                 if (a < 0) a = 0;
                 if (b > g_mw) b = g_mw;
-                for (int x = a; x < b; x++) row[x] = COL_LAND;
+                for (int x = a; x < b; x++)
+                    px_store(row + (uint32_t)x * g_bpp_bytes, land_p);
             }
         }
 
@@ -685,8 +810,12 @@ static void spawn_wave(void)
     g_struck = 0;
 
     rasterize_map();                            // фон заново (следы/воронки стерты)
-    int32_t p[6] = { g_mx, g_my, g_mw, g_mh, (int32_t)(uintptr_t)g_bg, 0 };
-    u_gr_prim(GR_PRIM_BLIT, p);                 // карта целиком — один blit
+    if (g_blit_ok) {
+        int32_t p[6] = { g_mx, g_my, g_mw, g_mh, (int32_t)(uintptr_t)g_bg, 0 };
+        u_gr_prim(GR_PRIM_BLIT, p);             // карта целиком — один blit
+    } else {
+        bg_blit(0, 0, g_mw, g_mh);              // bpp < 16: резервный построчный путь
+    }
 
     led_draw();
 
@@ -976,6 +1105,16 @@ int main(int argc, char *argv[])
         return 0;
     }
 
+    //формат пикселей активного видеорежима: blit-буферы обязаны ему соответствовать
+    if (u_gr_current_mode(&g_mode) != 0 || g_mode.bpp == 0) {
+        u_tty_set_flags(TTY_ECHO, TTY_ECHO | TTY_KBD_RAW);
+        clear_screen();
+        draw_text(0, 0, "dscr: no active graphics driver", COL_ALERT);
+        return 0;
+    }
+    g_bpp_bytes = (int)((g_mode.bpp + 7) / 8);   //15 -> 2 байта
+    g_blit_ok = (g_mode.bpp >= 16);
+
     //карта: центральные 72% высоты, верх/низ — полосы для надписей и табло
     g_mx = 0;
     g_my = g_sh * 14 / 100;
@@ -986,7 +1125,7 @@ int main(int argc, char *argv[])
 
     //буфер фона (страницами кучи, подряд — bump-аллокатор ядра отдает
     //последовательные VA; проверяем непрерывность, чтобы не рисовать вслепую)
-    int need = (g_mw * g_mh * 4 + 4095) / 4096;
+    int need = (int)(((uint32_t)g_mw * (uint32_t)g_mh * (uint32_t)g_bpp_bytes + 4095) / 4096);
     char *first = (char *)u_alloc_page();
     if (!first || need <= 1) {
         dscr_exit();
@@ -999,10 +1138,10 @@ int main(int argc, char *argv[])
             return 0;
         }
     }
-    g_bg = (uint32_t *)first;
+    g_bg = (uint8_t *)first;
 
     //буфер для blit-вставок (тоже подряд, той же схемой)
-    int need_t = (BLIT_TMP_W * BLIT_TMP_H * 4 + 4095) / 4096;
+    int need_t = (int)((BLIT_TMP_W * BLIT_TMP_H * (uint32_t)g_bpp_bytes + 4095) / 4096);
     char *first_t = (char *)u_alloc_page();
     if (!first_t) {
         dscr_exit();
@@ -1015,7 +1154,7 @@ int main(int argc, char *argv[])
             return 0;
         }
     }
-    g_blit_tmp = (uint32_t *)first_t;
+    g_blit_tmp = (uint8_t *)first_t;
 
     g_rng = get_ticks() | 1;
     g_now = get_ticks();
