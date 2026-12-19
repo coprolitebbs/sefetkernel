@@ -37,8 +37,8 @@
 #define DSCR_MISSILES_US         18    // ракет из США за цикл
 #define DSCR_ABM_PROB_PERCENT    35    // шанс противоракеты на запуск, %
 #define DSCR_LAUNCH_SPREAD_TICKS 800   // разброс запусков внутри цикла (100 Гц)
-#define DSCR_FLIGHT_MIN_TICKS    400   // минимальное время полета (4 c)
-#define DSCR_FLIGHT_VAR_TICKS    500   // + случайная добавка (до 5 c)
+#define DSCR_FLIGHT_MIN_TICKS    600   // минимальное время полета (6 c)
+#define DSCR_FLIGHT_VAR_TICKS    600   // + случайная добавка (еще до 6 c)
 #define DSCR_MSG_LIFETIME_TICKS  250   // время жизни бегущей надписи (2.5 c)
 #define DSCR_MAX_MSGS            8
 #define DSCR_MAX_BOOMS           32
@@ -670,26 +670,48 @@ static void boom_draw(boom_t *b)
 // ============================================================
 // Надписи (вне карты: верхняя и нижняя полосы)
 // ============================================================
-static void msg_spawn(const char *text, int y, uint32_t color)
+//Пересекается ли новая надпись (полоса y, диапазон x..x+w) с уже активными?
+//Надписи одной полосы живут на одной строке, поэтому сравниваем только по x.
+static int msg_overlaps(int y, int x, int w)
 {
     for (int i = 0; i < DSCR_MAX_MSGS; i++) {
-        msg_t *m = &g_msg[i];
-        if (m->active) continue;
-        int cp = utf8_cps(text);
-        int w = cp * (int)g_cell_w;
-        int x_min = 4;
-        if (y >= g_my + g_mh) x_min = (int)g_cell_w * 30;  // не наезжаем на отсчет
-        int x = rnd_range(x_min, g_sw - w - 8);
-        if (x < x_min) x = x_min;
-        m->active = 1;
-        int i2 = 0;
-        while (text[i2] && i2 < 62) { m->text[i2] = text[i2]; i2++; }
-        m->text[i2] = 0;
-        m->x = x; m->y = y; m->w = w;
-        m->die = (int)g_now + DSCR_MSG_LIFETIME_TICKS;
-        draw_text(m->x, m->y, m->text, color);
-        return;
+        const msg_t *m = &g_msg[i];
+        if (!m->active || m->y != y) continue;
+        if (x < m->x + m->w + 8 && m->x < x + w + 8) return 1;
     }
+    return 0;
+}
+
+static void msg_spawn(const char *text, int y, uint32_t color)
+{
+    int cp = utf8_cps(text);
+    int w = cp * (int)g_cell_w;
+    int x_min = 4;
+    //в нижней полосе ПОСЛЕ цикла не заезжаем на зону обратного отсчета
+    //(сама зона отсчета: x 4 .. cell_w*30+12)
+    if (y >= g_my + g_mh && !g_wave_running)
+        x_min = (int)g_cell_w * 30 + 20;
+    int x_max = g_sw - w - 8;
+    if (x_max < x_min) return;              // строка шире полосы — не рисуем вовсе
+    for (int attempt = 0; attempt < 16; attempt++) {
+        int x = rnd_range(x_min, x_max);
+        if (msg_overlaps(y, x, w)) continue;  // ищем свободное место
+        for (int i = 0; i < DSCR_MAX_MSGS; i++) {
+            msg_t *m = &g_msg[i];
+            if (m->active) continue;
+            int i2 = 0;
+            while (text[i2] && i2 < 62) { m->text[i2] = text[i2]; i2++; }
+            m->text[i2] = 0;
+            m->x = x; m->y = y; m->w = w;
+            m->die = (int)g_now + DSCR_MSG_LIFETIME_TICKS;
+            m->active = 1;
+            draw_text(m->x, m->y, m->text, color);
+            return;
+        }
+        return;                               // свободных слотов нет
+    }
+    //все попытки попали на занятые места — надпись пропускаем,
+    //перекрывать чужой текст нельзя
 }
 
 static void msg_erase(msg_t *m)
@@ -712,10 +734,16 @@ static void msg_random_flight(void)
         "Потеря сигнала от объекта",
         "Фиксация старта. Сектор 7"
     };
-    int top = (rnd() % 100) < 45;
-    int y = top ? (int)(g_cell_h + 6) : (g_my + g_mh + 6);
-    if (y + (int)g_cell_h > g_sh) y = (int)g_cell_h + 6;
     const char *t = pool[rnd() % (sizeof(pool) / sizeof(pool[0]))];
+    int y_top = (int)g_cell_h + 6;
+    int y_bot = g_my + g_mh + 6;
+    int ok_top = (y_top + (int)g_cell_h <= g_my);   // верхняя полоса не залезает на карту
+    int ok_bot = (y_bot + (int)g_cell_h <= g_sh);
+    int y;
+    if ((rnd() % 100) < 45 && ok_top) y = y_top;
+    else if (ok_bot)                  y = y_bot;
+    else if (ok_top)                  y = y_top;
+    else return;                                    // рисовать некуда — пропускаем
     msg_spawn(t, y, (rnd() % 100) < 60 ? COL_ALERT : COL_TEXT);
 }
 
@@ -804,7 +832,9 @@ static void spawn_wave(void)
 {
     g_ms_n = 0;
     for (int i = 0; i < DSCR_MAX_BOOMS; i++) g_boom[i].active = 0;
-    for (int i = 0; i < DSCR_MAX_MSGS; i++)  g_msg[i].active = 0;
+    for (int i = 0; i < DSCR_MAX_MSGS; i++)
+        if (g_msg[i].active) msg_erase(&g_msg[i]);   // стереть надпись С ЭКРАНА,
+                                                     // а не только снять флаг
     g_targets_in_air = 0;
     g_intercepted = 0;
     g_struck = 0;
@@ -1040,6 +1070,14 @@ static void frame(int dt)
 // ============================================================
 // Финал цикла: итоговые надписи + обратный отсчет
 // ============================================================
+//Y-строка отсчета (общая для отрисовки и стирания)
+static int countdown_y(void)
+{
+    int y = g_my + g_mh + 6;
+    if (y + (int)g_cell_h > g_sh) y = g_sh - (int)g_cell_h - 1;
+    return y;
+}
+
 static void draw_countdown(int secs)
 {
     char buf[48];
@@ -1053,10 +1091,16 @@ static void draw_countdown(int secs)
     s = post;
     while (*s) buf[k++] = *s++;
     buf[k] = 0;
-    int y = g_my + g_mh + 6;
-    if (y + (int)g_cell_h > g_sh) y = g_sh - (int)g_cell_h - 1;
+    int y = countdown_y();
     gr_fill(4, y - 2, (int)g_cell_w * 30 + 8, (int)g_cell_h + 4, COL_BG);
     draw_text(4, y, buf, COL_LED);
+}
+
+//Стереть строку обратного отсчета (перед новым циклом)
+static void countdown_erase(void)
+{
+    int y = countdown_y();
+    gr_fill(4, y - 2, (int)g_cell_w * 30 + 8, (int)g_cell_h + 4, COL_BG);
 }
 
 static void aftermath_begin(void)
@@ -1076,6 +1120,12 @@ static void aftermath_begin(void)
     draw_text(g_mx + g_mw / 2 - w1 / 2 + 1, cy, l1, COL_LED);   // псевдожирный
     draw_text(g_mx + g_mw / 2 - w2 / 2, cy + (int)g_cell_h + 4, l2, COL_TEXT);
     draw_text(g_mx + g_mw / 2 - w3 / 2, cy + (int)g_cell_h * 2 + 8, l3, COL_TEXT);
+    //нижняя полоса чистится под итоговые надписи и отсчет:
+    //надписи цикла могли занять левую часть, куда ляжет строка отсчета
+    for (int i = 0; i < DSCR_MAX_MSGS; i++) {
+        msg_t *m = &g_msg[i];
+        if (m->active && m->y >= g_my + g_mh) msg_erase(m);
+    }
     msg_spawn("Уничтожено", g_my + g_mh + 6, COL_ALERT);
 }
 
@@ -1172,7 +1222,11 @@ int main(int argc, char *argv[])
         uint32_t t2 = get_ticks();
         int dt = (int)(t2 - g_now);
         g_now = t2;
-        if (dt < 1) dt = 1;
+        //yield при единственной задаче возвращается МГНОВЕННО (schedule видит
+        //только себя и возвращается в нее же), поэтому между тиками (100 Гц)
+        //цикл крутится много раз с dt=0. Клампить 0 в 1 нельзя — ракеты
+        //ускоряются в сотни раз. Не прошел реальный тик — только ждем.
+        if (dt <= 0) { yield(); continue; }
         if (dt > 30) dt = 30;
 
         frame(dt);
@@ -1196,6 +1250,7 @@ int main(int argc, char *argv[])
             //небольшая пауза после показа «00», чтобы отсчет был виден
             if (elapsed >= DSCR_WAVE_PAUSE_SEC * 100 + 50) {
                 last_secs = -1;
+                countdown_erase();               // убрать строку отсчета
                 spawn_wave();
             }
         }
