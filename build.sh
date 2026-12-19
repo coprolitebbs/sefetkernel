@@ -331,6 +331,8 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/fm_ui.c" -o bin/u_arcom_u
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/fm_core.c" -o bin/u_arcom_core.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/fm_sefetos.c" -o bin/u_arcom_ah.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/arcom/sefet/main_sefetos.c" -o bin/u_arcom_am.o
+#dscr - скринсейвер «Ядерная триада»: векторная карта + пуски/перехват
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/dscr/dscr.c" -o bin/u_dscr.o
 #sbconfig - настройка SB16 из Ring 3: карточка драйвера + /config/drivers/sb16.cfg
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/sbconfig/sbconfig.c" -o bin/u_sbconfig.o
 #modplay - проигрыватель трекерной музыки
@@ -377,6 +379,7 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_u
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_ugraph_elf.o bin/u_graphinfo.o -o bin/graphinfo.elf
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_lib_elf.o bin/u_df.o -o bin/df.elf
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_arcom_ui.o bin/u_arcom_core.o bin/u_arcom_ah.o bin/u_arcom_am.o -o bin/arcom.elf
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_ugraph_elf.o bin/u_dscr.o -o bin/dscr.elf
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_beep_elf.o -o bin/beep.elf
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_sine_elf.o -o bin/sine.elf
 #Sound blaster config
@@ -466,6 +469,7 @@ create_fat_image() {
     mcopy -i "$IMG" bin/arfetch.elf ::/BIN/
     mcopy -i "$IMG" bin/df.elf ::/BIN/
     mcopy -i "$IMG" bin/arcom.elf ::/BIN/
+    mcopy -i "$IMG" bin/dscr.elf ::/BIN/
     mcopy -i "$IMG" bin/graphinfo.elf ::/BIN/GRINFO.ELF
     mcopy -i "$IMG" bin/mtest.elf ::/BIN/MTEST.ELF
 
@@ -814,6 +818,7 @@ e2cp bin/lspci.elf tmp_ext2.img:/bin/lspci.elf
 e2cp bin/arfetch.elf tmp_ext2.img:/bin/arfetch.elf
 e2cp bin/df.elf tmp_ext2.img:/bin/df.elf
 e2cp bin/arcom.elf tmp_ext2.img:/bin/arcom.elf
+e2cp bin/dscr.elf tmp_ext2.img:/bin/dscr.elf
 e2cp bin/graphinfo.elf tmp_ext2.img:/bin/grinfo.elf
 e2cp bin/sbconfig.elf tmp_ext2.img:/bin/sbconfig.elf
 e2cp bin/modplay.elf tmp_ext2.img:/bin/modplay.elf

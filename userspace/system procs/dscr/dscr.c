@@ -1,0 +1,1069 @@
+/*
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*
+ * dscr.c — скринсейвер «Ядерная триада» для Sefet OS.
+ *
+ * Схематичная векторная карта мира в духе трекинговых дисплеев эпохи
+ * «Аполлона»: черное поле, светлые континенты, тусклая координатная сетка,
+ * оранжевые дуги траекторий, красные цифровые табло.
+ * Из позиций в пределах РФ и США стартуют баллистические ракеты
+ * (из РФ — чуть больше), часть запусков сопровождается противоракетами
+ * с расчетной точкой встречи. Попадания рисуются зоной поражения,
+ * воронка выжигается в фон и остается до конца цикла. После отлета
+ * всех ракет — итоговые надписи и обратный отсчет до нового цикла.
+ *
+ * Техника:
+ *  - Рисуем только поверх текущей консоли (поле = геометрия консоли),
+ *    чтобы однажды перенести отрисовку в оконную систему.
+ *  - Полная перерисовка ТОЛЬКО на старте цикла. В кадре обновляются
+ *    исключительно «грязные» прямоугольники: стирание = blit из буфера
+ *    фона (GR_PRIM_BLIT), поэтому экран не мерцает.
+ *  - Вся математика целочисленная: ядро не сохраняет FPU-контекст задачи.
+ *  - Любая клавиша завершает программу.
+ */
+
+#include "../../include/ustd.h"
+#include "../../include/ugraph.h"
+#include "../../include/umemory.h"
+#include "../../include/syscall.h"
+#include <stdint.h>
+
+// ============================================================
+// Конфигурация (правится по вкусу)
+// ============================================================
+#define DSCR_WAVE_PAUSE_SEC      20    // пауза между циклами, секунд (с отсчетом)
+#define DSCR_MISSILES_RU         26    // ракет из РФ за цикл
+#define DSCR_MISSILES_US         18    // ракет из США за цикл
+#define DSCR_ABM_PROB_PERCENT    35    // шанс противоракеты на запуск, %
+#define DSCR_LAUNCH_SPREAD_TICKS 800   // разброс запусков внутри цикла (100 Гц)
+#define DSCR_FLIGHT_MIN_TICKS    400   // минимальное время полета (4 c)
+#define DSCR_FLIGHT_VAR_TICKS    500   // + случайная добавка (до 5 c)
+#define DSCR_MSG_LIFETIME_TICKS  250   // время жизни бегущей надписи (2.5 c)
+#define DSCR_MAX_MSGS            8
+#define DSCR_MAX_BOOMS           32
+#define DSCR_MAX_MISSILES        64
+#define DSCR_INTERCEPT_RADIUS    8     // радиус подрыва противоракеты, px
+
+// ============================================================
+// Палитра (трекинговый дисплей «Аполлона»)
+// ============================================================
+#define COL_BG          0x0005070A   // поле экрана (почти черный)
+#define COL_GRID        0x00161F26   // координатная сетка
+#define COL_LAND        0x00A8B0AC   // континенты (светлый серо-белый)
+#define COL_LAND_EDGE   0x00DDE6E2   // береговая линия
+#define COL_FRAME       0x003C4A46   // рамка карты и метки позиций
+#define COL_TRAJ_RU     0x00FF7A18   // дуги из РФ (оранжевый)
+#define COL_TRAJ_US     0x00FFC24A   // дуги из США (янтарный)
+#define COL_ABM         0x0058C8FF   // противоракеты (циан)
+#define COL_FLASH       0x00FFF6D8   // вспышка (белый каленый)
+#define COL_RING        0x00FF8C2A   // ударная волна
+#define COL_CRATER      0x002E2620   // выжженная воронка
+#define COL_CRATER_RIM  0x006B3A14   // кайма воронки
+#define COL_ALERT       0x00FF4038   // тревожные надписи (красный)
+#define COL_LED         0x00FF2E20   // цифровые табло
+#define COL_TEXT        0x00D8E0DC   // служебный текст
+
+// ============================================================
+// Мелкая libc (self-contained, без внешних зависимостей)
+// ============================================================
+static void d_memset32(uint32_t *d, uint32_t v, int n)
+{
+    while (n-- > 0) *d++ = v;
+}
+
+static void d_memcpy(void *dst, const void *src, int n)
+{
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    while (n-- > 0) *d++ = *s++;
+}
+
+//Число кодпойнтов UTF-8 (ширина строки на экране в знакоместах)
+static int utf8_cps(const char *s)
+{
+    int n = 0;
+    while (*s) {
+        if ((*s & 0xC0) != 0x80) n++;   // байт-заголовок символа
+        s++;
+    }
+    return n;
+}
+
+//Целочисленный корень (Ньютон)
+static int isqrt32(int n)
+{
+    if (n <= 0) return 0;
+    int x = n, y = (x + 1) >> 1;
+    while (y < x) { x = y; y = (x + n / x) >> 1; }
+    return x;
+}
+
+// ============================================================
+// ГПСЧ xorshift32
+// ============================================================
+static uint32_t g_rng = 1;
+static uint32_t rnd(void)
+{
+    uint32_t x = g_rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g_rng = x ? x : 0x9E3779B9u;
+    return x;
+}
+static int rnd_range(int lo, int hi)   // [lo, hi]
+{
+    if (hi <= lo) return lo;
+    return lo + (int)(rnd() % (uint32_t)(hi - lo + 1));
+}
+
+// ============================================================
+// Геометрия экрана и карты
+// ============================================================
+static uint32_t g_cols, g_rows, g_cell_w, g_cell_h;
+static int g_sw, g_sh;                 // поле рисования = площадь консоли
+static int g_mx, g_my, g_mw, g_mh;     // область карты
+
+//Буфер фона карты: авторитетная копия (суша+сетка+следы+воронки).
+//Стирание = blit под-прямоугольника из него, поэтому фон всегда точен.
+static uint32_t *g_bg = 0;
+static int g_bg_w = 0, g_bg_h = 0;
+
+#define TRAIL_N    64                  // точек в полилинии траектории
+#define SEG_SUB    1024                // микро-шагов на сегмент
+#define TRAIL_TOTAL ((TRAIL_N - 1) * SEG_SUB)
+
+#define BLIT_TMP_W 72
+#define BLIT_TMP_H 72
+static uint32_t *g_blit_tmp = 0;       // из той же кучи (см. main)
+
+// ============================================================
+// Примитивы графического слоя (клип — в поле консоли)
+// ============================================================
+static void gr_fill(int x, int y, int w, int h, uint32_t color)
+{
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > g_sw) w = g_sw - x;
+    if (y + h > g_sh) h = g_sh - y;
+    if (w <= 0 || h <= 0) return;
+    int32_t p[6] = { x, y, w, h, (int32_t)color, 0 };
+    u_gr_prim(GR_PRIM_FILL_RECT, p);
+}
+
+//Точный blit под-прямоугольника фона карты на экран.
+//Координаты — ОТНОСИТЕЛЬНО КАРТЫ (row 0 = верх карты), не экрана!
+static void bg_blit(int x, int y, int w, int h)
+{
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > g_mw) w = g_mw - x;
+    if (y + h > g_mh) h = g_mh - y;
+    if (w <= 0 || h <= 0) return;
+    if (w > BLIT_TMP_W || h > BLIT_TMP_H) {   // крупный блок — построчно
+        for (int r = 0; r < h; r++)
+            gr_fill(g_mx + x, g_my + y + r, w, 1, g_bg[(y + r) * g_bg_w + x]);
+        return;
+    }
+    for (int r = 0; r < h; r++)
+        d_memcpy(g_blit_tmp + r * w, g_bg + (y + r) * g_bg_w + x, w * 4);
+    int32_t p[6] = { g_mx + x, g_my + y, w, h, (int32_t)(uintptr_t)g_blit_tmp, 0 };
+    u_gr_prim(GR_PRIM_BLIT, p);
+}
+
+//Прямая запись пикселя в фон (не трогает экран).
+//Координаты — ОТНОСИТЕЛЬНО КАРТЫ (row 0 = верх карты), не экрана!
+static void bg_px(int x, int y, uint32_t c)
+{
+    if (x < 0 || y < 0 || x >= g_mw || y >= g_mh) return;
+    g_bg[y * g_bg_w + x] = c;
+}
+
+//Записать пиксель в фон И вывести на экран (выжигание следа/воронки).
+//Координаты — ЭКРАННЫЕ (как у ракет/взрывов), внутри переводятся в карту.
+static void burn_px(int x, int y, uint32_t c)
+{
+    int bx = x - g_mx, by = y - g_my;
+    if (bx < 0 || by < 0 || bx >= g_mw || by >= g_mh) return;
+    g_bg[by * g_bg_w + bx] = c;
+    gr_fill(x, y, 1, 1, c);
+}
+
+static void draw_text(int x, int y, const char *s, uint32_t color)
+{
+    u_draw_string((uint32_t)x, (uint32_t)y, s, color);
+}
+
+// ============================================================
+// Континенты: векторные контуры (lon/lat в десятых долях градуса)
+// ============================================================
+static const int16_t PC_NA[] = {
+    -1680,660, -1660,610, -1580,570, -1520,590, -1410,600, -1350,570,
+    -1300,530, -1250,480, -1240,420, -1210,350, -1170,320, -1100,260,
+    -1060,220,  -970,180,  -930,160,  -900,170,  -870,130,  -830,100,
+     -800, 90,  -820,120,  -870,170,  -900,210,  -860,210,  -840,230,
+     -810,250,  -800,270,  -790,310,  -760,340,  -740,380,  -700,410,
+     -660,440,  -630,460,  -580,500,  -560,540,  -600,580,  -640,600,
+     -700,620,  -770,620,  -820,660,  -860,680,  -920,680, -1000,700,
+    -1080,700, -1180,700, -1280,690, -1400,700, -1520,700, -1600,700,
+    -1680,660
+};
+static const int16_t PC_GL[] = {
+    -580,760, -520,700, -450,600, -420,600, -400,650, -320,680,
+    -220,700, -180,760, -220,810, -320,820, -450,830, -550,820,
+    -600,790, -580,760
+};
+static const int16_t PC_SA[] = {
+     -780, 80,  -720,110,  -650,100,  -600, 80,  -550, 60,  -500, 40,
+     -440,-20,  -380,-60,  -350,-90,  -370,-140, -400,-200, -450,-240,
+     -480,-280, -530,-330, -580,-380, -620,-420, -650,-470, -680,-520,
+     -680,-550, -720,-540, -740,-480, -740,-400, -720,-320, -700,-240,
+     -700,-180, -760,-140, -800, -80, -800, -20,  -780, 20,  -780, 80
+};
+static const int16_t PC_AF[] = {
+     -150,320,  -100,340,   -50,350,     0,360,    80,370,   110,370,
+      190,320,   250,320,   320,310,    340,280,   350,240,   370,180,
+      400,150,   430,110,   480,110,    510,100,   460, 40,   420,  0,
+      400,-50,   380,-120,  360,-180,   340,-240,  320,-290,  270,-330,
+      220,-340,  170,-330,   140,-260,   130,-180,  120,-100,   90,-20,
+       80, 30,    40, 60,   -20, 50,    -80, 40,  -130, 70,  -160,110,
+     -170,150,  -160,200,  -150,260,   -150,320
+};
+static const int16_t PC_MD[] = { 440,-120, 480,-140, 500,-180, 470,-240, 440,-260, 430,-200, 440,-120 };
+static const int16_t PC_EU[] = {
+     -90,370,  -90,430,   -20,440,   -10,460,   -40,480,   -20,490,
+      20,510,   60,530,    80,570,    50,580,    50,620,   120,650,
+     160,680,  220,700,   280,710,   350,690,   400,670,   450,680,
+     550,690,  650,690,   720,680,   750,720,   800,740,   900,760,
+    1000,770, 1100,760,  1200,730,  1300,720,  1400,720,  1500,700,
+    1600,690, 1700,680,  1780,660,  1700,600,  1630,590,  1560,510,
+    1530,590, 1420,540,  1380,480,  1300,420,  1280,380,  1260,340,
+    1220,380, 1200,340,  1210,300,  1180,240,  1100,200,  1080,160,
+    1050,100, 1030, 70,  1000, 60,   980, 80,   960,160,   940,180,
+     900,220,  880,210,   860,200,   840,170,   800,120,   770, 80,
+     730,150,  700,200,   660,250,   620,250,   570,260,   525,280,
+     480,300,  445,290,   420,190,   390,210,   350,280,   340,310,
+     360,350,  300,360,   270,370,   260,400,   290,410,   240,400,
+     230,380,  200,400,   190,420,   150,440,   120,450,   140,420,
+     160,385,  150,400,   135,435,   110,445,    80,440,    30,420,
+       0,400,  -10,370,   -90,370
+};
+static const int16_t PC_BR[] = { -40,500, -50,530, -60,560, -40,580, -20,580, 0,540, 10,520, -40,500 };
+static const int16_t PC_IR[] = { -100,520, -100,540, -80,550, -60,540, -80,515, -100,520 };
+static const int16_t PC_JP[] = {
+    1300,310, 1340,340, 1380,360, 1400,390, 1420,430, 1450,440,
+    1430,410, 1390,370, 1350,340, 1320,320, 1300,310
+};
+static const int16_t PC_AU[] = {
+    1140,-220, 1140,-260, 1160,-320, 1190,-340, 1240,-330, 1290,-320,
+    1320,-320, 1360,-350, 1380,-350, 1400,-380, 1450,-380, 1500,-370,
+    1530,-320, 1530,-280, 1510,-240, 1480,-200, 1450,-160, 1420,-130,
+    1380,-150, 1360,-120, 1320,-110, 1280,-140, 1240,-160, 1200,-190,
+    1140,-220
+};
+static const int16_t PC_NZ1[] = { 1730,-350, 1750,-370, 1780,-380, 1760,-400, 1730,-390, 1730,-350 };
+static const int16_t PC_NZ2[] = { 1680,-440, 1720,-420, 1740,-410, 1720,-460, 1680,-460, 1680,-440 };
+static const int16_t PC_AN[] = {
+    -1800,-680, -1600,-740, -1300,-740, -1000,-720,  -800,-700,  -600,-660,
+     -580,-640,  -560,-660,  -500,-700,  -300,-710,     0,-690,   200,-700,
+      450,-670,   700,-680,   900,-660,  1100,-660,  1300,-660,  1500,-700,
+     1650,-750,  1800,-740,  1800,-900, -1800,-900,  -1800,-680
+};
+static const int16_t PC_SU[] = { 950,50, 1000,20, 1040,-30, 1020,-60, 980,0, 950,50 };
+static const int16_t PC_BO[] = { 1090,20, 1130,40, 1170,0, 1150,-40, 1100,-20, 1090,20 };
+static const int16_t PC_NG[] = { 1310,-10, 1360,-20, 1410,-30, 1460,-60, 1430,-80, 1380,-70, 1320,-40, 1310,-10 };
+static const int16_t PC_IC[] = { -220,650, -180,660, -140,650, -180,630, -220,650 };
+
+#define POLY(a) { a, (int)(sizeof(a) / sizeof(int16_t) / 2) }
+typedef struct { const int16_t *pts; int n; } poly_t;
+static const poly_t POLYS[] = {
+    POLY(PC_NA), POLY(PC_GL), POLY(PC_SA), POLY(PC_AF),
+    POLY(PC_MD), POLY(PC_EU), POLY(PC_BR), POLY(PC_IR),
+    POLY(PC_JP), POLY(PC_AU), POLY(PC_NZ1), POLY(PC_NZ2),
+    POLY(PC_AN), POLY(PC_SU), POLY(PC_BO), POLY(PC_NG),
+    POLY(PC_IC)
+};
+#define POLY_N (int)(sizeof(POLYS) / sizeof(POLYS[0]))
+
+static int lon_to_x(int lon10)
+{
+    return g_mx + (lon10 + 1800) * g_mw / 3600;
+}
+static int lat_to_y(int lat10)
+{
+    return g_my + (900 - lat10) * g_mh / 1800;
+}
+
+// ============================================================
+// Стартовые позиции (в десятых долях градуса)
+// ============================================================
+static const int BASES_RU[][2] = {
+    { 375, 555 }, { 630, 560 }, { 880, 565 }, { 1050, 570 },
+    { 1300, 620 }, { 1580, 590 }
+};
+static const int BASES_US[][2] = {
+    { -1230, 410 }, { -1190, 370 }, { -1040, 410 }, { -1010, 350 },
+    { -960, 380 }, { -800, 340 }
+};
+#define BASES_RU_N (int)(sizeof(BASES_RU) / sizeof(BASES_RU[0]))
+#define BASES_US_N (int)(sizeof(BASES_US) / sizeof(BASES_US[0]))
+
+// ============================================================
+// Сущности
+// ============================================================
+enum { MS_WAIT = 0, MS_FLY = 1, MS_HIT = 2, MS_DOWN = 3 };
+
+typedef struct {
+    int state;          // MS_*
+    int side;           // 0 = РФ, 1 = США
+    int is_abm;
+    int target;         // для противоракеты: индекс цели
+    int launch_at;      // тик запуска
+    int born;           // тик фактического старта
+    int sx, sy, tx, ty; // старт и цель (px экрана)
+    int px[TRAIL_N], py[TRAIL_N];
+    int prog, speed;    // микро-прогресс и скорость (за тик)
+    int cx, cy;         // последняя нарисованная точка (-1 = не рисовали)
+    // противоракета: прямая линия, 1024 микро-шагов
+    int abm_sx, abm_sy, abm_tx, abm_ty;
+    int abm_prog, abm_speed;
+    int abm_bx, abm_by; // последняя точка выжженного следа
+    int trail_i;        // счетчик выжигания следа ракеты
+} ms_t;
+
+enum { BOOM_LAUNCH = 0, BOOM_IMPACT = 1, BOOM_INTERCEPT = 2 };
+
+typedef struct {
+    int active, kind;
+    int x, y;
+    int r, r_max;       // текущий и максимальный радиус
+    int r_drawn;        // радиус прошлого кадра (для стирания)
+    int age, life;      // тики
+} boom_t;
+
+typedef struct {
+    int active;
+    char text[64];
+    int x, y, w;
+    int die;
+} msg_t;
+
+static ms_t   g_ms[DSCR_MAX_MISSILES];
+static int    g_ms_n = 0;
+static boom_t g_boom[DSCR_MAX_BOOMS];
+static msg_t  g_msg[DSCR_MAX_MSGS];
+
+static int g_targets_in_air, g_intercepted, g_struck;
+static int g_wave_running = 0;
+static int g_aftermath_start = 0;
+static uint32_t g_now = 0;
+
+// ============================================================
+// Фон: сетка, континенты, рамка, метки позиций
+// ============================================================
+static void rasterize_map(void)
+{
+    d_memset32(g_bg, COL_BG, g_bg_w * g_bg_h);
+
+    //Координатная сетка (под сушей): шаг 30 градусов
+    int step_x = g_mw / 12;
+    int step_y = g_mh / 6;
+    for (int i = 0; i <= 12; i++) {
+        int x = i * step_x;
+        if (x >= g_mw) x = g_mw - 1;
+        for (int y = 0; y < g_mh; y++) g_bg[y * g_bg_w + x] = COL_GRID;
+    }
+    for (int i = 0; i <= 6; i++) {
+        int y = i * step_y;
+        if (y >= g_mh) y = g_mh - 1;
+        uint32_t *row = g_bg + y * g_bg_w;
+        for (int x = 0; x < g_mw; x++) row[x] = COL_GRID;
+    }
+
+    //Суша: сканлайн-заливка + береговая линия (Брезенхэм)
+    static int xs[96];
+    for (int p = 0; p < POLY_N; p++) {
+        const poly_t *pl = &POLYS[p];
+        const int16_t *pts = pl->pts;
+        int n = pl->n;
+
+        for (int r = 0; r < g_mh; r++) {
+            int wy = g_my + r;
+            int nx = 0;
+            for (int i = 0; i < n; i++) {
+                int x1 = lon_to_x(pts[2 * i]);
+                int y1 = lat_to_y(pts[2 * i + 1]);
+                int x2 = lon_to_x(pts[2 * ((i + 1) % n)]);
+                int y2 = lat_to_y(pts[2 * ((i + 1) % n) + 1]);
+                if ((y1 <= wy && y2 > wy) || (y2 <= wy && y1 > wy)) {
+                    int cx = x1 + (x2 - x1) * (wy - y1) / (y2 - y1);
+                    if (nx < 96) xs[nx++] = cx;
+                }
+            }
+            if (nx < 2) continue;
+            for (int i = 1; i < nx; i++) {          // сортировка вставками
+                int v = xs[i], j = i - 1;
+                while (j >= 0 && xs[j] > v) { xs[j + 1] = xs[j]; j--; }
+                xs[j + 1] = v;
+            }
+            uint32_t *row = g_bg + r * g_bg_w;
+            for (int i = 0; i + 1 < nx; i += 2) {
+                int a = xs[i] - g_mx, b = xs[i + 1] - g_mx;
+                if (a < 0) a = 0;
+                if (b > g_mw) b = g_mw;
+                for (int x = a; x < b; x++) row[x] = COL_LAND;
+            }
+        }
+
+        //Берега
+        for (int i = 0; i < n; i++) {
+            int x0 = lon_to_x(pts[2 * i]) - g_mx;
+            int y0 = lat_to_y(pts[2 * i + 1]) - g_my;
+            int x1 = lon_to_x(pts[2 * ((i + 1) % n)]) - g_mx;
+            int y1 = lat_to_y(pts[2 * ((i + 1) % n) + 1]) - g_my;
+            int dx = x1 > x0 ? x1 - x0 : x0 - x1;
+            int dy = y1 > y0 ? y1 - y0 : y0 - y1;
+            int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+            int err = dx - dy, x = x0, y = y0;
+            for (;;) {
+                bg_px(x, y, COL_LAND_EDGE);
+                if (x == x1 && y == y1) break;
+                int e2 = err * 2;                // не сдвиг: err бывает отрицательным
+                if (e2 > -dy) { err -= dy; x += sx; }
+                if (e2 <  dx) { err += dx; y += sy; }
+            }
+        }
+    }
+
+    //Рамка карты
+    for (int x = 0; x < g_mw; x++) {
+        bg_px(x, 0, COL_FRAME);
+        bg_px(x, g_mh - 1, COL_FRAME);
+    }
+    for (int y = 0; y < g_mh; y++) {
+        bg_px(0, y, COL_FRAME);
+        bg_px(g_mw - 1, y, COL_FRAME);
+    }
+
+    //Метки стартовых позиций (квадраты 5x5)
+    for (int i = 0; i < BASES_RU_N + BASES_US_N; i++) {
+        const int *base = (i < BASES_RU_N) ? BASES_RU[i] : BASES_US[i - BASES_RU_N];
+        int bx = lon_to_x(base[0]) - g_mx, by = lat_to_y(base[1]) - g_my;
+        for (int d = -2; d <= 2; d++) {
+            bg_px(bx + d, by - 2, COL_FRAME);
+            bg_px(bx + d, by + 2, COL_FRAME);
+            bg_px(bx - 2, by + d, COL_FRAME);
+            bg_px(bx + 2, by + d, COL_FRAME);
+        }
+    }
+}
+
+// ============================================================
+// Воронка (выжигается в фон — до конца цикла). Координаты экранные.
+// ============================================================
+static void burn_crater(int x, int y)
+{
+    int cx = x - g_mx, cy = y - g_my;          // в систему координат карты
+    int cr = rnd_range(8, 13);
+    for (int dy = -cr; dy <= cr; dy++) {
+        int hw = isqrt32(cr * cr - dy * dy);
+        if (hw <= 0) continue;
+        int jw = hw * (70 + (int)(rnd() % 31)) / 100;   // рваные края
+        int yy = cy + dy;
+        for (int dx = -jw; dx <= jw; dx++) bg_px(cx + dx, yy, COL_CRATER);
+        bg_px(cx - jw - 1, yy, COL_CRATER_RIM);         // кайма
+        bg_px(cx + jw + 1, yy, COL_CRATER_RIM);
+    }
+    int box = cr + 3;
+    bg_blit(cx - box, cy - box, box * 2, box * 2);      // одна точная вставка
+}
+
+// ============================================================
+// Круговые кольца (отрезки по строкам — без дырок)
+// ============================================================
+static void draw_ring(int cx, int cy, int r, uint32_t color)
+{
+    if (r < 1) r = 1;
+    for (int dy = -r; dy <= r; dy++) {
+        int hw = isqrt32(r * r - dy * dy);
+        if (hw < 1) continue;
+        int yy = cy + dy;
+        gr_fill(cx - hw, yy, 2, 1, color);
+        gr_fill(cx + hw - 1, yy, 2, 1, color);
+    }
+}
+
+static void boom_start(int kind, int x, int y)
+{
+    for (int i = 0; i < DSCR_MAX_BOOMS; i++) {
+        boom_t *b = &g_boom[i];
+        if (b->active) continue;
+        b->active = 1;
+        b->kind = kind;
+        b->x = x; b->y = y;
+        b->r = 1; b->r_drawn = 0;
+        b->age = 0;
+        if (kind == BOOM_LAUNCH)        { b->r_max = 4;  b->life = 12; }
+        else if (kind == BOOM_IMPACT)   { b->r_max = 14; b->life = 36; burn_crater(x, y); }
+        else                            { b->r_max = 9;  b->life = 26; }
+        return;
+    }
+}
+
+static void boom_erase(boom_t *b)
+{
+    int r = b->r_drawn + 3;
+    //b->x/b->y — экранные координаты; bg_blit ждет координаты карты
+    bg_blit(b->x - r - g_mx, b->y - r - g_my, r * 2 + 1, r * 2 + 1);
+    b->r_drawn = 0;
+}
+
+static void boom_draw(boom_t *b)
+{
+    b->r_drawn = b->r;
+    if (b->age < 4) gr_fill(b->x - 3, b->y - 3, 7, 7, COL_FLASH);
+    else draw_ring(b->x, b->y, b->r, COL_RING);
+    if (b->kind == BOOM_IMPACT && b->r > 3)
+        draw_ring(b->x, b->y, b->r * 2 / 3, COL_FLASH);
+}
+
+// ============================================================
+// Надписи (вне карты: верхняя и нижняя полосы)
+// ============================================================
+static void msg_spawn(const char *text, int y, uint32_t color)
+{
+    for (int i = 0; i < DSCR_MAX_MSGS; i++) {
+        msg_t *m = &g_msg[i];
+        if (m->active) continue;
+        int cp = utf8_cps(text);
+        int w = cp * (int)g_cell_w;
+        int x_min = 4;
+        if (y >= g_my + g_mh) x_min = (int)g_cell_w * 30;  // не наезжаем на отсчет
+        int x = rnd_range(x_min, g_sw - w - 8);
+        if (x < x_min) x = x_min;
+        m->active = 1;
+        int i2 = 0;
+        while (text[i2] && i2 < 62) { m->text[i2] = text[i2]; i2++; }
+        m->text[i2] = 0;
+        m->x = x; m->y = y; m->w = w;
+        m->die = (int)g_now + DSCR_MSG_LIFETIME_TICKS;
+        draw_text(m->x, m->y, m->text, color);
+        return;
+    }
+}
+
+static void msg_erase(msg_t *m)
+{
+    gr_fill(m->x - 2, m->y - 2, m->w + 4, (int)g_cell_h + 4, COL_BG);
+    m->active = 0;
+}
+
+static void msg_random_flight(void)
+{
+    static const char *pool[] = {
+        "Опасность",
+        "Запуск подтвержден",
+        "Обнаружены множественные цели",
+        "Выход на цель",
+        "Пуск противоракеты",
+        "Тревога. Код красный",
+        "Геофизический всплеск",
+        "ЭМИ в регионе цели",
+        "Потеря сигнала от объекта",
+        "Фиксация старта. Сектор 7"
+    };
+    int top = (rnd() % 100) < 45;
+    int y = top ? (int)(g_cell_h + 6) : (g_my + g_mh + 6);
+    if (y + (int)g_cell_h > g_sh) y = (int)g_cell_h + 6;
+    const char *t = pool[rnd() % (sizeof(pool) / sizeof(pool[0]))];
+    msg_spawn(t, y, (rnd() % 100) < 60 ? COL_ALERT : COL_TEXT);
+}
+
+// ============================================================
+// Табло (верхняя строка, красные «светодиоды»)
+// ============================================================
+static void led_draw(void)
+{
+    char buf[96];
+    gr_fill(2, 2, g_sw - 4, (int)g_cell_h + 2, COL_BG);
+    static const char *p1 = "ЦЕЛЕЙ:";
+    static const char *p2 = "  ПЕРЕХВАЧЕНО:";
+    static const char *p3 = "  ПОРАЖЕНО:";
+    static const char *p4 = "   /// СПРН-Д АКТИВЕН";
+    int k = 0, v;
+    const char *s = p1;
+    while (*s) buf[k++] = *s++;
+    v = g_targets_in_air;
+    buf[k++] = (char)('0' + (v / 10) % 10);
+    buf[k++] = (char)('0' + v % 10);
+    s = p2;
+    while (*s) buf[k++] = *s++;
+    v = g_intercepted;
+    buf[k++] = (char)('0' + (v / 10) % 10);
+    buf[k++] = (char)('0' + v % 10);
+    s = p3;
+    while (*s) buf[k++] = *s++;
+    v = g_struck;
+    buf[k++] = (char)('0' + (v / 10) % 10);
+    buf[k++] = (char)('0' + v % 10);
+    s = p4;
+    while (*s) buf[k++] = *s++;
+    buf[k] = 0;
+    draw_text(4, 4, buf, COL_LED);
+}
+
+// ============================================================
+// Ракеты
+// ============================================================
+static void missile_place(ms_t *m, int from_ru)
+{
+    //позиция запуска: у своей базы + случайный сдвиг
+    const int *base = from_ru ? BASES_RU[rnd() % BASES_RU_N]
+                              : BASES_US[rnd() % BASES_US_N];
+    int lon = base[0] + rnd_range(-40, 40);
+    int lat = base[1] + rnd_range(-30, 30);
+    m->sx = lon_to_x(lon);
+    m->sy = lat_to_y(lat);
+
+    //цель: случайная точка в границах противника
+    int lon_t, lat_t;
+    if (from_ru) { lon_t = rnd_range(-1230, -740); lat_t = rnd_range(290, 470); }
+    else         { lon_t = rnd_range(420, 1600);   lat_t = rnd_range(520, 700); }
+    m->tx = lon_to_x(lon_t);
+    m->ty = lat_to_y(lat_t);
+}
+
+//Квадратичная дуга (Де Кастельжо, чистые целые): старт -> вершина -> цель
+static void missile_path(ms_t *m)
+{
+    int ctrl_x = (m->sx + m->tx) / 2;
+    int arc = (15 + (int)(rnd() % 16)) * g_mh / 100;
+    int ctrl_y = (m->sy + m->ty) / 2 - arc;
+    if (ctrl_y < g_my + 4) ctrl_y = g_my + 4;
+    int n = TRAIL_N - 1;
+    for (int i = 0; i <= n; i++) {
+        int l0x = m->sx + (ctrl_x - m->sx) * i / n;
+        int l0y = m->sy + (ctrl_y - m->sy) * i / n;
+        int l1x = ctrl_x + (m->tx - ctrl_x) * i / n;
+        int l1y = ctrl_y + (m->ty - ctrl_y) * i / n;
+        m->px[i] = l0x + (l1x - l0x) * i / n;
+        m->py[i] = l0y + (l1y - l0y) * i / n;
+    }
+}
+
+static void missile_pos(const ms_t *m, int prog, int *ox, int *oy)
+{
+    int seg = prog / SEG_SUB;
+    int frac = prog % SEG_SUB;
+    if (seg >= TRAIL_N - 1) { seg = TRAIL_N - 2; frac = SEG_SUB - 1; }
+    *ox = m->px[seg] + (m->px[seg + 1] - m->px[seg]) * frac / SEG_SUB;
+    *oy = m->py[seg] + (m->py[seg + 1] - m->py[seg]) * frac / SEG_SUB;
+}
+
+static void spawn_wave(void)
+{
+    g_ms_n = 0;
+    for (int i = 0; i < DSCR_MAX_BOOMS; i++) g_boom[i].active = 0;
+    for (int i = 0; i < DSCR_MAX_MSGS; i++)  g_msg[i].active = 0;
+    g_targets_in_air = 0;
+    g_intercepted = 0;
+    g_struck = 0;
+
+    rasterize_map();                            // фон заново (следы/воронки стерты)
+    int32_t p[6] = { g_mx, g_my, g_mw, g_mh, (int32_t)(uintptr_t)g_bg, 0 };
+    u_gr_prim(GR_PRIM_BLIT, p);                 // карта целиком — один blit
+
+    led_draw();
+
+    uint32_t wave_start = g_now + 60;
+    int id = 0;
+    for (int i = 0; i < DSCR_MISSILES_RU && id < DSCR_MAX_MISSILES; i++, id++) {
+        ms_t *m = &g_ms[id];
+        m->state = MS_WAIT; m->side = 0; m->is_abm = 0;
+        m->launch_at = (int)wave_start + (int)(rnd() % DSCR_LAUNCH_SPREAD_TICKS);
+        m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
+        m->target = -1;
+    }
+    for (int i = 0; i < DSCR_MISSILES_US && id < DSCR_MAX_MISSILES; i++, id++) {
+        ms_t *m = &g_ms[id];
+        m->state = MS_WAIT; m->side = 1; m->is_abm = 0;
+        m->launch_at = (int)wave_start + (int)(rnd() % DSCR_LAUNCH_SPREAD_TICKS);
+        m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
+        m->target = -1;
+    }
+    g_ms_n = id;
+    g_wave_running = 1;
+}
+
+static void missile_launch(ms_t *m)
+{
+    m->state = MS_FLY;
+    m->born = (int)g_now;
+    missile_place(m, m->side == 0);
+    missile_path(m);
+    int flight = DSCR_FLIGHT_MIN_TICKS + (int)(rnd() % DSCR_FLIGHT_VAR_TICKS);
+    m->speed = TRAIL_TOTAL / flight;
+    if (m->speed < 1) m->speed = 1;
+    m->prog = 0;
+    m->cx = -1;
+    m->trail_i = 0;
+    boom_start(BOOM_LAUNCH, m->sx, m->sy);
+    g_targets_in_air++;
+
+    //противоракета: расчет в момент старта ракеты
+    if ((int)(rnd() % 100) < DSCR_ABM_PROB_PERCENT && g_ms_n < DSCR_MAX_MISSILES) {
+        int meet_pct = rnd_range(50, 75);                       // доля пути цели
+        int meet_tick = m->born + flight * meet_pct / 100;      // тик встречи
+        //точка встречи — по дуге цели
+        int mx_, my_;
+        missile_pos(m, TRAIL_TOTAL * meet_pct / 100, &mx_, &my_);
+        //противоракета стартует с базы обороняющейся стороны
+        const int *dbase = (m->side == 0) ? BASES_US[rnd() % BASES_US_N]
+                                          : BASES_RU[rnd() % BASES_RU_N];
+        ms_t *a = &g_ms[g_ms_n++];
+        a->state = MS_WAIT;
+        a->side = m->side;
+        a->is_abm = 1;
+        a->target = (int)(m - g_ms);
+        a->launch_at = m->born + rnd_range(10, 40);             // реакция ПВО
+        a->cx = -1; a->abm_bx = -1; a->trail_i = 0;
+        a->abm_sx = lon_to_x(dbase[0] + rnd_range(-40, 40));
+        a->abm_sy = lat_to_y(dbase[1] + rnd_range(-30, 30));
+        a->abm_tx = mx_;
+        a->abm_ty = my_;
+        int dur = meet_tick - a->launch_at;                     // лететь быстрее,
+        if (dur < 60) dur = 60;                                 // чтобы успеть
+        a->abm_speed = 1024 / dur;
+        if (a->abm_speed < 1) a->abm_speed = 1;
+        a->abm_prog = 0;
+    }
+
+    if ((rnd() % 100) < 55) msg_random_flight();
+}
+
+// ============================================================
+// Кадр: стирание -> моделирование -> отрисовка (только грязные зоны)
+// ============================================================
+static void frame(int dt)
+{
+    //---- 1. Стирание прошлого кадра ----
+    for (int i = 0; i < g_ms_n; i++) {
+        ms_t *m = &g_ms[i];
+        if (m->cx >= 0) {
+            //cx/cy — экранные координаты; bg_blit ждет координаты карты
+            bg_blit(m->cx - 3 - g_mx, m->cy - 3 - g_my, 7, 7);
+            m->cx = -1;
+        }
+    }
+    for (int i = 0; i < DSCR_MAX_BOOMS; i++) {
+        boom_t *b = &g_boom[i];
+        if (b->active && b->r_drawn > 0) boom_erase(b);
+    }
+
+    //---- 2. Запуск отложенных ----
+    for (int i = 0; i < g_ms_n; i++) {
+        ms_t *m = &g_ms[i];
+        if (m->state == MS_WAIT && (int)g_now >= m->launch_at) {
+            if (m->is_abm) {
+                //противоракета стартует, если ее цель еще летит
+                if (m->target >= 0 && m->target < g_ms_n &&
+                    g_ms[m->target].state == MS_FLY) {
+                    m->state = MS_FLY;
+                    m->born = (int)g_now;
+                    m->abm_prog = 0;
+                    boom_start(BOOM_LAUNCH, m->abm_sx, m->abm_sy);
+                } else {
+                    m->state = MS_DOWN;   // цель уже сбита/долетела
+                }
+            } else {
+                missile_launch(m);
+            }
+        }
+    }
+
+    //---- 3. Движение ----
+    for (int i = 0; i < g_ms_n; i++) {
+        ms_t *m = &g_ms[i];
+        if (m->state != MS_FLY || m->is_abm) continue;
+        m->prog += m->speed * dt;
+        if (m->prog >= TRAIL_TOTAL) {
+            boom_start(BOOM_IMPACT, m->tx, m->ty);
+            m->state = MS_HIT;
+            g_targets_in_air--;
+            g_struck++;
+            if ((rnd() % 100) < 35) msg_spawn("Цель поражена", g_my + g_mh + 6, COL_ALERT);
+        }
+    }
+    for (int i = 0; i < g_ms_n; i++) {
+        ms_t *a = &g_ms[i];
+        if (a->state != MS_FLY || !a->is_abm) continue;
+        a->abm_prog += a->abm_speed * dt;
+        if (a->abm_prog >= 1024) a->abm_prog = 1024;
+    }
+
+    //---- 4. Перехват: сближение противоракеты с целью ----
+    for (int i = 0; i < g_ms_n; i++) {
+        ms_t *a = &g_ms[i];
+        if (a->state != MS_FLY || !a->is_abm) continue;
+        int t = a->target;
+        if (t < 0 || t >= g_ms_n) { a->state = MS_DOWN; continue; }
+        ms_t *tgt = &g_ms[t];
+        if (tgt->state != MS_FLY) { a->state = MS_DOWN; continue; }
+
+        int ax_ = a->abm_sx + (a->abm_tx - a->abm_sx) * a->abm_prog / 1024;
+        int ay_ = a->abm_sy + (a->abm_ty - a->abm_sy) * a->abm_prog / 1024;
+        int tx_, ty_;
+        missile_pos(tgt, tgt->prog, &tx_, &ty_);
+
+        int dx = ax_ - tx_, dy = ay_ - ty_;
+        if (dx * dx + dy * dy <= DSCR_INTERCEPT_RADIUS * DSCR_INTERCEPT_RADIUS ||
+            a->abm_prog >= 1024) {
+            boom_start(BOOM_INTERCEPT, tx_, ty_);
+            tgt->state = MS_DOWN;
+            a->state = MS_DOWN;
+            g_targets_in_air--;
+            g_intercepted++;
+            msg_spawn("Перехват выполнен", (int)(g_cell_h + 6), COL_TEXT);
+        }
+    }
+
+    //---- 5. Взрывы: старение ----
+    for (int i = 0; i < DSCR_MAX_BOOMS; i++) {
+        boom_t *b = &g_boom[i];
+        if (!b->active) continue;
+        b->age += dt;
+        b->r = 1 + (b->r_max - 1) * b->age / b->life;
+        if (b->age >= b->life) b->active = 0;
+    }
+
+    //---- 6. Надписи: истечение ----
+    for (int i = 0; i < DSCR_MAX_MSGS; i++) {
+        msg_t *m = &g_msg[i];
+        if (m->active && (int)g_now >= m->die) msg_erase(m);
+    }
+
+    //---- 7. Выжигание следов + отрисовка текущего кадра ----
+    for (int i = 0; i < g_ms_n; i++) {
+        ms_t *m = &g_ms[i];
+        if (m->state != MS_FLY) continue;
+        if (m->is_abm) {
+            int ax_ = m->abm_sx + (m->abm_tx - m->abm_sx) * m->abm_prog / 1024;
+            int ay_ = m->abm_sy + (m->abm_ty - m->abm_sy) * m->abm_prog / 1024;
+            if (m->abm_bx < 0) { m->abm_bx = ax_; m->abm_by = ay_; }
+            else {
+                int ddx = ax_ - m->abm_bx, ddy = ay_ - m->abm_by;
+                if (ddx * ddx + ddy * ddy >= 64) {
+                    burn_px(ax_, ay_, COL_ABM);
+                    m->abm_bx = ax_; m->abm_by = ay_;
+                }
+            }
+            gr_fill(ax_ - 1, ay_ - 1, 3, 3, COL_ABM);
+            m->cx = ax_; m->cy = ay_;
+        } else {
+            int mx_, my_;
+            missile_pos(m, m->prog, &mx_, &my_);
+            //пунктирный след (как на трекинговых дисплеях)
+            int seg = m->prog / SEG_SUB;
+            if (seg / 2 > m->trail_i) {
+                m->trail_i = seg / 2;
+                burn_px(mx_, my_, m->side == 0 ? COL_TRAJ_RU : COL_TRAJ_US);
+            }
+            gr_fill(mx_ - 1, my_ - 1, 3, 3, m->side == 0 ? COL_TRAJ_RU : COL_TRAJ_US);
+            m->cx = mx_; m->cy = my_;
+        }
+    }
+    for (int i = 0; i < DSCR_MAX_BOOMS; i++) {
+        boom_t *b = &g_boom[i];
+        if (b->active) boom_draw(b);
+    }
+
+    //---- 8. Случайные тревожные надписи ----
+    if (g_targets_in_air > 0 && (int)(rnd() % 100) < dt * 2) msg_random_flight();
+
+    //---- 9. Табло (только при изменении) ----
+    {
+        static int last_air = -1, last_int = -1, last_str = -1;
+        if (g_targets_in_air != last_air || g_intercepted != last_int ||
+            g_struck != last_str) {
+            last_air = g_targets_in_air;
+            last_int = g_intercepted;
+            last_str = g_struck;
+            led_draw();
+        }
+    }
+}
+
+// ============================================================
+// Финал цикла: итоговые надписи + обратный отсчет
+// ============================================================
+static void draw_countdown(int secs)
+{
+    char buf[48];
+    static const char *pre = "Новый цикл через ";
+    static const char *post = " сек";
+    int k = 0;
+    const char *s = pre;
+    while (*s) buf[k++] = *s++;
+    buf[k++] = (char)('0' + (secs / 10) % 10);
+    buf[k++] = (char)('0' + secs % 10);
+    s = post;
+    while (*s) buf[k++] = *s++;
+    buf[k] = 0;
+    int y = g_my + g_mh + 6;
+    if (y + (int)g_cell_h > g_sh) y = g_sh - (int)g_cell_h - 1;
+    gr_fill(4, y - 2, (int)g_cell_w * 30 + 8, (int)g_cell_h + 4, COL_BG);
+    draw_text(4, y, buf, COL_LED);
+}
+
+static void aftermath_begin(void)
+{
+    g_wave_running = 0;
+    g_aftermath_start = (int)g_now;
+
+    //центральные надписи поверх карты (сотрутся первым blit'ом нового цикла)
+    int cy = g_my + g_mh / 2 - (int)g_cell_h * 2;
+    const char *l1 = "УНИЧТОЖЕНО";
+    const char *l2 = "Противник выведен из строя";
+    const char *l3 = "Потери приняты. Готовность к ответному удару";
+    int w1 = utf8_cps(l1) * (int)g_cell_w;
+    int w2 = utf8_cps(l2) * (int)g_cell_w;
+    int w3 = utf8_cps(l3) * (int)g_cell_w;
+    draw_text(g_mx + g_mw / 2 - w1 / 2, cy, l1, COL_LED);
+    draw_text(g_mx + g_mw / 2 - w1 / 2 + 1, cy, l1, COL_LED);   // псевдожирный
+    draw_text(g_mx + g_mw / 2 - w2 / 2, cy + (int)g_cell_h + 4, l2, COL_TEXT);
+    draw_text(g_mx + g_mw / 2 - w3 / 2, cy + (int)g_cell_h * 2 + 8, l3, COL_TEXT);
+    msg_spawn("Уничтожено", g_my + g_mh + 6, COL_ALERT);
+}
+
+// ============================================================
+// Жизненный цикл
+// ============================================================
+static void dscr_exit(void)
+{
+    //вернуть консоль в исходное состояние
+    u_tty_set_flags(TTY_ECHO, TTY_ECHO | TTY_KBD_RAW);
+    clear_screen();
+}
+
+int main(int argc, char *argv[])
+{
+    (void)argc; (void)argv;
+
+    u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
+    u_get_console_geometry(&g_cols, &g_rows, &g_cell_w, &g_cell_h);
+    g_sw = (int)(g_cols * g_cell_w);
+    g_sh = (int)(g_rows * g_cell_h);
+
+    if (g_sw < 320 || g_sh < 200) {
+        u_tty_set_flags(TTY_ECHO, TTY_ECHO | TTY_KBD_RAW);
+        clear_screen();
+        draw_text(0, 0, "dscr: console too small (need >= 320x200)", COL_ALERT);
+        return 0;
+    }
+
+    //карта: центральные 72% высоты, верх/низ — полосы для надписей и табло
+    g_mx = 0;
+    g_my = g_sh * 14 / 100;
+    g_mw = g_sw;
+    g_mh = g_sh * 72 / 100;
+    g_bg_w = g_mw;
+    g_bg_h = g_mh;
+
+    //буфер фона (страницами кучи, подряд — bump-аллокатор ядра отдает
+    //последовательные VA; проверяем непрерывность, чтобы не рисовать вслепую)
+    int need = (g_mw * g_mh * 4 + 4095) / 4096;
+    char *first = (char *)u_alloc_page();
+    if (!first || need <= 1) {
+        dscr_exit();
+        return 0;
+    }
+    for (int i = 1; i < need; i++) {
+        char *pg = (char *)u_alloc_page();
+        if (!pg || pg != first + (long)i * 4096) {   // разрыв — откат
+            dscr_exit();
+            return 0;
+        }
+    }
+    g_bg = (uint32_t *)first;
+
+    //буфер для blit-вставок (тоже подряд, той же схемой)
+    int need_t = (BLIT_TMP_W * BLIT_TMP_H * 4 + 4095) / 4096;
+    char *first_t = (char *)u_alloc_page();
+    if (!first_t) {
+        dscr_exit();
+        return 0;
+    }
+    for (int i = 1; i < need_t; i++) {
+        char *pg = (char *)u_alloc_page();
+        if (!pg || pg != first_t + i * 4096) {
+            dscr_exit();
+            return 0;
+        }
+    }
+    g_blit_tmp = (uint32_t *)first_t;
+
+    g_rng = get_ticks() | 1;
+    g_now = get_ticks();
+
+    //поле консоли: залить, карту — одним blit'ом
+    gr_fill(0, 0, g_sw, g_sh, COL_BG);
+    spawn_wave();
+    msg_spawn("Система предупреждения о ракетном нападении", g_my + g_mh + 6, COL_TEXT);
+
+    int last_secs = -1;
+
+    while (1) {
+        if (u_kbhit()) { u_read_scancode(); break; }
+
+        uint32_t t2 = get_ticks();
+        int dt = (int)(t2 - g_now);
+        g_now = t2;
+        if (dt < 1) dt = 1;
+        if (dt > 30) dt = 30;
+
+        frame(dt);
+
+        if (g_wave_running) {
+            //все ли долетело/перехвачено?
+            int busy = 0;
+            for (int i = 0; i < g_ms_n; i++)
+                if (g_ms[i].state == MS_WAIT || g_ms[i].state == MS_FLY) busy = 1;
+            for (int i = 0; i < DSCR_MAX_BOOMS; i++)
+                if (g_boom[i].active) busy = 1;
+            if (!busy) aftermath_begin();
+        } else {
+            int elapsed = (int)g_now - g_aftermath_start;
+            int left = DSCR_WAVE_PAUSE_SEC - elapsed / 100;
+            if (left < 0) left = 0;
+            if (left != last_secs) {
+                last_secs = left;
+                draw_countdown(left);
+            }
+            //небольшая пауза после показа «00», чтобы отсчет был виден
+            if (elapsed >= DSCR_WAVE_PAUSE_SEC * 100 + 50) {
+                last_secs = -1;
+                spawn_wave();
+            }
+        }
+
+        yield();
+    }
+
+    dscr_exit();
+    return 0;
+}
