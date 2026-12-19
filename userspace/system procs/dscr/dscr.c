@@ -472,7 +472,7 @@ typedef struct {
 
 typedef struct {
     int active;
-    char text[64];
+    char text[96];      // самая длинная строка — 82 байта, 64 не хватало (хвост обрезался)
     int x, y, w;
     int die;
 } msg_t;
@@ -736,7 +736,7 @@ static void msg_spawn(const char *text, int y, uint32_t color)
             msg_t *m = &g_msg[i];
             if (m->active) continue;
             int i2 = 0;
-            while (text[i2] && i2 < 62) { m->text[i2] = text[i2]; i2++; }
+            while (text[i2] && i2 < (int)sizeof(m->text) - 1) { m->text[i2] = text[i2]; i2++; }
             m->text[i2] = 0;
             m->x = x; m->y = y; m->w = w;
             m->die = (int)g_now + DSCR_MSG_LIFETIME_TICKS;
@@ -788,7 +788,10 @@ static void msg_random_flight(void)
 // ============================================================
 static void led_draw(void)
 {
-    char buf[96];
+    //худшая строка (с «/// ПЕРИМЕТР») занимает 116 байт вместе с NUL;
+    //buf[96] переполнялся ровно в момент пуска «Периметра» и затирал
+    //фрейм вызывающего кода — мусорный указатель и Page Fault в Ring 3
+    char buf[160];
     gr_fill(2, 2, g_sw - 4, (int)g_cell_h + 2, COL_BG);
     static const char *p1 = "ЦЕЛЕЙ:";
     static const char *p2 = "  ПЕРЕХВАЧЕНО:";
