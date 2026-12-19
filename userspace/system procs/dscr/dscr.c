@@ -21,8 +21,9 @@
  * Из позиций в пределах РФ, США и Европы стартуют баллистические ракеты,
  * часть запусков сопровождается противоракетами с расчетной точкой встречи.
  * Когда первый обмен завершен, система «Периметр» выпускает багровый
- * ретранслятор: по мере его пролета из РФ уходит повторный удар,
- * США отвечает собственным залпом.
+ * ретранслятор: он идет через всю страну — из района Москвы на Камчатку,
+ * по мере его пролета из РФ уходит повторный удар, США отвечает
+ * собственным залпом.
  */
 
 #include "../../include/ustd.h"
@@ -40,6 +41,7 @@
 #define DSCR_MISSILES_EU_MIN      3    // ракет из Европы за цикл: минимум
 #define DSCR_MISSILES_EU_MAX      5    // ...и максимум
 #define DSCR_RU_TO_EU_PERCENT    35    // доля ракет РФ, целящих в Европу, %
+#define DSCR_RU_TGT_WEST_PERCENT 75    // доля целей в РФ на западе страны, %
 #define DSCR_SECOND_RU_MIN       10    // «повторный удар» из РФ: минимум ракет
 #define DSCR_SECOND_RU_MAX       20    // ...и максимум
 #define DSCR_US_RESPONSE_MIN      3    // ответный залп США: минимум ракет
@@ -837,7 +839,12 @@ static void missile_place(ms_t *m)
     int lon_t, lat_t;
     if      (m->tgt_side == TGT_US) { lon_t = rnd_range(-1230, -740); lat_t = rnd_range(290, 470); }
     else if (m->tgt_side == TGT_EU) { lon_t = rnd_range(-120, 260);   lat_t = rnd_range(370, 610); }
-    else                            { lon_t = rnd_range(420, 1600);   lat_t = rnd_range(520, 700); }
+    else if ((int)(rnd() % 100) < DSCR_RU_TGT_WEST_PERCENT) {
+        //удары по РФ в основном приходятся на западную (европейскую) часть
+        lon_t = rnd_range(320, 620);    lat_t = rnd_range(520, 670);
+    } else {
+        lon_t = rnd_range(620, 1600);   lat_t = rnd_range(520, 700);
+    }
     m->tx = lon_to_x(lon_t);
     m->ty = lat_to_y(lat_t);
 }
@@ -1013,12 +1020,12 @@ static void perimeter_launch(void)
     m->tgt_side = TGT_RU;
     m->target = -1; m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
 
-    //старт с глубинной позиции в РФ, маршрут — Северная Атлантика
-    const int *bp = BASES_RU[rnd() % BASES_RU_N];
-    m->sx = lon_to_x(bp[0] + rnd_range(-40, 40));
-    m->sy = lat_to_y(bp[1] + rnd_range(-30, 30));
-    m->tx = lon_to_x(-1200);
-    m->ty = lat_to_y(720);
+    //старт — район Москвы, маршрут через всю РФ: запад -> Камчатка
+    const int *bp = BASES_RU[0];               // подмосковная позиция
+    m->sx = lon_to_x(bp[0] + rnd_range(-25, 25));
+    m->sy = lat_to_y(bp[1] + rnd_range(-20, 20));
+    m->tx = lon_to_x(1570 + rnd_range(-15, 15));   // Камчатка
+    m->ty = lat_to_y(560 + rnd_range(-10, 10));
 
     m->state = MS_FLY;
     m->born = (int)g_now;
