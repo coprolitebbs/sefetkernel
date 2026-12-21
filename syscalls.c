@@ -64,9 +64,23 @@ void syscall_handler(struct regs *r)
 
 }
 
+//Терминал текущей задачи (controlling terminal).
+//fd 0/1/2, ANSI, геометрия и курсор консоли приложения резолвятся в tty
+//задачи (task->tty_id), а не в глобальный отображаемый current_tty:
+//вся иерархия процессов окна пишет и читает свой терминал.
+//Пока оконного менеджера нет, все задачи живут в tty 0 - поведение прежнее
+static tty_t *task_tty(void)
+{
+    if (!current_task) return current_tty;
+    uint32_t id = current_task->tty_id;
+    if (id >= TTY_TERMINALS_COUNT) id = 0;
+    return &tty_terminals[id];
+}
+
 uint32_t tty_get_copied_bytes(void)
 {
-    return current_tty ? current_tty->copied_bytes : 0;
+    tty_t *t = task_tty();
+    return t ? t->copied_bytes : 0;
 }
 
 
@@ -404,7 +418,7 @@ void systemcall_readdir(struct regs *r)
 }
 
 //Канонический редактор строки ядра (cooked STDIN) SYS_READ(STDIN) в cooked-режиме сам
-//набирает строку до Enter: печатает эхо, правит её (Backspace/DEL, стрелки, HOME/END),
+//набирает строку до Enter: Печатает эхо, правит её (Backspace/DEL, стрелки, HOME/END),
 //отменяет по Ctrl+C и мигает курсором
 //Приложение получает готовую UTF-8 строку, завершённую '\n'
 //(пользовательский scanf/u_read этого не замечают — они читают байты).
@@ -520,9 +534,9 @@ static int cooked_emit_uint(char *out, int n, uint32_t v)
     return n;
 }
 
-//CUP-последовательность \x1B[row+1;col+1H прямо в STDOUT ядра (координаты 1-based,
-//как требует ANSI, парсер ядра сам клампит за экран)
-static void cooked_emit_cup(int32_t row, int32_t col)
+//CUP-последовательность \x1B[row+1;col+1H прямо в STDOUT терминала t
+//(координаты 1-based, как требует ANSI, парсер ядра сам клампит за экран)
+static void cooked_emit_cup(tty_t *t, int32_t row, int32_t col)
 {
     char seq[24];
     int n = 0;
@@ -536,7 +550,7 @@ static void cooked_emit_cup(int32_t row, int32_t col)
     seq[n++] = 'H';
     for (int i = 0; i < n; i++)
     {
-        kernel_stdout_write_char(seq[i], console_fgcolor);
+        kernel_stdout_write_char_to(t, seq[i], t->fgcolor);
     }
 }
 
@@ -548,19 +562,19 @@ static void cooked_emit_cup(int32_t row, int32_t col)
 static void cooked_repaint_from(tty_t *t, uint32_t from, int32_t row, int32_t col, bool echo)
 {
     if (!echo) return;
-    cooked_emit_cup(row, col);
+    cooked_emit_cup(t, row, col);
     for (uint32_t i = from; i < t->copied_bytes; i++)
     {
-        kernel_stdout_write_char(t->line_buffer[i], console_fgcolor);
+        kernel_stdout_write_char_to(t, t->line_buffer[i], t->fgcolor);
     }
     //Конец строки — где текстовый курсор сразу после печати хвоста
     cooked_track_end_from_cursor(t);
     //Стираем бывший хвост старой отрисовки до края ряда (без скролла)
-    kernel_stdout_write_char('\x1B', console_fgcolor);
-    kernel_stdout_write_char('[',  console_fgcolor);
-    kernel_stdout_write_char('K',  console_fgcolor);
+    kernel_stdout_write_char_to(t, '\x1B', t->fgcolor);
+    kernel_stdout_write_char_to(t, '[',  t->fgcolor);
+    kernel_stdout_write_char_to(t, 'K',  t->fgcolor);
     //Текстовый курсор обратно в позицию ввода
-    cooked_emit_cup(row, col);
+    cooked_emit_cup(t, row, col);
 }
 
 //Пересчитать и показать курсор набора в ячейке байта pos
@@ -572,7 +586,7 @@ static void cooked_sync_cursor(tty_t *t, uint32_t pos, bool echo)
     if (col < 0) col = 0;
     t->kernel_cursor_row = row;
     t->kernel_cursor_col = col;
-    if (echo) kconsole_line_cursor_draw_at((uint32_t)col, (uint32_t)row, true);
+    if (echo) kconsole_line_cursor_draw_at_to(t, (uint32_t)col, (uint32_t)row, true);
 }
 
 //Перестановка курсора без перерисовки текста (стрелки, HOME/END):
@@ -587,8 +601,8 @@ static void cooked_move_cursor(tty_t *t, bool echo)
     t->kernel_cursor_col = col;
     if (echo)
     {
-        cooked_emit_cup(row, col);
-        kconsole_line_cursor_draw_at((uint32_t)col, (uint32_t)row, true);
+        cooked_emit_cup(t, row, col);
+        kconsole_line_cursor_draw_at_to(t, (uint32_t)col, (uint32_t)row, true);
     }
 }
 
@@ -649,12 +663,12 @@ void systemcall_file_read(struct regs *r)
             return;
         }
 
-        //RAW-режим
+        //RAW-режим: События из пер-tty очереди (терминал задачи)
         if (current_task->tty_flags & TTY_KBD_RAW)
         {
-            if (kbd_driver_api->has_chars())
+            uint32_t packed = 0;
+            if (kconsole_kbd_pop(task_tty(), &packed))
             {
-                uint32_t packed = kbd_driver_api->get_char_blocked();
                 if (count >= 4)
                 {
                     *(uint32_t*)user_buf = packed;
@@ -676,8 +690,8 @@ void systemcall_file_read(struct regs *r)
             }
             return;
         }
-        //COOKED: канонический редактор строки ядра
-        tty_t *tty = current_tty;
+        //COOKED: Канонический редактор строки ядра работает в терминале задачи
+        tty_t *tty = task_tty();
         if (!tty)
         {
             r->eax = -1;
@@ -710,15 +724,15 @@ void systemcall_file_read(struct regs *r)
             tty->kernel_line_active = echo;
             tty->cursor_visible     = true;
             tty->last_blink_tick    = tick_count;
-            kconsole_reset_utf8_state();
+            kconsole_reset_utf8_state(tty);
             //Курсор виден сразу, до первого нажатия
             cooked_sync_cursor(tty, 0, echo);
         }
 
-        //3) Разбор накопившихся событий клавиатуры
-        while (kbd_driver_api->has_chars())
+        //3) Разбор накопившихся событий клавиатуры (из очереди СВОЕГО tty)
+        uint32_t packed = 0;
+        while (kconsole_kbd_pop(tty, &packed))
         {
-            uint32_t packed = kbd_driver_api->get_char_blocked();
             uint8_t sc   = (uint8_t)(packed & 0xFF);
             uint8_t type = (uint8_t)((packed >> 8) & 0xFF);
 
@@ -745,11 +759,11 @@ void systemcall_file_read(struct regs *r)
             {
                 if (echo)
                 {
-                    kernel_stdout_write_codepoint('^', console_fgcolor);
-                    kernel_stdout_write_codepoint('C', console_fgcolor);
-                    kernel_stdout_write_codepoint('\n', console_fgcolor);
+                    kernel_stdout_write_codepoint_to(tty, '^', tty->fgcolor);
+                    kernel_stdout_write_codepoint_to(tty, 'C', tty->fgcolor);
+                    kernel_stdout_write_codepoint_to(tty, '\n', tty->fgcolor);
                 }
-                kconsole_line_cursor_hide();
+                kconsole_line_cursor_hide_to(tty);
                 tty->copied_bytes       = 0;
                 tty->line_cursor_pos    = 0;
                 tty->line_sent_bytes    = 0;
@@ -762,15 +776,15 @@ void systemcall_file_read(struct regs *r)
             uint32_t pos = tty->line_cursor_pos;
             uint32_t len = tty->copied_bytes;
 
-            //Enter: строка готова
+            //Enter: Строка готова
             if (sc == 0x1C)
             {
-                if (echo) kernel_stdout_write_codepoint('\n', console_fgcolor);
+                if (echo) kernel_stdout_write_codepoint_to(tty, '\n', tty->fgcolor);
                 if (len < LINE_BUFFER_SIZE) tty->line_buffer[len] = '\0';
                 tty->line_ready         = true;
                 tty->line_sent_bytes    = 0;
                 tty->kernel_line_active = false; //гасим мигание
-                kconsole_line_cursor_hide();
+                kconsole_line_cursor_hide_to(tty);
                 break;
             }
 
@@ -899,8 +913,8 @@ void systemcall_file_read(struct regs *r)
                             //Текстовый курсор ядра мог остаться где угодно (после вставки в середину строки или стрелок) —
                             //сначала ставим его в первую свободную ячейку за строкой и только затем печатаем символ. Иначе
                             //символ ложится поверх середины строки
-                            cooked_emit_cup(tty->kernel_end_row, tty->kernel_end_col);
-                            kernel_stdout_write_codepoint(cp, console_fgcolor);
+                            cooked_emit_cup(tty, tty->kernel_end_row, tty->kernel_end_col);
+                            kernel_stdout_write_codepoint_to(tty, cp, tty->fgcolor);
                             //Конец строки — где курсор сразу после печати
                             cooked_track_end_from_cursor(tty);
                         }
@@ -966,12 +980,15 @@ void systemcall_file_write(struct regs *r)
 
     if (global_fd == 1 || global_fd == 2)
     {
+        //STDOUT/STDERR пишут в терминал ЗАДАЧИ (task->tty_id), а не в
+        //глобальный отображаемый current_tty
+        tty_t *out_tty = task_tty();
         uint32_t written_bytes = 0;
         const char *src_chars = (const char *)user_src;
         while (written_bytes < count_wr)
         {
             char c = src_chars[written_bytes];
-            kernel_stdout_write_char(c, console_fgcolor);
+            kernel_stdout_write_char_to(out_tty, c, out_tty->fgcolor);
             written_bytes++;
         }
         r->eax = written_bytes;
@@ -1194,7 +1211,8 @@ void systemcall_file_seek(struct regs *r)
 //Системный вызов очистки консоли TTY и фреймбуфера
 void systemcall_clear_screen(struct regs *r)
 {
-    kconsole_clear_screen();
+    //Приложение чистит СВОЙ терминал
+    kconsole_clear_screen_to(task_tty());
     r->eax = 0;
 }
 
@@ -1623,14 +1641,9 @@ void systemcall_get_bootinfo_struct(struct regs *r)
 
 void systemcall_kbd_hit(struct regs *r)
 {
-    if (kbd_driver_api && kbd_driver_api->has_chars)
-    {
-        r->eax = kbd_driver_api->has_chars(); //Вернет 1 или 0
-    }
-    else
-    {
-        r->eax = 0;
-    }
+    //Семантика прежнего KBHIT: 1, если в очереди терминала ЗАДАЧИ
+    //есть событие нажатия (отпускания не считаются)
+    r->eax = kconsole_kbd_has_press(task_tty()) ? 1 : 0;
 }
 
 
@@ -1760,7 +1773,7 @@ void systemcall_login(struct regs *r)
     t->su  = (r->edx != 0) ? 1u : 0u;
 
     //Сессия активного терминала: по ней kernel_init_thread продолжает загрузку
-    tty_t *tty = current_tty;
+    tty_t *tty = task_tty();   //сессия ставится терминалу ЗАДАЧИ (login внутри окна)
     if (tty)
     {
         tty->session_uid = t->uid;
@@ -1944,7 +1957,7 @@ void systemcall_chuser(struct regs *r)
     t->su  = su;
 
 
-    tty_t *tty = current_tty;
+    tty_t *tty = task_tty();   //сессия ставится терминалу ЗАДАЧИ (login внутри окна)
     if (tty)
     {
         tty->session_uid = t->uid;
@@ -2041,7 +2054,9 @@ void systemcall_locale_get_keymap(struct regs *r)
 //eax = cols, ebx = rows, ecx = cell_w, edx = cell_h
 void systemcall_get_console_geometry(struct regs *r)
 {
-    if (!current_tty)
+    //Геометрия - терминала ЗАДАЧИ (размер его окна, когда появится WM)
+    tty_t *tty = task_tty();
+    if (!tty)
     {
         r->eax = 0;
         r->ebx = 0;
@@ -2049,18 +2064,18 @@ void systemcall_get_console_geometry(struct regs *r)
         r->edx = 0;
         return;
     }
-    const locale_t *loc = locale_get_by_index(current_tty->active_layout);
+    const locale_t *loc = locale_get_by_index(tty->active_layout);
     if (!loc || !loc->font)
     {
         //Фоллбек на заведомо безопасный 8×8
-        r->eax = current_tty->console_cols;
-        r->ebx = current_tty->console_rows;
+        r->eax = tty->console_cols;
+        r->ebx = tty->console_rows;
         r->ecx = 8;
         r->edx = 8;
         return;
     }
-    r->eax = current_tty->console_cols;
-    r->ebx = current_tty->console_rows;
+    r->eax = tty->console_cols;
+    r->ebx = tty->console_rows;
     r->ecx = loc->font->cell_width;
     r->edx = loc->font->cell_height;
 }
@@ -2324,14 +2339,15 @@ void systemcall_pci_read_cfg(struct regs *r)
 
 void systemcall_get_tty_cursor_pos(struct regs *r)
 {
-    if (!current_tty)
+    tty_t *tty = task_tty();
+    if (!tty)
     {
         r->eax = 0;
         r->ebx = 0;
         return;
     }
-    r->eax = (uint32_t)(current_tty->cursor_x / current_tty->cell_w);
-    r->ebx = (uint32_t)(current_tty->cursor_y / current_tty->cell_h);
+    r->eax = (uint32_t)(tty->cursor_x / tty->cell_w);
+    r->ebx = (uint32_t)(tty->cursor_y / tty->cell_h);
 }
 
 
@@ -2344,7 +2360,8 @@ void systemcall_get_tty_cursor_pos(struct regs *r)
 //ebx = 2 — задать глиф курсора: ecx = кодпойнт (например 0xB2 из config.cfg)
 void systemcall_tty_line_edit(struct regs *r)
 {
-    if (!current_tty)
+    tty_t *tty = task_tty();
+    if (!tty)
     {
         r->eax = -1;
         return;
@@ -2353,22 +2370,22 @@ void systemcall_tty_line_edit(struct regs *r)
     if (r->ebx == 0)
     {
         //Строка завершена: стираем нарисованный глиф и отключаем мигание
-        kconsole_line_cursor_hide();
-        current_tty->line_edit_active = false;
+        kconsole_line_cursor_hide_to(tty);
+        tty->line_edit_active = false;
     }
     else if (r->ebx == 1)
     {
         //Сначала стираем глиф со старой ячейки,
         //затем обновляем привязку/смещение и рисуем курсор на новом месте
-        kconsole_line_cursor_hide();
-        current_tty->line_anchor_x = (r->ecx & 0xFFFFu) * current_tty->cell_w;
-        current_tty->line_anchor_y = (r->ecx >> 16) & 0xFFFFu;
-        current_tty->line_cursor_off = r->edx;
-        current_tty->line_edit_active = true;
+        kconsole_line_cursor_hide_to(tty);
+        tty->line_anchor_x = (r->ecx & 0xFFFFu) * tty->cell_w;
+        tty->line_anchor_y = (r->ecx >> 16) & 0xFFFFu;
+        tty->line_cursor_off = r->edx;
+        tty->line_edit_active = true;
         //Курсор виден сразу после изменения строки и начинает мигать заново
-        current_tty->cursor_visible = true;
-        current_tty->last_blink_tick = tick_count;
-        kconsole_line_cursor_show();
+        tty->cursor_visible = true;
+        tty->last_blink_tick = tick_count;
+        kconsole_line_cursor_show_to(tty);
     }
     else if (r->ebx == 2)
     {
@@ -2376,28 +2393,28 @@ void systemcall_tty_line_edit(struct regs *r)
         //(cursor_code=0xB1 и т.п.), а шрифт индексируется Unicode-кодпойнтами:
         //Значения выше 0xFF считаются уже готовым кодпойнтом
         uint32_t new_code = cp866_byte_to_codepoint(r->ecx);
-        if (new_code != current_tty->cursor_code)
+        if (new_code != tty->cursor_code)
         {
             //Если глиф сейчас нарисован — сразу перерисовываем с новым кодом,
             //чтобы смена курсора была видна, не дожидаясь следующего мигания
-            bool was_drawn = current_tty->line_cursor_drawn;
-            if (was_drawn) kconsole_line_cursor_hide();
-            current_tty->cursor_code = new_code;
+            bool was_drawn = tty->line_cursor_drawn;
+            if (was_drawn) kconsole_line_cursor_hide_to(tty);
+            tty->cursor_code = new_code;
             if (was_drawn)
             {
-                if (current_tty->line_edit_active)
+                if (tty->line_edit_active)
                 {
                     uint32_t cx, cy;
-                    kconsole_line_cursor_cell(&cx, &cy);
-                    kconsole_line_cursor_draw_at(cx, cy, true);
+                    kconsole_line_cursor_cell_to(tty, &cx, &cy);
+                    kconsole_line_cursor_draw_at_to(tty, cx, cy, true);
                 }
-                else if (current_tty->kernel_line_active)
+                else if (tty->kernel_line_active)
                 {
-                    int32_t row = current_tty->kernel_cursor_row;
-                    int32_t col = current_tty->kernel_cursor_col;
+                    int32_t row = tty->kernel_cursor_row;
+                    int32_t col = tty->kernel_cursor_col;
                     if (row < 0) row = 0;
                     if (col < 0) col = 0;
-                    kconsole_line_cursor_draw_at((uint32_t)col, (uint32_t)row, true);
+                    kconsole_line_cursor_draw_at_to(tty, (uint32_t)col, (uint32_t)row, true);
                 }
             }
         }

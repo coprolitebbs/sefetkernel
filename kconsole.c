@@ -34,16 +34,32 @@
 uint32_t console_bgcolor = 0x00000000;
 uint32_t console_fgcolor = 0x00FFFFFF;
 
-static bool console_bg_active = false;
+//Дефолтная палитра (из boot.cfg): служит исходной для fgcolor/bgcolor
+//каждого tty. После старта цвет вывода каждого терминала живет в tty_t:
+//SGR-команды приложения меняют его только в своем tty
 
-//Состояние UTF-8 декодера для байтового входного потока
-static uint32_t utf8_acc   = 0;
-static uint32_t utf8_min   = 0;
-static int      utf8_need  = 0;
+//Индекс tty, в который перекачиваются события клавиатуры (kconsole_kbd_pump).
+//Меняется оконным менеджером через будущий SYS_WM_IOCTL, до того всегда 0
+uint32_t kbd_focus_tty = 0;
 
-static ansi_state_t ansi_state = ANSI_STATE_NORMAL;
-static char ansi_buffer[ANSI_BUF_SIZE];
-static uint32_t ansi_buf_idx = 0;
+//Делегированный режим (оконный менеджер Ring 3 рисует экран сам):
+//Ядро ведет только матрицы и состояние терминалов, все обращения к fb->
+//(глифы, заливки, скролл, мигание курсора) гейтятся этим флагом.
+//Включается вместе с будущим SYS_WM_IOCTL, без него поведение прежнее
+static bool console_delegated = false;
+
+void kconsole_set_delegated(bool on)
+{
+    console_delegated = on;
+    //Возврат в консольный режим: Ядро снова владеет экраном,
+    //восстанавливаем картинку текущего терминала
+    if (!on) kconsole_redraw_screen();
+}
+
+bool kconsole_is_delegated(void)
+{
+    return console_delegated;
+}
 
 static const uint32_t ansi_color_table[8] =
 {
@@ -112,75 +128,163 @@ void kernel_clipboard_clear(void)
 //===============================================
 
 
-//Сбрасывает незавершённую UTF-8 последовательность
-//Вызывать при переключении TTY/задач и на старте строки
-void kconsole_reset_utf8_state(void)
+//Выделить слоту tty матрицу ячеек в kernel heap (ленивое выделение).
+//Синтаксис matrix[r][c] сохраняется за счет типа указателя
+bool tty_ensure_matrix(tty_t *t)
 {
-    utf8_acc  = 0;
-    utf8_min  = 0;
-    utf8_need = 0;
-    ansi_state = ANSI_STATE_NORMAL;
-    ansi_buf_idx = 0;
+    if (!t) return false;
+    if (t->matrix) return true;
+    void *mem = kmalloc(CONSOLE_ROWS * CONSOLE_COLS * sizeof(console_cell_t));
+    if (!mem) return false;
+    t->matrix = (console_cell_t (*)[CONSOLE_COLS])mem;
+    t->matrix_alloc = true;
+    for (uint32_t r = 0; r < CONSOLE_ROWS; r++)
+    {
+        for (uint32_t c = 0; c < CONSOLE_COLS; c++)
+        {
+            t->matrix[r][c].codepoint = ' ';
+            t->matrix[r][c].color = t->fgcolor;
+            t->matrix[r][c].bg = 0xFFFFFFFF;
+        }
+    }
+    return true;
 }
 
-//Прогоняет один байт через UTF-8 декодер
-//Возвращает 0, если последовательность ещё не завершена (нужны ещё байты).
-//Возвращает codepoint, если байт завершил последовательность
-//Возвращает 0xFFFD на битой последовательности (и сбрасывает состояние)
-static uint32_t utf8_feed_byte(uint8_t b)
+//=== Клавиатура: перекачка в tty фокуса и пер-tty очереди ===
+
+//Перекачка событий из единого ринга драйвера клавиатуры в очередь tty,
+//находящегося в фокусе ввода.
+//Вызывается перед любым чтением ввода:
+//Перекачивать может любая задача, события всегда попадают в tty фокуса (kbd_focus_tty),
+//а не в tty читателя.
+//Пока фокус один (0), поведение эквивалентно прежнему единому рингу.
+//Выкачиваем до последнего события нажатия:
+//Отпускания, оставшиеся в ринге после последнего нажатия, уйдут вместе с следующим нажатием
+//с сохранением порядка - для потребителей это незаметно
+void kconsole_kbd_pump(void)
 {
-    if (utf8_need == 0)
+    if (!kbd_driver_api || !kbd_driver_api->has_chars || !kbd_driver_api->get_char_blocked) return;
+    if (kbd_focus_tty >= TTY_TERMINALS_COUNT) return;
+    tty_t *ft = &tty_terminals[kbd_focus_tty];
+
+    int guard = 32;   //Лимит на один вызов - не крутимся в IRQ-контексте бесконечно
+    while (guard-- > 0 && kbd_driver_api->has_chars())
+    {
+        uint32_t packed = kbd_driver_api->get_char_blocked();
+        uint32_t efl;
+        //cli-окно против вытеснения между записью и инкрементом головы:
+        //Перекачку могут вести параллельно несколько задач
+        __asm__ __volatile__("pushfl\n\tpopl %0\n\tcli" : "=r"(efl) : : "memory");
+        uint32_t next = (ft->kbd_head + 1) % TTY_KBD_BUF_SIZE;
+        if (next != ft->kbd_tail)
+        {
+            ft->kbd_buf[ft->kbd_head] = packed;
+            ft->kbd_head = next;
+        }
+        __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(efl) : "memory");
+        if (next == ft->kbd_tail) return;   //Очередь tty переполнена - как и раньше, теряем
+    }
+}
+
+//Взять одно событие из очереди указанного tty (false - пуста)
+bool kconsole_kbd_pop(tty_t *t, uint32_t *packed)
+{
+    if (!t || !packed) return false;
+    kconsole_kbd_pump();
+    bool ok = false;
+    uint32_t efl;
+    __asm__ __volatile__("pushfl\n\tpopl %0\n\tcli" : "=r"(efl) : : "memory");
+    if (t->kbd_tail != t->kbd_head)
+    {
+        *packed = t->kbd_buf[t->kbd_tail];
+        t->kbd_tail = (t->kbd_tail + 1) % TTY_KBD_BUF_SIZE;
+        ok = true;
+    }
+    __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(efl) : "memory");
+    return ok;
+}
+
+//Есть ли в очереди событие нажатия (type=1) - семантика прежнего KBHIT
+bool kconsole_kbd_has_press(tty_t *t)
+{
+    if (!t) return false;
+    kconsole_kbd_pump();
+    uint32_t i = t->kbd_tail;
+    while (i != t->kbd_head)
+    {
+        if ((t->kbd_buf[i] >> 8) == 1) return true;
+        i = (i + 1) % TTY_KBD_BUF_SIZE;
+    }
+    return false;
+}
+
+//Сбрасывает незавершённую UTF-8 последовательность
+//Вызывать при переключении TTY/задач и на старте строки
+void kconsole_reset_utf8_state(tty_t *t)
+{
+    if (!t) return;
+    t->utf8_acc  = 0;
+    t->utf8_min  = 0;
+    t->utf8_need = 0;
+    t->ansi_state = ANSI_STATE_NORMAL;
+    t->ansi_buf_idx = 0;
+}
+
+//Прогоняет один байт через UTF-8 декодер указанного tty
+static uint32_t utf8_feed_byte(tty_t *t, uint8_t b)
+{
+    if (t->utf8_need == 0)
     {
         if (b < 0x80) return b;
         else if ((b & 0xE0) == 0xC0)
         {
-            utf8_acc = b & 0x1F;
-            utf8_need = 1;
-            utf8_min = 0x80;
+            t->utf8_acc = b & 0x1F;
+            t->utf8_need = 1;
+            t->utf8_min = 0x80;
             return 0;
         }
         else if ((b & 0xF0) == 0xE0)
         {
-            utf8_acc = b & 0x0F;
-            utf8_need = 2;
-            utf8_min = 0x800;
+            t->utf8_acc = b & 0x0F;
+            t->utf8_need = 2;
+            t->utf8_min = 0x800;
             return 0;
         }
         else if ((b & 0xF8) == 0xF0)
         {
-            utf8_acc = b & 0x07;
-            utf8_need = 3;
-            utf8_min = 0x10000;
+            t->utf8_acc = b & 0x07;
+            t->utf8_need = 3;
+            t->utf8_min = 0x10000;
             return 0;
         }
         else return 0xFFFD;  //битый lead-байт
     }
     if ((b & 0xC0) != 0x80)
     {
-        utf8_need = 0;    //не continuation
+        t->utf8_need = 0;    //не continuation
         return 0xFFFD;
     }
-    utf8_acc = (utf8_acc << 6) | (b & 0x3F);
-    utf8_need--;
-    if (utf8_need > 0) return 0;
+    t->utf8_acc = (t->utf8_acc << 6) | (b & 0x3F);
+    t->utf8_need--;
+    if (t->utf8_need > 0) return 0;
     //Проверки переполнения/суррогатов
-    if (utf8_acc < utf8_min)                          return 0xFFFD;
-    if (utf8_acc >= 0xD800 && utf8_acc <= 0xDFFF)     return 0xFFFD;
-    if (utf8_acc > 0x10FFFF)                          return 0xFFFD;
-    return utf8_acc;
+    if (t->utf8_acc < t->utf8_min)                    return 0xFFFD;
+    if (t->utf8_acc >= 0xD800 && t->utf8_acc <= 0xDFFF) return 0xFFFD;
+    if (t->utf8_acc > 0x10FFFF)                       return 0xFFFD;
+    return t->utf8_acc;
 }
 
 
 
 
-static void parse_and_execute_ansi(char cmd)
+static void parse_and_execute_ansi(tty_t *t, char cmd)
 {
-    ansi_buffer[ansi_buf_idx] = '\0';
+    t->ansi_buf[t->ansi_buf_idx] = '\0';
     //Переменные для парсинга числовых аргументов
     //(до 10 параметров: truecolor SGR 38;2;R;G;B / 48;2;R;G;B требует 5)
     int args[10] = {0};
     int arg_count = 0;
-    char *p = ansi_buffer;
+    char *p = t->ansi_buf;
     while (*p && arg_count < 10)
     {
         if (*p >= '0' && *p <= '9')
@@ -204,11 +308,11 @@ static void parse_and_execute_ansi(char cmd)
     {
         if (arg_count == 0 || args[0] == 0)
         {
-            console_fgcolor = DEFAULT_FG_COLOR;
-            console_bgcolor = DEFAULT_BG_COLOR;
-            console_bg_active = false;                       //сброс
-            if (fb && fb->set_fg) fb->set_fg(DEFAULT_FG_COLOR);
-            if (fb && fb->set_bg) fb->set_bg(DEFAULT_BG_COLOR);
+            t->fgcolor = DEFAULT_FG_COLOR;
+            t->bgcolor = DEFAULT_BG_COLOR;
+            t->bg_active = false;                            //сброс
+            if (!console_delegated && fb && fb->set_fg) fb->set_fg(DEFAULT_FG_COLOR);
+            if (!console_delegated && fb && fb->set_bg) fb->set_bg(DEFAULT_BG_COLOR);
         }
         else
         {
@@ -217,14 +321,14 @@ static void parse_and_execute_ansi(char cmd)
                 int code = args[i];
                 if (code >= 30 && code <= 37)
                 {
-                    console_fgcolor = ansi_color_table[code - 30];
-                    if (fb && fb->set_fg) fb->set_fg(console_fgcolor);
+                    t->fgcolor = ansi_color_table[code - 30];
+                    if (!console_delegated && fb && fb->set_fg) fb->set_fg(t->fgcolor);
                 }
                 else if (code >= 40 && code <= 47)
                 {
-                    console_bgcolor = ansi_color_table[code - 40];
-                    console_bg_active = true;                //взвод
-                    if (fb && fb->set_bg) fb->set_bg(console_bgcolor);
+                    t->bgcolor = ansi_color_table[code - 40];
+                    t->bg_active = true;                 //взвод
+                    if (!console_delegated && fb && fb->set_bg) fb->set_bg(t->bgcolor);
                 }
                 else if (code == 38 && i + 4 < arg_count && args[i + 1] == 2)
                 {
@@ -232,8 +336,8 @@ static void parse_and_execute_ansi(char cmd)
                     uint32_t r = (args[i + 2] > 255) ? 255 : (uint32_t)args[i + 2];
                     uint32_t g = (args[i + 3] > 255) ? 255 : (uint32_t)args[i + 3];
                     uint32_t b = (args[i + 4] > 255) ? 255 : (uint32_t)args[i + 4];
-                    console_fgcolor = 0x00000000u | (r << 16) | (g << 8) | b;
-                    if (fb && fb->set_fg) fb->set_fg(console_fgcolor);
+                    t->fgcolor = 0x00000000u | (r << 16) | (g << 8) | b;
+                    if (!console_delegated && fb && fb->set_fg) fb->set_fg(t->fgcolor);
                     i += 4;
                 }
                 else if (code == 48 && i + 4 < arg_count && args[i + 1] == 2)
@@ -242,21 +346,21 @@ static void parse_and_execute_ansi(char cmd)
                     uint32_t r = (args[i + 2] > 255) ? 255 : (uint32_t)args[i + 2];
                     uint32_t g = (args[i + 3] > 255) ? 255 : (uint32_t)args[i + 3];
                     uint32_t b = (args[i + 4] > 255) ? 255 : (uint32_t)args[i + 4];
-                    console_bgcolor = 0x00000000u | (r << 16) | (g << 8) | b;
-                    console_bg_active = true;                //взвод
-                    if (fb && fb->set_bg) fb->set_bg(console_bgcolor);
+                    t->bgcolor = 0x00000000u | (r << 16) | (g << 8) | b;
+                    t->bg_active = true;                 //взвод
+                    if (!console_delegated && fb && fb->set_bg) fb->set_bg(t->bgcolor);
                     i += 4;
                 }
                 else if (code == 39) //цвет текста по умолчанию
                 {
-                    console_fgcolor = DEFAULT_FG_COLOR;
-                    if (fb && fb->set_fg) fb->set_fg(DEFAULT_FG_COLOR);
+                    t->fgcolor = DEFAULT_FG_COLOR;
+                    if (!console_delegated && fb && fb->set_fg) fb->set_fg(DEFAULT_FG_COLOR);
                 }
                 else if (code == 49) //цвет фона по умолчанию
                 {
-                    console_bgcolor = DEFAULT_BG_COLOR;
-                    console_bg_active = false;
-                    if (fb && fb->set_bg) fb->set_bg(DEFAULT_BG_COLOR);
+                    t->bgcolor = DEFAULT_BG_COLOR;
+                    t->bg_active = false;
+                    if (!console_delegated && fb && fb->set_bg) fb->set_bg(DEFAULT_BG_COLOR);
                 }
             }
         }
@@ -271,18 +375,18 @@ static void parse_and_execute_ansi(char cmd)
             int row = args[0] > 0 ? args[0] - 1 : 0;
             int col = args[1] > 0 ? args[1] - 1 : 0;
             //Защита от выхода за границы текстовой матрицы консоли
-            if (row >= current_tty->console_rows) row = current_tty->console_rows - 1;//CONSOLE_ROWS - 1;
-            if (col >= current_tty->console_cols) col = current_tty->console_cols - 1;//CONSOLE_COLS - 1;
-            current_tty->cursor_x = col * current_tty->cell_w;//8;
-            current_tty->cursor_y = row * current_tty->cell_h;//LINE_HEIGHT;
-            current_tty->pending_wrap = false;   //CUP задает позицию явно
+            if (row >= t->console_rows) row = t->console_rows - 1;
+            if (col >= t->console_cols) col = t->console_cols - 1;
+            t->cursor_x = col * t->cell_w;
+            t->cursor_y = row * t->cell_h;
+            t->pending_wrap = false;   //CUP задает позицию явно
         }
         else
         {
             // \x1B[H — Перевод в начало (Home)
-            current_tty->cursor_x = 0;
-            current_tty->cursor_y = 0;
-            current_tty->pending_wrap = false;
+            t->cursor_x = 0;
+            t->cursor_y = 0;
+            t->pending_wrap = false;
         }
         break;
     }
@@ -291,33 +395,34 @@ static void parse_and_execute_ansi(char cmd)
         if (arg_count > 0 && args[0] == 2)
         {
             // \x1B[2J — Полная очистка экрана и сброс курсора
-            kconsole_clear_screen();
+            kconsole_clear_screen_to(t);
         }
         break;
     }
     case 'K':
     {
         uint32_t mode = (arg_count > 0) ? args[0] : 0;
-        uint32_t row = current_tty->cursor_y / current_tty->cell_h;
-        uint32_t start_col = (mode == 2) ? 0 : (mode == 1) ? 0 : (current_tty->cursor_x / current_tty->cell_w);
-        uint32_t end_col   = (mode == 1) ? (current_tty->cursor_x / current_tty->cell_w) : current_tty->console_cols;
-        uint32_t cell_bg   = console_bg_active ? console_bgcolor : 0xFFFFFFFF;
+        uint32_t row = t->cursor_y / t->cell_h;
+        uint32_t start_col = (mode == 2) ? 0 : (mode == 1) ? 0 : (t->cursor_x / t->cell_w);
+        uint32_t end_col   = (mode == 1) ? (t->cursor_x / t->cell_w) : t->console_cols;
+        uint32_t cell_bg   = t->bg_active ? t->bgcolor : 0xFFFFFFFF;
 
         for (uint32_t c = start_col; c < end_col; c++)
         {
-            if (row < current_tty->console_rows)
+            if (row < t->console_rows)
             {
-                current_tty->matrix[row][c].codepoint = ' ';
-                current_tty->matrix[row][c].bg        = cell_bg;      // ←
+                t->matrix[row][c].codepoint = ' ';
+                t->matrix[row][c].bg        = cell_bg;      // ←
             }
-            if (console_bg_active && fb && fb->fill_rect)
+            if (console_delegated) continue;   //рисование - на оконном менеджере
+            if (t->bg_active && fb && fb->fill_rect)
             {
-                fb->fill_rect(c * current_tty->cell_w, row * current_tty->cell_h,
-                              current_tty->cell_w, current_tty->cell_h, console_bgcolor);
+                fb->fill_rect(c * t->cell_w, row * t->cell_h,
+                              t->cell_w, t->cell_h, t->bgcolor);
             }
             else if (fb && fb->clear_tile)
             {
-                fb->clear_tile(c * current_tty->cell_w, row * current_tty->cell_h, console_bgcolor);
+                fb->clear_tile(c * t->cell_w, row * t->cell_h, t->bgcolor);
             }
         }
         break;
@@ -325,10 +430,10 @@ static void parse_and_execute_ansi(char cmd)
     case 'D': // Cursor Left
     {
         uint32_t n = (arg_count > 0) ? args[0] : 1;
-        uint32_t cell_x = current_tty->cursor_x / current_tty->cell_w;
+        uint32_t cell_x = t->cursor_x / t->cell_w;
         if (cell_x >= n) cell_x -= n;
         else cell_x = 0;
-        current_tty->cursor_x = cell_x * current_tty->cell_w;
+        t->cursor_x = cell_x * t->cell_w;
 
         break;
     }
@@ -387,12 +492,15 @@ void kconsole_get_render_coords(uint32_t buffer_idx, uint32_t *out_x, uint32_t *
 //Отрисовка/восстановление одной ячейки мигающего курсора строки Ring-3.
 //draw_glyph=true  — нарисовать глиф курсора (cursor_code)
 //draw_glyph=false — восстановить содержимое ячейки из текстовой матрицы
-static void kconsole_line_cursor_render_at(uint32_t cell_x, uint32_t cell_y, bool draw_glyph)
+//В делегированном режиме глиф не рисуется:
+//Курсор рисует оконный менеджер, читая позицию курсора через SYS_WM_IOCTL
+static void kconsole_line_cursor_render_at(tty_t *t, uint32_t cell_x, uint32_t cell_y, bool draw_glyph)
 {
-    if (cell_y >= current_tty->console_rows) cell_y = current_tty->console_rows - 1;
-    if (cell_x >= current_tty->console_cols) cell_x = current_tty->console_cols - 1;
-    uint32_t cx = cell_x * current_tty->cell_w;
-    uint32_t cy = cell_y * current_tty->cell_h;
+    if (!t) return;
+    if (cell_y >= t->console_rows) cell_y = t->console_rows - 1;
+    if (cell_x >= t->console_cols) cell_x = t->console_cols - 1;
+    uint32_t cx = cell_x * t->cell_w;
+    uint32_t cy = cell_y * t->cell_h;
 
     uint32_t old_cr3;
     __asm__ __volatile__("mov %%cr3, %0" : "=r"(old_cr3));
@@ -403,97 +511,127 @@ static void kconsole_line_cursor_render_at(uint32_t cell_x, uint32_t cell_y, boo
 
     if (draw_glyph)
     {
-        if (current_tty->line_cursor_drawn &&
-                (current_tty->line_cursor_cell_x != cell_x ||
-                 current_tty->line_cursor_cell_y != cell_y))
+        if (t->line_cursor_drawn &&
+                (t->line_cursor_cell_x != cell_x ||
+                 t->line_cursor_cell_y != cell_y))
         {
-            kconsole_line_cursor_render_at(current_tty->line_cursor_cell_x,
-                                           current_tty->line_cursor_cell_y, false);
+            kconsole_line_cursor_render_at(t, t->line_cursor_cell_x,
+                                           t->line_cursor_cell_y, false);
         }
-        if (fb && fb->draw_codepoint) fb->draw_codepoint(cx, cy, current_tty->cursor_code, console_fgcolor);
-        current_tty->line_cursor_drawn = true;
-        current_tty->line_cursor_cell_x = cell_x;
-        current_tty->line_cursor_cell_y = cell_y;
+        if (!console_delegated && fb && fb->draw_codepoint)
+        {
+            fb->draw_codepoint(cx, cy, t->cursor_code, t->fgcolor);
+        }
+        t->line_cursor_drawn = true;
+        t->line_cursor_cell_x = cell_x;
+        t->line_cursor_cell_y = cell_y;
     }
     else
     {
         //Стирать есть смысл только реально нарисованный глиф
-        if (!current_tty->line_cursor_drawn) return;
+        if (!t->line_cursor_drawn) return;
 
         uint32_t original_char = ' ';
         uint32_t original_bg = 0xFFFFFFFF;
-        uint32_t original_fg = console_fgcolor;
+        uint32_t original_fg = t->fgcolor;
 
-        if (cell_y < current_tty->console_rows && cell_x < current_tty->console_cols)
+        if (cell_y < t->console_rows && cell_x < t->console_cols)
         {
-            original_char = current_tty->matrix[cell_y][cell_x].codepoint;
-            original_bg   = current_tty->matrix[cell_y][cell_x].bg;
-            original_fg   = current_tty->matrix[cell_y][cell_x].color;
-            if (original_fg == 0) original_fg = console_fgcolor;
+            original_char = t->matrix[cell_y][cell_x].codepoint;
+            original_bg   = t->matrix[cell_y][cell_x].bg;
+            original_fg   = t->matrix[cell_y][cell_x].color;
+            if (original_fg == 0) original_fg = t->fgcolor;
         }
 
         //Стирание по правилам консоли:
-        //активный фон — заливаем им ячейку, иначе clear_tile (возвращает на место пиксели обоев, а без обоев
+        //Активный фон — заливаем им ячейку, иначе clear_tile (возвращает на место пиксели обоев, а без обоев
         //заливает тайл цветом фона)
-        if (original_bg != 0xFFFFFFFF && fb && fb->fill_rect)
+        if (!console_delegated && original_bg != 0xFFFFFFFF && fb && fb->fill_rect)
         {
-            fb->fill_rect(cx, cy, current_tty->cell_w, current_tty->cell_h, original_bg);
+            fb->fill_rect(cx, cy, t->cell_w, t->cell_h, original_bg);
         }
-        else if (fb && fb->clear_tile)
+        else if (!console_delegated && fb && fb->clear_tile)
         {
-            fb->clear_tile(cx, cy, console_bgcolor);
+            fb->clear_tile(cx, cy, t->bgcolor);
         }
 
         //Если в ячейке был символ текста — перерисовываем его родным цветом
-        if (original_char != ' ' && original_char != '\0')
+        if (!console_delegated && original_char != ' ' && original_char != '\0')
         {
             if (fb && fb->draw_codepoint) fb->draw_codepoint(cx, cy, original_char, original_fg);
         }
-        current_tty->line_cursor_drawn = false;
+        t->line_cursor_drawn = false;
     }
 
     __asm__ __volatile__("mov %0, %%cr3" : : "r"(old_cr3));
 }
 
-//Ячейка курсора строки Ring-3 по якорю и смещению внутри строки
-//(используется и из syscalls.c — перерисовка глифа при смене cursor_code)
+//Ячейка курсора строки Ring-3 по якорю и смещению внутри строки (используется и из syscalls.c — перерисовка глифа при смене cursor_code)
+void kconsole_line_cursor_cell_to(tty_t *t, uint32_t *cell_x, uint32_t *cell_y)
+{
+    if (!t)
+    {
+        if (cell_x) *cell_x = 0;
+        if (cell_y) *cell_y = 0;
+        return;
+    }
+    uint32_t total_chars_offset = (t->line_anchor_x / t->cell_w) + t->line_cursor_off;
+    *cell_x = total_chars_offset % t->console_cols;
+    *cell_y = t->line_anchor_y + (total_chars_offset / t->console_cols);
+}
+
 void kconsole_line_cursor_cell(uint32_t *cell_x, uint32_t *cell_y)
 {
-    uint32_t total_chars_offset = (current_tty->line_anchor_x / current_tty->cell_w) + current_tty->line_cursor_off;
-    *cell_x = total_chars_offset % current_tty->console_cols;
-    *cell_y = current_tty->line_anchor_y + (total_chars_offset / current_tty->console_cols);
+    kconsole_line_cursor_cell_to(current_tty, cell_x, cell_y);
 }
 
-//Мгновенно нарисовать курсор строки Ring-3 в его текущей позиции
-//(вызывается из SYS_TTY_LINE_EDIT после каждого изменения строки)
+//Мгновенно нарисовать курсор строки Ring-3 в его текущей позиции (вызывается из SYS_TTY_LINE_EDIT после каждого изменения строки)
+void kconsole_line_cursor_show_to(tty_t *t)
+{
+    if (!t || !t->line_edit_active) return;
+    uint32_t cell_x, cell_y;
+    kconsole_line_cursor_cell_to(t, &cell_x, &cell_y);
+    kconsole_line_cursor_render_at(t, cell_x, cell_y, true);
+}
+
 void kconsole_line_cursor_show(void)
 {
-    if (!current_tty || !current_tty->line_edit_active) return;
-    uint32_t cell_x, cell_y;
-    kconsole_line_cursor_cell(&cell_x, &cell_y);
-    kconsole_line_cursor_render_at(cell_x, cell_y, true);
+    kconsole_line_cursor_show_to(current_tty);
 }
 
-//Стереть нарисованный глиф курсора, восстановив содержимое его ячейки
-//(вызывается при смене позиции курсора и при завершении редактирования)
+//Стереть нарисованный глиф курсора, восстановив содержимое его ячейки (вызывается при смене позиции курсора и при завершении редактирования)
+void kconsole_line_cursor_hide_to(tty_t *t)
+{
+    if (!t || !t->line_cursor_drawn) return;
+    kconsole_line_cursor_render_at(t, t->line_cursor_cell_x, t->line_cursor_cell_y, false);
+}
+
 void kconsole_line_cursor_hide(void)
 {
-    if (!current_tty || !current_tty->line_cursor_drawn) return;
-    kconsole_line_cursor_render_at(current_tty->line_cursor_cell_x, current_tty->line_cursor_cell_y, false);
+    kconsole_line_cursor_hide_to(current_tty);
 }
 
 //Вариант для канонического редактора ядра (cooked STDIN):
 //Ячейка уже пересчитана редактором от конца строки, рисуем/стираем как есть
+void kconsole_line_cursor_draw_at_to(tty_t *t, uint32_t cell_x, uint32_t cell_y, bool draw_glyph)
+{
+    if (!t) return;
+    kconsole_line_cursor_render_at(t, cell_x, cell_y, draw_glyph);
+}
+
 void kconsole_line_cursor_draw_at(uint32_t cell_x, uint32_t cell_y, bool draw_glyph)
 {
-    if (!current_tty) return;
-    kconsole_line_cursor_render_at(cell_x, cell_y, draw_glyph);
+    kconsole_line_cursor_draw_at_to(current_tty, cell_x, cell_y, draw_glyph);
 }
 
 void kconsole_update_cursor(void)
 {
     extern volatile uint32_t tick_count;
     if (!current_tty) return;
+    //Делегированный режим:
+    //Мигание курсора выполняет оконный менеджер
+    //(позиция/фаза терминалов доступны через SYS_WM_IOCTL)
+    if (console_delegated) return;
 
     if (current_tty->kernel_line_active)
     {
@@ -509,7 +647,7 @@ void kconsole_update_cursor(void)
             if (row < 0) row = 0;
             int32_t col = current_tty->kernel_cursor_col;
             if (col < 0) col = 0;
-            kconsole_line_cursor_render_at((uint32_t)col, (uint32_t)row,
+            kconsole_line_cursor_render_at(current_tty, (uint32_t)col, (uint32_t)row,
                                            current_tty->cursor_visible);
         }
         return;
@@ -525,8 +663,8 @@ void kconsole_update_cursor(void)
             current_tty->cursor_visible = !current_tty->cursor_visible;
 
             uint32_t cell_x, cell_y;
-            kconsole_line_cursor_cell(&cell_x, &cell_y);
-            kconsole_line_cursor_render_at(cell_x, cell_y, current_tty->cursor_visible);
+            kconsole_line_cursor_cell_to(current_tty, &cell_x, &cell_y);
+            kconsole_line_cursor_render_at(current_tty, cell_x, cell_y, current_tty->cursor_visible);
         }
         return;
     }
@@ -541,219 +679,245 @@ void kconsole_update_cursor(void)
 
         uint32_t cx, cy;
         kconsole_get_render_coords(current_tty->line_cursor_pos, &cx, &cy);
-        kconsole_line_cursor_render_at(cx / current_tty->cell_w,
+        kconsole_line_cursor_render_at(current_tty, cx / current_tty->cell_w,
                                        cy / current_tty->cell_h,
                                        current_tty->cursor_visible);
     }
 }
 
 
-void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
+void kernel_stdout_write_codepoint_to(tty_t *t, uint32_t cp, uint32_t color)
 {
-    if (!fb || !current_tty) return;
+    if (!fb || !t) return;
+    if (!t->matrix && !tty_ensure_matrix(t)) return;
 
-    if (current_tty->line_cursor_drawn)
+    if (t->line_cursor_drawn)
     {
-        kconsole_line_cursor_hide();
+        kconsole_line_cursor_hide_to(t);
     }
 
     void sync_input_grid_down(void)
     {
-        if (current_tty->line_ready == false)
+        if (t->line_ready == false)
         {
-            current_tty->input_start_y++;
-            if (current_tty->input_start_y >= current_tty->console_rows)
-                current_tty->input_start_y = current_tty->console_rows - 1;
+            t->input_start_y++;
+            if (t->input_start_y >= t->console_rows)
+                t->input_start_y = t->console_rows - 1;
         }
     }
 
     if (cp == '\b')
     {
         //Курсор логически стоит в последней колонке (перенос отложен).
-        if (current_tty->pending_wrap)
+        if (t->pending_wrap)
         {
-            current_tty->pending_wrap = false;
-            uint32_t pcell_x = current_tty->cursor_x / current_tty->cell_w;
-            uint32_t pcell_y = current_tty->cursor_y / current_tty->cell_h;
-            if (pcell_y < current_tty->console_rows && pcell_x < current_tty->console_cols)
-                current_tty->matrix[pcell_y][pcell_x].codepoint = ' ';
-            if (fb && fb->clear_tile) fb->clear_tile(current_tty->cursor_x, current_tty->cursor_y, console_bgcolor);
-            else if (fb && fb->draw_codepoint) fb->draw_codepoint(current_tty->cursor_x, current_tty->cursor_y, current_tty->cursor_code, console_bgcolor);
+            t->pending_wrap = false;
+            uint32_t pcell_x = t->cursor_x / t->cell_w;
+            uint32_t pcell_y = t->cursor_y / t->cell_h;
+            if (pcell_y < t->console_rows && pcell_x < t->console_cols)
+                t->matrix[pcell_y][pcell_x].codepoint = ' ';
+            if (!console_delegated)
+            {
+                if (fb && fb->clear_tile) fb->clear_tile(t->cursor_x, t->cursor_y, t->bgcolor);
+                else if (fb && fb->draw_codepoint) fb->draw_codepoint(t->cursor_x, t->cursor_y, t->cursor_code, t->bgcolor);
+            }
             return;
         }
-        uint32_t current_row = current_tty->cursor_y / current_tty->cell_h;
-        if (current_row > current_tty->input_start_y)
+        uint32_t current_row = t->cursor_y / t->cell_h;
+        if (current_row > t->input_start_y)
         {
-            if (current_tty->cursor_x >= current_tty->cell_w) current_tty->cursor_x -= current_tty->cell_w;
+            if (t->cursor_x >= t->cell_w) t->cursor_x -= t->cell_w;
             else
             {
-                current_tty->cursor_y -= current_tty->cell_h;
-                current_tty->cursor_x = (current_tty->console_cols - 1) * current_tty->cell_w;
+                t->cursor_y -= t->cell_h;
+                t->cursor_x = (t->console_cols - 1) * t->cell_w;
             }
-            uint32_t cell_x = current_tty->cursor_x / current_tty->cell_w;
-            uint32_t cell_y = current_tty->cursor_y / current_tty->cell_h;
-            if (cell_y < current_tty->console_rows && cell_x < current_tty->console_cols)
-                current_tty->matrix[cell_y][cell_x].codepoint = ' ';
-            if (fb && fb->clear_tile) fb->clear_tile(current_tty->cursor_x, current_tty->cursor_y, console_bgcolor);
-            else if (fb && fb->draw_codepoint) fb->draw_codepoint(current_tty->cursor_x, current_tty->cursor_y, current_tty->cursor_code, console_bgcolor);
-        }
-        else if (current_row == current_tty->input_start_y)
-        {
-            if (current_tty->cursor_x > current_tty->input_start_x)
+            uint32_t cell_x = t->cursor_x / t->cell_w;
+            uint32_t cell_y = t->cursor_y / t->cell_h;
+            if (cell_y < t->console_rows && cell_x < t->console_cols)
+                t->matrix[cell_y][cell_x].codepoint = ' ';
+            if (!console_delegated)
             {
-                current_tty->cursor_x -= current_tty->cell_w;
-                uint32_t cell_x = current_tty->cursor_x / current_tty->cell_w;
-                uint32_t cell_y = current_tty->cursor_y / current_tty->cell_h;
-                if (cell_y < current_tty->console_rows && cell_x < current_tty->console_cols)
-                    current_tty->matrix[cell_y][cell_x].codepoint = ' ';
-                if (fb && fb->clear_tile) fb->clear_tile(current_tty->cursor_x, current_tty->cursor_y, console_bgcolor);
-                else if (fb && fb->draw_codepoint) fb->draw_codepoint(current_tty->cursor_x, current_tty->cursor_y, ' ', console_bgcolor);
+                if (fb && fb->clear_tile) fb->clear_tile(t->cursor_x, t->cursor_y, t->bgcolor);
+                else if (fb && fb->draw_codepoint) fb->draw_codepoint(t->cursor_x, t->cursor_y, t->cursor_code, t->bgcolor);
+            }
+        }
+        else if (current_row == t->input_start_y)
+        {
+            if (t->cursor_x > t->input_start_x)
+            {
+                t->cursor_x -= t->cell_w;
+                uint32_t cell_x = t->cursor_x / t->cell_w;
+                uint32_t cell_y = t->cursor_y / t->cell_h;
+                if (cell_y < t->console_rows && cell_x < t->console_cols)
+                    t->matrix[cell_y][cell_x].codepoint = ' ';
+                if (!console_delegated)
+                {
+                    if (fb && fb->clear_tile) fb->clear_tile(t->cursor_x, t->cursor_y, t->bgcolor);
+                    else if (fb && fb->draw_codepoint) fb->draw_codepoint(t->cursor_x, t->cursor_y, ' ', t->bgcolor);
+                }
             }
         }
         return;
     }
 
-    if (current_tty->cursor_x >= (current_tty->console_cols * current_tty->cell_w))
+    if (t->cursor_x >= (t->console_cols * t->cell_w))
     {
-        current_tty->cursor_x = 0;
-        current_tty->cursor_y += current_tty->cell_h;
-        if (current_tty->cursor_y >= (current_tty->console_rows * current_tty->cell_h)) kconsole_scroll_up();
+        t->cursor_x = 0;
+        t->cursor_y += t->cell_h;
+        if (t->cursor_y >= (t->console_rows * t->cell_h)) kconsole_scroll_up_to(t);
         else sync_input_grid_down();
     }
 
     if (cp == '\n')
     {
-        current_tty->pending_wrap = false;   //отложенный перенос поглощается реальным
-        current_tty->cursor_x = 0;
-        current_tty->cursor_y += current_tty->cell_h;
-        if (current_tty->cursor_y >= (current_tty->console_rows * current_tty->cell_h)) kconsole_scroll_up();
+        t->pending_wrap = false;   //отложенный перенос поглощается реальным
+        t->cursor_x = 0;
+        t->cursor_y += t->cell_h;
+        if (t->cursor_y >= (t->console_rows * t->cell_h)) kconsole_scroll_up_to(t);
         else sync_input_grid_down();
         return;
     }
 
     if (cp == '\r')
     {
-        current_tty->pending_wrap = false;
-        current_tty->cursor_x = 0;
+        t->pending_wrap = false;
+        t->cursor_x = 0;
         return;
     }
 
     if (cp == '\t')
     {
-        current_tty->pending_wrap = false;
-        current_tty->cursor_x += 4 * current_tty->cell_w;
-        if (current_tty->cursor_x >= (current_tty->console_cols * current_tty->cell_w))
+        t->pending_wrap = false;
+        t->cursor_x += 4 * t->cell_w;
+        if (t->cursor_x >= (t->console_cols * t->cell_w))
         {
-            current_tty->cursor_x = 0;
-            current_tty->cursor_y += current_tty->cell_h;
-            if (current_tty->cursor_y >= (current_tty->console_rows * current_tty->cell_h)) kconsole_scroll_up();
+            t->cursor_x = 0;
+            t->cursor_y += t->cell_h;
+            if (t->cursor_y >= (t->console_rows * t->cell_h)) kconsole_scroll_up_to(t);
             else sync_input_grid_down();
         }
         return;
     }
 
-    //Реализация отложенного переноса: Если предыдущий символ попал в последнюю колонку,
-    //курсор всё ещё стоит на ней;
+    //Реализация отложенного переноса:
+    //Если предыдущий символ попал в последнюю колонку, курсор всё ещё стоит на ней;
     //Реальный перенос делаем только сейчас, когда действительно печатаем следующий символ
-    if (current_tty->pending_wrap)
+    if (t->pending_wrap)
     {
-        current_tty->pending_wrap = false;
-        current_tty->cursor_x = 0;
-        current_tty->cursor_y += current_tty->cell_h;
-        if (current_tty->cursor_y >= (current_tty->console_rows * current_tty->cell_h)) kconsole_scroll_up();
+        t->pending_wrap = false;
+        t->cursor_x = 0;
+        t->cursor_y += t->cell_h;
+        if (t->cursor_y >= (t->console_rows * t->cell_h)) kconsole_scroll_up_to(t);
         else sync_input_grid_down();
     }
 
-    uint32_t cell_x = current_tty->cursor_x / current_tty->cell_w;
-    uint32_t cell_y = current_tty->cursor_y / current_tty->cell_h;
-    uint32_t cell_bg = console_bg_active ? console_bgcolor : 0xFFFFFFFF;
+    uint32_t cell_x = t->cursor_x / t->cell_w;
+    uint32_t cell_y = t->cursor_y / t->cell_h;
+    uint32_t cell_bg = t->bg_active ? t->bgcolor : 0xFFFFFFFF;
 
-    if (cell_y < current_tty->console_rows && cell_x < current_tty->console_cols)
+    if (cell_y < t->console_rows && cell_x < t->console_cols)
     {
-        current_tty->matrix[cell_y][cell_x].codepoint = cp;
-        current_tty->matrix[cell_y][cell_x].color = color;
-        current_tty->matrix[cell_y][cell_x].bg = cell_bg;
-    }
-
-    //Заливка фона до глифа
-    if (cell_bg != 0xFFFFFFFF && fb && fb->fill_rect)
-    {
-        fb->fill_rect(current_tty->cursor_x, current_tty->cursor_y,
-                      current_tty->cell_w, current_tty->cell_h, cell_bg);
-    }
-    else if (fb && fb->clear_tile)
-    {
-        //Глиф печатается без заливки и ложится поверх старых пикселей ячейки.
-        fb->clear_tile(current_tty->cursor_x, current_tty->cursor_y, console_bgcolor);
+        t->matrix[cell_y][cell_x].codepoint = cp;
+        t->matrix[cell_y][cell_x].color = color;
+        t->matrix[cell_y][cell_x].bg = cell_bg;
     }
 
-    if (fb && fb->draw_codepoint)
+    //Рисование (в делегированном режиме экран обновляет оконный менеджер Ring 3)
+    if (!console_delegated)
     {
-        fb->draw_codepoint(current_tty->cursor_x, current_tty->cursor_y, cp, color);
+        //Заливка фона до глифа
+        if (cell_bg != 0xFFFFFFFF && fb && fb->fill_rect)
+        {
+            fb->fill_rect(t->cursor_x, t->cursor_y,
+                          t->cell_w, t->cell_h, cell_bg);
+        }
+        else if (fb && fb->clear_tile)
+        {
+            //Глиф печатается без заливки и ложится поверх старых пикселей ячейки.
+            fb->clear_tile(t->cursor_x, t->cursor_y, t->bgcolor);
+        }
+
+        if (fb && fb->draw_codepoint)
+        {
+            fb->draw_codepoint(t->cursor_x, t->cursor_y, cp, color);
+        }
     }
-    current_tty->cursor_x += current_tty->cell_w;
-    if (current_tty->cursor_x >= (current_tty->console_cols * current_tty->cell_w))
+    t->cursor_x += t->cell_w;
+    if (t->cursor_x >= (t->console_cols * t->cell_w))
     {
         //VT100/xterm: Курсор остается в последней колонке,
         //перенос откладывается до печати следующего символа.
-        current_tty->cursor_x -= current_tty->cell_w;
-        current_tty->pending_wrap = true;
+        t->cursor_x -= t->cell_w;
+        t->pending_wrap = true;
     }
+}
+
+//Ядро пишет в текущий (отображаемый) терминал - kprintf и системные сообщения
+void kernel_stdout_write_codepoint(uint32_t cp, uint32_t color)
+{
+    kernel_stdout_write_codepoint_to(current_tty, cp, color);
 }
 
 
 
 
-void kernel_stdout_write_char(char c, uint32_t color)
+void kernel_stdout_write_char_to(tty_t *t, char c, uint32_t color)
 {
-    if (!fb || !current_tty) return;
+    if (!fb || !t) return;
     uint8_t b = (uint8_t)c;
 
-    //ANSI state machine — байтовый, как и раньше
-    if (ansi_state == ANSI_STATE_NORMAL)
+    //ANSI state machine — байтовый, как и раньше (состояние - в tty)
+    if (t->ansi_state == ANSI_STATE_NORMAL)
     {
         if (b == 0x1B)
         {
-            utf8_need = 0;
-            ansi_state = ANSI_STATE_ESC;
+            t->utf8_need = 0;
+            t->ansi_state = ANSI_STATE_ESC;
             return;
         }
     }
-    else if (ansi_state == ANSI_STATE_ESC)
+    else if (t->ansi_state == ANSI_STATE_ESC)
     {
         if (b == '[')
         {
-            ansi_state = ANSI_STATE_CSI;
-            ansi_buf_idx = 0;
+            t->ansi_state = ANSI_STATE_CSI;
+            t->ansi_buf_idx = 0;
             return;
         }
         else
         {
-            ansi_state = ANSI_STATE_NORMAL;
+            t->ansi_state = ANSI_STATE_NORMAL;
         }
     }
-    else if (ansi_state == ANSI_STATE_CSI)
+    else if (t->ansi_state == ANSI_STATE_CSI)
     {
         if ((b >= '0' && b <= '9') || b == ';')
         {
-            if (ansi_buf_idx < ANSI_BUF_SIZE - 1) ansi_buffer[ansi_buf_idx++] = b;
+            if (t->ansi_buf_idx < ANSI_BUF_SIZE - 1) t->ansi_buf[t->ansi_buf_idx++] = b;
             return;
         }
         if ((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z'))
         {
-            parse_and_execute_ansi(b);
-            ansi_state = ANSI_STATE_NORMAL;
+            parse_and_execute_ansi(t, b);
+            t->ansi_state = ANSI_STATE_NORMAL;
             return;
         }
-        ansi_state = ANSI_STATE_NORMAL;
+        t->ansi_state = ANSI_STATE_NORMAL;
         return;
     }
 
-    //UTF-8 декодирование
-    uint32_t cp = utf8_feed_byte(b);
+    //UTF-8 декодирование (состояние - в tty)
+    uint32_t cp = utf8_feed_byte(t, b);
     if (cp == 0) return;  //Ещё не собрано
 
-    kernel_stdout_write_codepoint(cp, color);
+    kernel_stdout_write_codepoint_to(t, cp, color);
+}
+
+//Вывод в текущий (отображаемый) терминал: kprintf и внутренние сообщения ядра
+void kernel_stdout_write_char(char c, uint32_t color)
+{
+    kernel_stdout_write_char_to(current_tty, c, color);
 }
 
 
@@ -761,8 +925,8 @@ void kernel_stdout_write_char(char c, uint32_t color)
 void kconsole_clear_current_line(void)
 {
     if (!fb || !current_tty) return;
-    uint32_t bg_color = console_bgcolor;
-    //if (fb->get_bg){ bg_color = fb->get_bg(); }
+    if (!current_tty->matrix && !tty_ensure_matrix(current_tty)) return;
+    uint32_t bg_color = current_tty->bgcolor;
 
     uint32_t current_row = current_tty->cursor_y / current_tty->cell_h;
     for (uint32_t c = 0; c < current_tty->console_cols; c++)
@@ -771,76 +935,99 @@ void kconsole_clear_current_line(void)
         {
             current_tty->matrix[current_row][c].codepoint = ' ';
         }
-        //fb->draw_char(c * 8, current_tty->cursor_y, 0xDB, bg_color);
+        if (console_delegated) continue;   //Рисование - на оконном менеджере
         if (fb && fb->clear_tile)
         {
-            fb->clear_tile(c * current_tty->cell_w, current_tty->cursor_y, console_bgcolor);
+            fb->clear_tile(c * current_tty->cell_w, current_tty->cursor_y, bg_color);
         }
         else
         {
-            //fb->draw_char(c * current_tty->cell_w, current_tty->cursor_y, current_tty->cursor_code, console_bgcolor);
-            fb->draw_codepoint(c * current_tty->cell_w, current_tty->cursor_y, current_tty->cursor_code, console_bgcolor);
+            fb->draw_codepoint(c * current_tty->cell_w, current_tty->cursor_y, current_tty->cursor_code, bg_color);
         }
     }
 }
 
 
-void kconsole_scroll_up(void)
+void kconsole_scroll_up_to(tty_t *t)
 {
-    if (!current_tty) return;
+    if (!t) return;
+    if (!t->matrix && !tty_ensure_matrix(t)) return;
 
-    for (uint32_t r = 0; r < current_tty->console_rows - 1; r++)
+    for (uint32_t r = 0; r < t->console_rows - 1; r++)
     {
-        for (uint32_t c = 0; c < current_tty->console_cols; c++)
+        for (uint32_t c = 0; c < t->console_cols; c++)
         {
-            current_tty->matrix[r][c] = current_tty->matrix[r + 1][c];
+            t->matrix[r][c] = t->matrix[r + 1][c];
         }
     }
-    for (uint32_t c = 0; c < current_tty->console_cols; c++)
+    for (uint32_t c = 0; c < t->console_cols; c++)
     {
-        current_tty->matrix[current_tty->console_rows - 1][c].codepoint = ' ';
-        current_tty->matrix[current_tty->console_rows - 1][c].color = console_fgcolor;
-        current_tty->matrix[current_tty->console_rows - 1][c].bg = 0xFFFFFFFF;
+        t->matrix[t->console_rows - 1][c].codepoint = ' ';
+        t->matrix[t->console_rows - 1][c].color = t->fgcolor;
+        t->matrix[t->console_rows - 1][c].bg = 0xFFFFFFFF;
     }
 
-    bool has_wp = (fb && fb->has_wallpaper && fb->has_wallpaper());
-    if (fb && fb->scroll_up && !has_wp)
+    if (console_delegated)
     {
-        fb->scroll_up(0, current_tty->console_rows * current_tty->cell_h, current_tty->cell_h);
+        //Делегированный режим: Пиксельный скролл экрана выполняет оконный менеджер
+        //(или перерисовывает окно по изменению матрицы)
     }
     else
     {
-        kconsole_redraw_screen();
+        bool has_wp = (fb && fb->has_wallpaper && fb->has_wallpaper());
+        if (fb && fb->scroll_up && !has_wp)
+        {
+            fb->scroll_up(0, t->console_rows * t->cell_h, t->cell_h);
+        }
+        else
+        {
+            kconsole_redraw_screen();
+        }
     }
-    if (current_tty->input_start_y > 0)
+    if (t->input_start_y > 0)
     {
-        current_tty->input_start_y--;
+        t->input_start_y--;
     }
 
-    if (current_tty->line_edit_active && current_tty->line_anchor_y > 0)
+    if (t->line_edit_active && t->line_anchor_y > 0)
     {
-        current_tty->line_anchor_y--;
+        t->line_anchor_y--;
     }
 
-    if (current_tty->line_cursor_drawn && current_tty->line_cursor_cell_y > 0)
+    if (t->line_cursor_drawn && t->line_cursor_cell_y > 0)
     {
-        current_tty->line_cursor_cell_y--;
+        t->line_cursor_cell_y--;
     }
 
-    if (current_tty->kernel_line_active)
+    if (t->kernel_line_active)
     {
-        if (current_tty->kernel_cursor_row > 0) current_tty->kernel_cursor_row--;
-        if (current_tty->kernel_end_row   > 0) current_tty->kernel_end_row--;
+        if (t->kernel_cursor_row > 0) t->kernel_cursor_row--;
+        if (t->kernel_end_row   > 0) t->kernel_end_row--;
     }
 
-    current_tty->cursor_y = (current_tty->console_rows - 1) * current_tty->cell_h;
-    current_tty->pending_wrap = false;   //после скролла перенос уже состоялся
+    t->cursor_y = (t->console_rows - 1) * t->cell_h;
+    t->pending_wrap = false;   //после скролла перенос уже состоялся
+}
+
+void kconsole_scroll_up(void)
+{
+    kconsole_scroll_up_to(current_tty);
 }
 
 
 void kconsole_redraw_screen(void)
 {
     if (!fb || !fb->clear || !fb->draw_codepoint || !current_tty) return;
+    if (!current_tty->matrix) return;
+    //Делегированный режим:
+    //Экран принадлежит оконному менеджеру Ring 3, ядро ничего не рисует.
+    //Состояние курсора сбрасываем по-прежнему
+    if (console_delegated)
+    {
+        current_tty->line_cursor_drawn = false;
+        return;
+    }
+
     fb->clear(console_bgcolor);
 
     for (uint32_t r = 0; r < current_tty->console_rows; r++)
@@ -870,56 +1057,67 @@ void kconsole_redraw_screen(void)
 
 uint32_t kconsole_get_char_at(uint32_t col, uint32_t row)
 {
-    if (!current_tty || col >= current_tty->console_cols || row >= current_tty->console_rows) return 0;
+    if (!current_tty || !current_tty->matrix ||
+        col >= current_tty->console_cols || row >= current_tty->console_rows) return 0;
     return current_tty->matrix[row][col].codepoint;
 }
 
 
-void kconsole_clear_screen(void)
+void kconsole_clear_screen_to(tty_t *t)
 {
-    if (!fb || !current_tty) return;
+    if (!fb || !t) return;
+    if (!t->matrix && !tty_ensure_matrix(t)) return;
     load_screen_can_paint = false;
 
-    uint32_t cell_bg = console_bg_active ? console_bgcolor : 0xFFFFFFFF;
-    for (uint32_t r = 0; r < current_tty->console_rows; r++)
+    uint32_t cell_bg = t->bg_active ? t->bgcolor : 0xFFFFFFFF;
+    for (uint32_t r = 0; r < t->console_rows; r++)
     {
-        for (uint32_t c = 0; c < current_tty->console_cols; c++)
+        for (uint32_t c = 0; c < t->console_cols; c++)
         {
-            current_tty->matrix[r][c].codepoint = ' ';
-            current_tty->matrix[r][c].color     = console_fgcolor;
-            current_tty->matrix[r][c].bg        = cell_bg;
+            t->matrix[r][c].codepoint = ' ';
+            t->matrix[r][c].color     = t->fgcolor;
+            t->matrix[r][c].bg        = cell_bg;
         }
     }
-    current_tty->cursor_x = 0;
-    current_tty->cursor_y = 0;
-    current_tty->input_start_x = 0;
-    current_tty->input_start_y = 0;
-    current_tty->line_cursor_pos = 0;
-    current_tty->pending_wrap = false;
+    t->cursor_x = 0;
+    t->cursor_y = 0;
+    t->input_start_x = 0;
+    t->input_start_y = 0;
+    t->line_cursor_pos = 0;
+    t->pending_wrap = false;
 
-    if (console_bg_active && fb->fill_rect)
+    if (!console_delegated)
     {
-        //Заливаем по фактическим размерам текущего режима графического слоя:
-        //bootinfo описывает только загрузочный режим и после смены
-        //разрешения на ходу (SYS_GRAPH_INFO, GRAPH_INFO_SET_MODE) устаревает
-        uint32_t w = boot_info ? boot_info->width : 0;
-        uint32_t h = boot_info ? boot_info->height : 0;
-        gr_mode_info_t m;
-        if (gr_get_current_mode(&m) == GR_OK)
+        if (t->bg_active && fb->fill_rect)
         {
-            w = m.xres;
-            h = m.yres;
+            //Заливаем по фактическим размерам текущего режима графического слоя:
+            //bootinfo описывает только загрузочный режим и после смены
+            //разрешения на ходу (SYS_GRAPH_INFO, GRAPH_INFO_SET_MODE) устаревает
+            uint32_t w = boot_info ? boot_info->width : 0;
+            uint32_t h = boot_info ? boot_info->height : 0;
+            gr_mode_info_t m;
+            if (gr_get_current_mode(&m) == GR_OK)
+            {
+                w = m.xres;
+                h = m.yres;
+            }
+            fb->fill_rect(0, 0, w, h, t->bgcolor);
         }
-        fb->fill_rect(0, 0, w, h, console_bgcolor);
-    }
-    else
-    {
-        fb->clear(console_bgcolor);
+        else
+        {
+            fb->clear(t->bgcolor);
+        }
     }
 
-    current_tty->cursor_visible = true;
-    current_tty->last_blink_tick = tick_count;
+    t->cursor_visible = true;
+    t->last_blink_tick = tick_count;
     load_screen_can_paint = true;
+}
+
+//Ядро чистит текущий (отображаемый) терминал
+void kconsole_clear_screen(void)
+{
+    kconsole_clear_screen_to(current_tty);
 }
 
 
@@ -1023,7 +1221,7 @@ void kconsole_init(void)
         tty_terminals[t].cursor_x = 0;
         tty_terminals[t].cursor_y = 0;
         tty_terminals[t].foreground_pid = 0;
-        //Сессия терминала: до входа через login пользователя нет
+        //Сессия терминала: До входа через login пользователя нет
         tty_terminals[t].session_uid = UID_NOBODY;
         tty_terminals[t].session_gid = UID_NOBODY;
         tty_terminals[t].session_su  = 0;
@@ -1053,20 +1251,33 @@ void kconsole_init(void)
         tty_terminals[t].cell_w = 8;
         tty_terminals[t].cell_h = LINE_HEIGHT;
 
-        for (uint32_t r = 0; r < CONSOLE_ROWS; r++)
-        {
-            for (uint32_t c = 0; c < CONSOLE_COLS; c++)
-            {
-                tty_terminals[t].matrix[r][c].codepoint = ' ';
-                tty_terminals[t].matrix[r][c].color = console_fgcolor;
-                tty_terminals[t].matrix[r][c].bg = 0xFFFFFFFF;
-            }
-        }
+        //=== Оконный фундамент: пер-tty состояние ===
+        //Дефолтная палитра из boot.cfg - стартовое SGR-состояние каждого tty
+        tty_terminals[t].fgcolor = console_fgcolor;
+        tty_terminals[t].bgcolor = console_bgcolor;
+        tty_terminals[t].bg_active = false;
+        tty_terminals[t].ansi_state = ANSI_STATE_NORMAL;
+        for (int i = 0; i < ANSI_BUF_SIZE; i++) tty_terminals[t].ansi_buf[i] = 0;
+        tty_terminals[t].ansi_buf_idx = 0;
+        tty_terminals[t].utf8_acc = 0;
+        tty_terminals[t].utf8_min = 0;
+        tty_terminals[t].utf8_need = 0;
+        //Пер-tty очередь клавиатуры - пустая
+        tty_terminals[t].kbd_head = 0;
+        tty_terminals[t].kbd_tail = 0;
+        //Матрица ленивая: Выделяем только слоту 0 (системная консоль).
+        //Слоты окон выделятся при первом выводе в них
+        tty_terminals[t].matrix = nullptr;
+        tty_terminals[t].matrix_alloc = false;
+
         for (int i = 0; i < LINE_BUFFER_SIZE; i++)
         {
             tty_terminals[t].line_buffer[i] = 0;
         }
     }
+
+    //Системная консоль существует всегда - матрица нужна сразу
+    tty_ensure_matrix(&tty_terminals[0]);
     current_tty = &tty_terminals[0];
 }
 
@@ -1153,14 +1364,21 @@ void kconsole_reconfigure(cfg_file_t *cfg)
         //Прописываем новые цвета низкоуровневому видеоадаптеру
         fb->set_bg(console_bgcolor);
         fb->set_fg(console_fgcolor);
-        //Накатываем новые цвета текстовых символов на матрицы всех виртуальных консолей TTY
+        //Новые дефолты - стартовым SGR-цветам всех tty (приложения еще не
+        //запущены, переопределений SGR нет)
         for (int t = 0; t < TTY_TERMINALS_COUNT; t++)
         {
-            for (uint32_t r = 0; r < tty_terminals[t].console_rows; r++)
+            tty_terminals[t].fgcolor = console_fgcolor;
+            tty_terminals[t].bgcolor = console_bgcolor;
+        }
+        //Накатываем новые цвета текстовых символов на матрицу системной консоли
+        if (tty_terminals[0].matrix)
+        {
+            for (uint32_t r = 0; r < tty_terminals[0].console_rows; r++)
             {
-                for (uint32_t c = 0; c < tty_terminals[t].console_cols; c++)
+                for (uint32_t c = 0; c < tty_terminals[0].console_cols; c++)
                 {
-                    tty_terminals[t].matrix[r][c].color = console_fgcolor;
+                    tty_terminals[0].matrix[r][c].color = console_fgcolor;
                 }
             }
         }
@@ -1194,8 +1412,7 @@ void kconsole_mode_changed(void)
 
     for (int t = 0; t < TTY_TERMINALS_COUNT; t++)
     {
-        //размер ячейки берется из шрифта активной локали,
-        //проставленный при инициализации/переконфигурации
+        //размер ячейки берется из шрифта активной локали, проставленный при инициализации/переконфигурации
         uint32_t cw = (tty_terminals[t].cell_w != 0) ? tty_terminals[t].cell_w : 8;
         uint32_t ch = (tty_terminals[t].cell_h != 0) ? tty_terminals[t].cell_h : LINE_HEIGHT;
         uint32_t cols = w / cw;
@@ -1219,7 +1436,9 @@ void kconsole_mode_changed(void)
         tty_terminals[t].kernel_line_active = false;
     }
 
-    //com_puts("[KCON] clearing screen\n");
+    //Делегированный режим: экран перерисовывает оконный менеджер, ядро молча
+    //пересчитывает геометрию
+    if (console_delegated) return;
     kconsole_clear_screen();
     //com_puts("[KCON] mode change done\n");
 }

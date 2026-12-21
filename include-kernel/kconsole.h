@@ -30,9 +30,17 @@
 
 #define LINE_BUFFER_SIZE 1024
 
-#define TTY_TERMINALS_COUNT 1
+//Слотов tty в системе. Заголовки tty_t - статический массив, матрицы ячеек
+//выделяются лениво (kernel heap) при первом использовании слота
+//Слот 0 - системная консоль (kprintf, login, дискетный режим).
+//Слоты 1..N-1 - терминалы окон для оконного менеджера Ring 3.
+#define TTY_TERMINALS_COUNT 6
 #define MAX_CURSOR_TICK_COUNT 40
 #define DEFAULT_CURSOR_CODEPOINT  0x2588   //U+2588 FULL BLOCK
+
+//Размер пер-tty очереди событий клавиатуры (упакованные события
+//scancode | type<<8, формат ринга драйвера клавиатуры)
+#define TTY_KBD_BUF_SIZE 128
 
 extern uint32_t text_cursor_x;
 extern uint32_t text_cursor_y;
@@ -92,8 +100,8 @@ typedef struct tty
 
     //Редактор строки Ring-3 (Сехмет и другие raw-шеллы).
     //В отличие от input_start_x/y эти поля не трогаются выводом текста:
-    //их задает сам редактор через SYS_TTY_LINE_EDIT, ядро только
-    //использует их для мигания курсора (kconsole_update_cursor)
+    //Их задает сам редактор через SYS_TTY_LINE_EDIT, ядро только использует их для мигания курсора
+    //(kconsole_update_cursor)
     volatile bool line_edit_active;             //Курсор строки управляется из Ring-3
     uint32_t line_anchor_x;                     //Привязка: колонка начала строки (в ячейках)
     uint32_t line_anchor_y;                     //Привязка: экранная строка начала строки ввода
@@ -120,9 +128,9 @@ typedef struct tty
     uint32_t cursor_x;
     uint32_t cursor_y;
 
-    //Deferred wrap (семантика VT100/xterm): Печать в последней колонке не
-    //переносит курсор немедленно — перенос откладывается до печати следующего
-    //символа.
+    //Deferred wrap (семантика VT100/xterm):
+    //Печать в последней колонке не переносит курсор немедленно -
+    //перенос откладывается до печати следующего символа
     bool pending_wrap;
 
     //Ширина/высота консоли в знакоместах
@@ -133,9 +141,6 @@ typedef struct tty
     uint32_t cell_w;
     uint32_t cell_h;
 
-    //Локальная матрица экрана для возможности переключения окон (виртуальных консолей)
-    console_cell_t matrix[CONSOLE_ROWS][CONSOLE_COLS];
-
     //Раскладка консоли
     uint8_t active_layout;
 
@@ -144,18 +149,84 @@ typedef struct tty
 
     uint32_t cooked_reader_pid;
 
-    //Сессия терминала (Unix DAC): Креды юзера, выполнившего вход через login.
-    //UID_NOBODY (0xFFFF, см. task.h) = вход еще не выполнен. Заполняется
-    //SYS_LOGIN; по непустой сессии kernel_init_thread продолжает загрузку
+    //Сессия терминала (Unix DAC):
+    //Креды юзера, выполнившего вход через login.
+    //UID_NOBODY (0xFFFF, см. task.h) = вход еще не выполнен.
+    //Заполняется SYS_LOGIN, по непустой сессии kernel_init_thread продолжает загрузку
     uint32_t session_uid;
     uint32_t session_gid;
     uint32_t session_su;
+
+    //=== Оконный фундамент ===
+
+    //Пер-tty очередь событий клавиатуры.
+    //Заполняется перекачкой из единого ринга драйвера клавиатуры (kconsole_kbd_pump) в tty,
+    //находящийся в фокусе ввода (kbd_focus_tty).
+    //Читатели (cooked/raw SYS_READ, SYS_KBD_HIT) потребляют только свой tty
+    uint32_t kbd_buf[TTY_KBD_BUF_SIZE];
+    volatile uint32_t kbd_head;
+    volatile uint32_t kbd_tail;
+
+    //Пер-tty состояние тракта вывода
+    uint32_t fgcolor;                  //Текущий цвет текста (SGR 30..37/38;2)
+    uint32_t bgcolor;                  //Текущий цвет фона (SGR 40..47/48;2)
+    bool     bg_active;                //true - ячейки заливаются bgcolor
+    ansi_state_t ansi_state;           //Состояние ANSI-автомата
+    char     ansi_buf[ANSI_BUF_SIZE];  //Накопитель параметров CSI
+    uint32_t ansi_buf_idx;
+    uint32_t utf8_acc;                 //Незавершенная UTF-8 последовательность
+    uint32_t utf8_min;
+    int      utf8_need;
+
+    //Матрица ячеек.
+    //Выделяется лениво в kernel heap при первом использовании слота (tty_ensure_matrix),
+    //освобождается при закрытии терминала.
+    //Типизированный указатель сохраняет синтаксис matrix[r][c]
+    console_cell_t (*matrix)[CONSOLE_COLS];
+    bool matrix_alloc;
 } tty_t;
 
 
 // Глобальные переменные подсистемы TTY
 extern tty_t tty_terminals[TTY_TERMINALS_COUNT];
 extern tty_t *current_tty;
+
+//Индекс tty (в tty_terminals), в который перекачиваются события клавиатуры.
+//Меняет только оконный менеджер (этап SYS_WM_IOCTL), пока всегда 0
+extern uint32_t kbd_focus_tty;
+
+//Делегированный режим:
+//Экран рисует оконный менеджер Ring 3.
+//В этом режиме ядро ведет только матрицы и состояние терминалов:
+//все обращения к fb-> (глифы, заливки, скролл, курсор) гейтятся.
+//Пока никто не зарегистрировался, флаг false - поведение как раньше
+void kconsole_set_delegated(bool on);
+bool kconsole_is_delegated(void);
+
+//Перекачка событий клавиатуры:
+//Ринг драйвера -> очередь tty фокуса.
+//Вызывается перед любым чтением ввода, перекачивать может любая задача,
+//события всегда попадают в tty фокуса, а не в tty читателя
+void kconsole_kbd_pump(void);
+//Взять событие из очереди указанного tty (false - очередь пуста)
+bool kconsole_kbd_pop(tty_t *t, uint32_t *packed);
+//Есть ли в очереди tty событие нажатия (type=1, как старый KBHIT)
+bool kconsole_kbd_has_press(tty_t *t);
+
+//Выделить матрицу слоту tty, если еще не выделена (ленивое выделение).
+//false - не хватило памяти
+bool tty_ensure_matrix(tty_t *t);
+
+//Вывод в конкретный терминал (Ring-3 приложения пишут в свой tty, ядро -
+//в current_tty через варианты без суффикса)
+void kernel_stdout_write_char_to(tty_t *t, char c, uint32_t color);
+void kernel_stdout_write_codepoint_to(tty_t *t, uint32_t cp, uint32_t color);
+void kconsole_clear_screen_to(tty_t *t);
+void kconsole_scroll_up_to(tty_t *t);
+void kconsole_line_cursor_show_to(tty_t *t);
+void kconsole_line_cursor_hide_to(tty_t *t);
+void kconsole_line_cursor_draw_at_to(tty_t *t, uint32_t cell_x, uint32_t cell_y, bool draw_glyph);
+void kconsole_line_cursor_cell_to(tty_t *t, uint32_t *cell_x, uint32_t *cell_y);
 
 //Состояние сессии терминала:
 //true, если на терминале id выполнен вход (SYS_LOGIN проставил session_uid != UID_NOBODY).
@@ -194,7 +265,7 @@ void kconsole_reconfigure(cfg_file_t *cfg);
 //Вызывается после успешной смены видеорежима на ходу (SYS_GRAPH_INFO, op GRAPH_INFO_SET_MODE)
 void kconsole_mode_changed(void);
 
-void kconsole_reset_utf8_state(void);
+void kconsole_reset_utf8_state(tty_t *t);
 
 void kernel_clipboard_set(const uint8_t *src, uint32_t size);
 uint32_t kernel_clipboard_get(uint8_t *dst, uint32_t max_size);

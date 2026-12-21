@@ -322,6 +322,59 @@ static void task_init_creds(task_t *task, task_t *parent)
     }
 }
 
+//Родственные связи порождаемой задачи: ppid, имя образа, управляющий терминал.
+//Родитель - пользовательский процесс: ppid = его pid, tty наследуется (вся
+//иерархия процессов окна работает в одном терминале).
+//Родитель - ядро/драйвер (TASK_DRIVER): ppid = 0, tty 0 (системная консоль).
+//Имя: первый токен cmdline, иначе basename пути; обрезается до 15 символов
+static void task_init_family(task_t *task, const char *cmdline, const char *path)
+{
+    if (current_task && current_task->pid != 0 && current_task->type != TASK_DRIVER)
+    {
+        task->ppid = current_task->pid;
+        task->tty_id = current_task->tty_id;
+    }
+    else
+    {
+        task->ppid = 0;
+        task->tty_id = 0;
+    }
+
+    const char *src = NULL;
+    char tok[64];
+    if (cmdline && cmdline[0] != '\0')
+    {
+        int i = 0;
+        while (cmdline[i] != '\0' && cmdline[i] != ' ' && cmdline[i] != '\t' && i < 63)
+        {
+            tok[i] = cmdline[i];
+            i++;
+        }
+        tok[i] = '\0';
+        src = tok;
+    }
+    else if (path && path[0] != '\0')
+    {
+        src = path;
+    }
+
+    if (src)
+    {
+        const char *base = src;
+        for (const char *p = src; *p != '\0'; p++)
+        {
+            if (*p == '/') base = p + 1;
+        }
+        int j = 0;
+        while (base[j] != '\0' && j < 15)
+        {
+            task->name[j] = base[j];
+            j++;
+        }
+        task->name[j] = '\0';
+    }
+}
+
 task_t* create_task(uint32_t entry)
 {
     //kernel_schedule_lock = 1;
@@ -354,6 +407,7 @@ task_t* create_task(uint32_t entry)
     task->heap_next = 0x50000000;//0x40001000;
     task->tty_flags = TTY_DEFAULT;   //по умолчанию - ASCII
     task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
+    task_init_family(task, NULL, NULL);  //ppid/name/tty_id (create_task без cmdline)
 
     //task->heap_next = virt_addr + pages * PAGE_SIZE;
     uint32_t pd_phys;
@@ -666,6 +720,7 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
     task->heap_next = 0x50000000;//0x40001000;
     task->tty_flags = TTY_DEFAULT;   // по умолчанию - ASCII
     task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
+    task_init_family(task, cmdline, NULL); //ppid/name/tty_id
     //task->heap_next = virt_addr + pages * PAGE_SIZE;
 
     uint32_t pd_phys;
@@ -846,6 +901,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
     task->heap_next = 0x50000000;
     task->tty_flags = TTY_DEFAULT;   //по умолчанию - ASCII
     task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
+    task_init_family(task, cmdline, path); //ppid/name/tty_id
 
     uint32_t pd_phys;
     task->page_dir = vmm_create_address_space(&pd_phys);
