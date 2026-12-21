@@ -40,6 +40,18 @@ static uint32_t part_le32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+//Локальный вывод в COM1 (0x3F8) для диагностики скана разделов:
+//com_puts ядра драйверу не линкуется, а к моменту скана UART уже инициализирован ядром
+//(use_drivers пишет в COM с самого старта) = остается ждать THR empty и писать байт
+static void blk_com_puts(const char *s)
+{
+    while (*s)
+    {
+        while (!(inb(0x3F8 + 5) & 0x20)) { }
+        outb(0x3F8, (uint8_t)*s++);
+    }
+}
+
 //Устройство начинается с "fd" — дискета (fd0/fd1) или USB-дискета (fduN);
 //определение ниже, в блоке реестра
 static bool block_dev_is_floppy(const block_dev_entry_t *e);
@@ -390,7 +402,7 @@ int block_enum_devices(int index, block_info_t *out)
 {
     floppy_ensure_init();
     if (index < 0) return FS_NOT_FOUND;
-    //Компактное перечисление: index — это порядковый номер СРЕДИ используемых
+    //Компактное перечисление: index — это порядковый номер среди используемых
     //слотов (дырки от unregister_device пропускаются)
     int seen = 0;
     for (int i = 0; i < devices_count; i++)
@@ -440,7 +452,9 @@ static int block_get_partition(uint32_t disk_id, uint32_t part_num, uint32_t *ou
 
 //Регистрация раздела как дочернего блочного устройства.
 //Имя: "sda" -> "sda1"/"sda5"; имена с цифрой на конце ("usb0") -> "usb0p1".
-//Логические диски нумеруются с 5 (DOS-традиция, как в Linux)
+//Логические диски нумеруются с 5 (DOS-традиция, как в Linux).
+//Границы: Отбраковывается только раздел, чей старт за объявленной ёмкостью диска;
+//Хвост за ёмкостью tolerated (несовпадение геометрии носителя) - см. ниже
 static int block_register_partition(uint32_t disk_id, uint32_t num,
                                     uint64_t start_lba, uint32_t count)
 {
@@ -448,8 +462,6 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
     if (num < 1 || num > 31) return FS_IO_ERROR;
     if (devices_count >= MAX_BLOCK_DEVICES) return FS_TOO_MANY;
     if (count == 0) return FS_IO_ERROR;
-    //Границы раздела не должны выходить за диск
-    if (start_lba + count > devices_ptr[disk_id].sector_count) return FS_IO_ERROR;
 
     //Имя "sda"+num / "usb0p"+num
     const char *pn = devices_ptr[disk_id].name;
@@ -466,7 +478,26 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
     if (nl < 14) name[nl++] = (char)('0' + num % 10);
     name[nl] = '\0';
 
-    //Повторный скан: раздел с таким именем уже зарегистрирован — пропустить
+    //Границы раздела:
+    //Старт обязан лежать на диске, иначе это мусор в таблице - раздел пропускаем
+    //(в COM, чтобы отказ не был немым)
+    if (start_lba >= devices_ptr[disk_id].sector_count)
+    {
+        blk_com_puts("[BLK] partition ");
+        blk_com_puts(name);
+        blk_com_puts(" skipped: start beyond drive capacity\n");
+        return FS_IO_ERROR;
+    }
+    if (start_lba + count > devices_ptr[disk_id].sector_count)
+    {
+        //Хвост раздела за объявленной диску ёмкостью - регистрируем и его:
+        //так бывает при несовпадении геометрии носителя и таблицы разделов.
+        blk_com_puts("[BLK] ");
+        blk_com_puts(name);
+        blk_com_puts(" end beyond reported capacity, registering anyway\n");
+    }
+
+    //Повторный скан: Раздел с таким именем уже зарегистрирован — пропустить
     for (int i = 0; i < devices_count; i++)
     {
         if (devices_ptr[i].used && strcmp(devices_ptr[i].name, name) == 0) return FS_OK;
@@ -500,7 +531,7 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
 //Скан MBR:
 //Первичные разделы + цепочка EBR (логические диски в extended).
 //Диск без таблицы разделов (сигнатура 55AA отсутствует) — не ошибка:
-//корневая ФС обычно лежит на "голом" диске со смещением, её находит ext2-скан.
+//корневая ФС обычно лежит на голом диске со смещением, её находит ext2-скан.
 //Дискеты не сканируются: у FAT12-загрузочного сектора та же сигнатура 55AA,
 //а байты 446+ — код загрузчика, парсить их как записи разделов нельзя
 int block_scan_partitions(uint32_t disk_id)

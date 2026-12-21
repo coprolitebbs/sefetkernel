@@ -229,7 +229,7 @@ void systemcall_wm_ioctl(struct regs *r)
         wm_hotkey_count   = 0;
         //Делегированный режим:
         //Экран отныне рисует WM.
-        //Все слоты помечаем грязными - WM заберет матрицы при первом проходе
+        //Все слоты помечаем изменёнными - WM заберет матрицы при первом проходе
         for (int i = 0; i < TTY_TERMINALS_COUNT; i++)
         {
             tty_mark_dirty_all(&tty_terminals[i]);

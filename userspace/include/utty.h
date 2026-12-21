@@ -15,7 +15,8 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//utty.h — библиотека оконного менеджера (Ring 3): обертки SYS_WM_IOCTL.
+//utty.h — библиотека оконного менеджера (Ring 3):
+//Обертки SYS_WM_IOCTL.
 //ABI (оп-коды WM_OP_*, структуры wm_*) — в wm_ioctl_op.h.
 //Все операции, кроме utty_register(), разрешены только зарегистрированному WM
 
@@ -52,8 +53,8 @@ int utty_tty_blit(uint32_t tty_id, uint32_t row, uint32_t col,
                   uint32_t rows, uint32_t cols,
                   uint32_t x, uint32_t y, uint32_t fill_color);
 
-//Состояние терминала (геометрия, курсор, поколение и bbox грязи).
-//reset_bbox != 0 — сбросить bbox после чтения. 0 = успех
+//Состояние терминала (геометрия, курсор, поколение и прямоугольник изменений).
+//reset_bbox != 0 — сбросить прямоугольник изменений после чтения. 0 = успех
 int utty_tty_query(uint32_t tty_id, uint32_t reset_bbox, wm_tty_info_t *out);
 
 //Копия ячеек матрицы наружу (для собственной растеризации WM).

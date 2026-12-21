@@ -155,6 +155,7 @@
 		</Unit>
 		<Unit filename="f12ld.asm" />
 		<Unit filename="filesystem/floppies/config/boot/boot.cfg" />
+		<Unit filename="filesystem/floppies/config/sekhmet/config.cfg" />
 		<Unit filename="filesystem/root/config/boot/amount.cfg" />
 		<Unit filename="filesystem/root/config/boot/boot.cfg" />
 		<Unit filename="filesystem/root/config/boot/groups.cfg" />

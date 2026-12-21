@@ -18,19 +18,18 @@
 //wm.c — оконный менеджер SefetOS с тайлинг на манер tmux для маломощных ПК
 //
 //"Ядро - механизм, WM - политика и композитинг":
-//Ядро ведет слоты tty (матрицы, грязь, фокус клавиатуры).
+//Ядро ведет слоты tty (матрицы, области изменений, фокус клавиатуры).
 //WM сам решает, как раскладывать окна, рисует рамки и статус-бар своими примитивами
 //(SYS_GR_PRIM/SYS_DRAW_STRING), а содержимое терминалов переносит на экран
 //через WM_OP_TTY_BLIT (растеризация матрицы силами ядра по координатам WM).
-//Фон - wallpaper (как у Сехмета на tty 0: SYS_FILL_SCREEN возвращает обои).
-//
+
 //Хоткеи (глобальные, через таблицу ядра, работают всегда - клавиатура
 //из ринга tty WM):
-//  F2 - новое окно (shell из конфига)   F3 - закрыть окно с процессами
+//  F2 - новое окно (shell из конфига)
+//  F3 - закрыть окно с процессами
 //  F5 - следующий focused
 //
-//Реестр окон, z-порядок (в тайлинге - порядок стека), раскладка - здесь,
-//в памяти WM. Замена этого файла на перекрывающиеся окна не требует правок ядра.
+//Реестр окон, z-порядок (в тайлинге - порядок стека), раскладка в памяти WM.
 
 #include "../../include/ustd.h"
 #include "../../include/umemory.h"
@@ -42,13 +41,13 @@
 #include "../../include/syscall.h"
 #include "../../include/fileattrs.h"
 
-//Строковые функции из lib.c (линкуется как u_lib_elf; прототипов в ustd.h нет)
+//Строковые функции из lib.c
 #include <stddef.h>
 void *memset(void *s, int c, size_t n);
 int strcmp(const char *a, const char *b);
 char *strcpy(char *dest, const char *src);
 
-//=== Конфигурация внешнего вида (дефолты; переопределяется config.cfg) ===
+//=== Конфигурация внешнего вида (дефолты, переопределяется config.cfg) ===
 
 #define WM_CFG_PATH        "/config/wm/config.cfg"
 #define WM_DEFAULT_SHELL   "/bin/sekhmet.elf"
@@ -69,7 +68,7 @@ typedef struct
     uint32_t tty_id;
     uint32_t pid;
     char     name[16];
-    uint32_t last_gen;         //последнее виденное поколение грязи матрицы
+    uint32_t last_gen;         //последнее виденное поколение изменений матрицы
     //Прямоугольник окна (пересчитывается recompute_layout)
     uint32_t x, y, w, h;
     uint32_t view_cols, view_rows;   //размер вьюпорта в ячейках
@@ -334,7 +333,13 @@ static void close_window(int idx)
 
 static void wm_load_wallpaper(const char *file, const char *flag)
 {
-    if (file[0] == '\0') return;
+    //Печать до регистрации идет в системную консоль tty 0 и видна на экране:
+    //все отказы здесь - немые черные обои, поэтому каждый путь сопровождаем сообщением
+    if (file[0] == '\0')
+    {
+        printf("wm: wallpaper not set in config, background stays solid\n");
+        return;
+    }
     if (u_getttyid() != 0) return;   //обои ставит только хозяин tty 0
 
     uint32_t mode = 0;
@@ -343,16 +348,24 @@ static void wm_load_wallpaper(const char *file, const char *flag)
 
     uint32_t pitch = 0, bpp = 0, w = 0, h = 0;
     get_fb_info(&pitch, &bpp, &w, &h);
-    if (w == 0 || h == 0 || bpp == 0) return;
+    if (w == 0 || h == 0 || bpp == 0)
+    {
+        printf("wm: no framebuffer info, wallpaper skipped\n");
+        return;
+    }
 
     img_loading_struct_t loading;
     memset(&loading, 0, sizeof(loading));
     uint8_t *buf = load_image_to_buffer(file, w, h, bpp, pitch, mode, &loading);
-    if (!buf) return;
+    if (!buf)
+    {
+        printf("wm: cannot load wallpaper %s\n", file);
+        return;
+    }
     set_wallpaper(buf, h * pitch);
     free(buf);
-    //Снапшот в ядре установлен: SYS_FILL_SCREEN теперь возвращает обои,
-    //и при смерти WM консольный режим tty 0 продолжит на тех же обоях
+    //Снапшот в ядре установлен:
+    //SYS_FILL_SCREEN возвращает обои, и при смерти WM консольный режим tty 0 продолжит на тех же обоях
 }
 
 //=== Конфиг ===
@@ -496,8 +509,8 @@ int main(int argc, char **argv)
             }
         }
 
-        //3) dirty matrix: Изменилось поколение - забираем bbox со сбросом
-        //   и переносим регион в прямоугольник окна
+        //3) Матрица изменений: изменилось поколение - забираем прямоугольник
+        //   изменений со сбросом и переносим регион в прямоугольник окна
         for (int i = 0; i < WM_MAX_WINDOWS; i++)
         {
             if (!wins[i].used) continue;
@@ -509,14 +522,14 @@ int main(int argc, char **argv)
 
             if (info.bbox_rows == 0 || info.bbox_cols == 0) continue;
 
-            //bbox в координатах матрицы - клип во вьюпорт окна
+            //Прямоугольник изменений в координатах матрицы - клип во вьюпорт окна
             uint32_t r0 = info.bbox_row;
             uint32_t c0 = info.bbox_col;
             uint32_t r1 = info.bbox_row + info.bbox_rows;   //не включено
             uint32_t c1 = info.bbox_col + info.bbox_cols;
             if (r1 > w->view_rows) r1 = w->view_rows;
             if (c1 > w->view_cols) c1 = w->view_cols;
-            if (r1 <= r0 || c1 <= c0) continue;   //грязь за пределами вьюпорта
+            if (r1 <= r0 || c1 <= c0) continue;   //изменения за пределами вьюпорта
 
             uint32_t cw = info.cell_w ? info.cell_w : 8;
             uint32_t ch = info.cell_h ? info.cell_h : 8;

@@ -490,7 +490,7 @@ create_fat_image() {
     mmd -i "$IMG" ::/CONFIG/DRIVERS
 
     mcopy -i "$IMG" filesystem/floppies/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
-    mcopy -i "$IMG" filesystem/root/config/sekhmet/config.cfg ::/CONFIG/SEKHMET/CONFIG.CFG
+    mcopy -i "$IMG" filesystem/floppies/config/sekhmet/config.cfg ::/CONFIG/SEKHMET/CONFIG.CFG
     mcopy -i "$IMG" filesystem/root/config/sekhmet/sekhmet.hlp ::/CONFIG/SEKHMET/SEKHMET.HLP
     mcopy -i "$IMG" filesystem/root/config/locales/en.cfg ::/CONFIG/LOCALES/EN.CFG
     mcopy -i "$IMG" filesystem/root/config/locales/ru.cfg ::/CONFIG/LOCALES/RU.CFG
@@ -863,6 +863,16 @@ dd if=bin/hddld.bin of="$HDD_IMG" bs=512 seek=1 conv=notrunc
 mkmbr "$HDD_IMG" $ROOT_PART_START $ROOT_PART_SECTORS $EXT_START_LBA $HOME_REL_START $HOME_PART_SECTORS
 dd if=tmp_ext2.img of="$HDD_IMG" bs=512 seek=$EXT2_START_LBA conv=notrunc
 dd if=tmp_home.img of="$HDD_IMG" bs=512 seek=$HOME_START_LBA conv=notrunc
+
+# ---- Паддинг образа до целого цилиндра (16 головок x 63 сектора = 1008) ----
+
+HDD_BYTES=$(stat -f%z "$HDD_IMG" 2>/dev/null || stat -c%s "$HDD_IMG")
+HDD_SECTORS=$(( (HDD_BYTES + 511) / 512 ))
+HDD_PAD=$(( (1008 - HDD_SECTORS % 1008) % 1008 ))
+if [ "$HDD_PAD" -ne 0 ]; then
+    dd if=/dev/zero of="$HDD_IMG" bs=512 seek="$HDD_SECTORS" count="$HDD_PAD" conv=notrunc 2>/dev/null
+    echo -e "${GREEN}HDD образ дополнен до целого цилиндра: +${HDD_PAD} секторов (${HDD_SECTORS} -> $(( HDD_SECTORS + HDD_PAD )))${NC}"
+fi
 
 cp output/hdd_ext2.img output/usbimage.img
 cp output/fat12_1440.img output/fat12_1440_usb.img
