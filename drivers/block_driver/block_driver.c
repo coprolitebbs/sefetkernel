@@ -41,7 +41,7 @@ static uint32_t part_le32(const uint8_t *p)
 }
 
 //Локальный вывод в COM1 (0x3F8) для диагностики скана разделов
-/*
+
 static void blk_com_puts(const char *s)
 {
     while (*s)
@@ -61,7 +61,7 @@ static void blk_com_puthex32(uint32_t v)
         outb(0x3F8, (uint8_t)c);
     }
 }
-*/
+
 
 //Устройство начинается с "fd" — дискета (fd0/fd1) или USB-дискета (fduN);
 //определение ниже, в блоке реестра
@@ -511,7 +511,7 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
     name[nl] = '\0';
 
     //Границы раздела
-    /*
+
     if (start_lba >= devices_ptr[disk_id].sector_count)
     {
         blk_com_puts("[BLK] ");
@@ -526,7 +526,7 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
         blk_com_puts(name);
         blk_com_puts(" end beyond reported capacity, registering anyway\n");
     }
-    */
+
     //Повторный скан: Раздел с таким именем уже зарегистрирован — пропустить
     for (int i = 0; i < devices_count; i++)
     {
@@ -607,20 +607,20 @@ int block_scan_partitions(uint32_t disk_id)
         //Обрыв цепочки
         if (d->read_fn(d->priv, ebr_lba, 1, sec) != FS_OK)
         {
-            //blk_com_puts("[BLK] scan ");
-            //blk_com_puts(d->name);
-            //blk_com_puts(": EBR read error at LBA ");
-            //blk_com_puthex32((uint32_t)ebr_lba);
-            //blk_com_puts(" - logical partitions lost\n");
+            blk_com_puts("[BLK] scan ");
+            blk_com_puts(d->name);
+            blk_com_puts(": EBR read error at LBA ");
+            blk_com_puthex32((uint32_t)ebr_lba);
+            blk_com_puts(" - logical partitions lost\n");
             break;
         }
         if (sec[510] != 0x55 || sec[511] != 0xAA)
         {
-            //blk_com_puts("[BLK] scan ");
-            //blk_com_puts(d->name);
-            //blk_com_puts(": EBR signature missing at LBA ");
-            //blk_com_puthex32((uint32_t)ebr_lba);
-            //blk_com_puts(" - logical partitions lost\n");
+            blk_com_puts("[BLK] scan ");
+            blk_com_puts(d->name);
+            blk_com_puts(": EBR signature missing at LBA ");
+            blk_com_puthex32((uint32_t)ebr_lba);
+            blk_com_puts(" - logical partitions lost\n");
             break;
         }
 

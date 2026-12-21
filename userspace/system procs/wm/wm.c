@@ -47,6 +47,17 @@ void *memset(void *s, int c, size_t n);
 int strcmp(const char *a, const char *b);
 char *strcpy(char *dest, const char *src);
 
+img_loading_struct_t loading;
+
+uint32_t loading_pos = 0;
+float loading_delim_f = 0.f;
+
+uint32_t loading_screen_start_pos = 0;
+uint32_t loading_screen_end_pos = 0;
+uint32_t loading_screen_pos = 0;
+uint32_t loading_screen_y = 0;
+uint32_t loading_screen_delim = 0;
+
 //=== Конфигурация внешнего вида (дефолты, переопределяется config.cfg) ===
 
 #define WM_CFG_PATH        "/config/wm/config.cfg"
@@ -333,28 +344,59 @@ static void close_window(int idx)
 
 //Загрузчик изображений требует структуру коллбэков прогресса.
 //WM не рисует прогресс загрузки обоев (экран еще консольный), поэтому
-//передаем заглушки. НО НЕ memset(&loading, 0, ...): все три поля - указатели
-//функций, и декодер PNG/TGA вызывает их напрямую. Нулевой коллбэк -
+//передаем заглушки. Но не memset(&loading, 0, ...): ё
+//все три поля - указатели функций, и декодер PNG/TGA вызывает их напрямую. Нулевой коллбэк -
 //вызов по нулевому адресу и мгновенная смерть WM на первом же шаге загрузки
 static void wm_wp_start(uint32_t min_val, uint32_t max_val)
 {
-    (void)min_val;
-    (void)max_val;
+    //(void)min_val;
+    //(void)max_val;
+    if((max_val - min_val) == 0)
+    {
+        max_val = 1;
+        min_val = 0;
+    }
+    loading_delim_f = 1.f /  (max_val - min_val);
+    loading_pos = min_val;
+
+    uint32_t cols,rows,cell_w,cell_h;
+    u_get_console_geometry(&cols,&rows,&cell_w,&cell_h);
+    printf("\n\n");
+    u_get_console_pos(&loading_screen_start_pos,&loading_screen_y);
+    //printf("\n");
+    loading_screen_start_pos = 1;
+    loading_screen_end_pos = cols - 2;
+    loading_screen_pos = 1;
+    printf("\033[%d;%dH[\033[%d;%dH]",loading_screen_y,loading_screen_start_pos,loading_screen_y,loading_screen_end_pos+1);
+    loading_screen_start_pos+=2;
+    loading_screen_delim = loading_screen_end_pos - loading_screen_start_pos - 2;
 }
 
 static void wm_wp_step(uint32_t current_point)
 {
-    (void)current_point;
+    //(void)current_point;
+    uint32_t old_lp = loading_pos;
+    loading_pos = current_point;
+
+    uint32_t ocpr = (uint32_t)((loading_screen_delim * (loading_delim_f * old_lp))) + loading_screen_start_pos + 1;
+    uint32_t cpr = (uint32_t)((loading_screen_delim * (loading_delim_f * current_point))) + loading_screen_start_pos + 1;
+    for(uint32_t i = ocpr; i <= cpr; i++)
+    {
+        //printf("\033[%d;%dH%c",loading_screen_y,i,((i % 2) == 0) ? ((i % 3) == 0) ? 0x05 : 0x04 : 0x20);
+        printf("\033[%d;%dH%c",loading_screen_y,i,((i % 2) == 0) ?  0xB0 : 0xB1);
+    }
 }
 
 static void wm_wp_stop(void)
 {
+    printf("\n");
 }
 
 static void wm_load_wallpaper(const char *file, const char *flag)
 {
     //Печать до регистрации идет в системную консоль tty 0 и видна на экране:
     //все отказы здесь - немые черные обои, поэтому каждый путь сопровождаем сообщением
+
     if (file[0] == '\0')
     {
         printf("wm: wallpaper not set in config, background stays solid\n");
@@ -374,7 +416,7 @@ static void wm_load_wallpaper(const char *file, const char *flag)
         return;
     }
 
-    img_loading_struct_t loading;
+
     loading.start_loading_phase = wm_wp_start;
     loading.loading_page_step   = wm_wp_step;
     loading.stop_loading_phase  = wm_wp_stop;
@@ -384,8 +426,11 @@ static void wm_load_wallpaper(const char *file, const char *flag)
         printf("wm: cannot load wallpaper %s\n", file);
         return;
     }
-    set_wallpaper(buf, h * pitch);
+
+    int sw = set_wallpaper(buf, h * pitch);
     free(buf);
+    if (sw == 0) clear_screen();
+
     //Снапшот в ядре установлен:
     //SYS_FILL_SCREEN возвращает обои, и при смерти WM консольный режим tty 0 продолжит на тех же обоях
 }
