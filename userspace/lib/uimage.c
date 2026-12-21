@@ -84,7 +84,10 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
         for (int i = 0; i < hdr.id_length; i++) u_read(fd, &dummy, 1);
     }
 
-    if(loading_struct != nullptr) loading_struct->start_loading_phase(0,src_size_bytes);
+    //Коллбэки проверяем на каждой ступени: Структура передается вызывающим кодом,
+    //и нулевой указатель функции (не заполненная структура) - это вызов по адресу 0
+    if (loading_struct != nullptr && loading_struct->start_loading_phase != nullptr)
+        loading_struct->start_loading_phase(0,src_size_bytes);
     uint32_t bytes_read = 0;
     while (bytes_read < src_size_bytes)
     {
@@ -96,12 +99,14 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
             break;
         }
         bytes_read += r;
-        if(loading_struct != nullptr) loading_struct->loading_page_step(bytes_read);
+        if (loading_struct != nullptr && loading_struct->loading_page_step != nullptr)
+            loading_struct->loading_page_step(bytes_read);
         //yield();
         //printf("here\n");
     }
     close(fd);
-    if(loading_struct != nullptr) loading_struct->stop_loading_phase();
+    if (loading_struct != nullptr && loading_struct->stop_loading_phase != nullptr)
+        loading_struct->stop_loading_phase();
 
     if (bytes_read < src_size_bytes)
     {
@@ -710,7 +715,7 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
             break;   //type == 3 запрещён
         }
 
-        if (ls && outpos >= next_step)
+        if (ls && ls->loading_page_step && outpos >= next_step)
         {
             ls->loading_page_step(outpos);
             next_step = outpos + 32768;
@@ -720,7 +725,7 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
 
     *brp       = br;      //возвращаем состояние (позиция Adler32)
     *outpos_io = outpos;
-    if (ls && !err) ls->loading_page_step(outpos);
+    if (ls && ls->loading_page_step && !err) ls->loading_page_step(outpos);
     return err;
 }
 
@@ -1225,10 +1230,10 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
         return NULL;
     }
 
-    if (ls) ls->start_loading_phase(0, total_raw);
+    if (ls && ls->start_loading_phase) ls->start_loading_phase(0, total_raw);
     {
         int rc = ui_png_inflate_multi(zdata, idat_total, raw, total_raw, ls);
-        if (ls) ls->stop_loading_phase();
+        if (ls && ls->stop_loading_phase) ls->stop_loading_phase();
         if (rc != 0)
         {
             free(raw);
@@ -1502,16 +1507,22 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
     //Если res != 0 (ядро вернуло ошибку, файла нет на диске), выходим
     if (res != 0)
     {
+        free(fdata);    //fdata выделен до stat - без free это утечка
+        close(fd);
         return 0;    //NULL (false — тип _Bool, в указатель не конвертируется)
     }
     //Проверяем поле attributes согласно флагам из ustd.h
     //Если это папка (FS_ATTR_DIRECTORY), то для fileexists это false
     if ((st.attributes & FS_ATTR_DIRECTORY) == FS_ATTR_DIRECTORY)
     {
+        free(fdata);
+        close(fd);
         return 0;
     }
 
-    loading_struct->start_loading_phase(0,st.size);
+    //Коллбэки прогресса
+    if (loading_struct && loading_struct->start_loading_phase)
+        loading_struct->start_loading_phase(0,st.size);
     for (;;)
     {
         if (len + 32768 > cap)
@@ -1532,7 +1543,8 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
         int r = u_read(fd, fdata + len, 32768);
         if (r <= 0) break;
         len += (uint32_t)r;
-        loading_struct->loading_page_step(len);
+        if (loading_struct && loading_struct->loading_page_step)
+            loading_struct->loading_page_step(len);
         if (len > UI_PNG_MAX_FILE)
         {
             free(fdata);
@@ -1541,7 +1553,8 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
         }
     }
     close(fd);
-    loading_struct->stop_loading_phase();
+    if (loading_struct && loading_struct->stop_loading_phase)
+        loading_struct->stop_loading_phase();
 
     if (len < 8)
     {
@@ -1692,7 +1705,7 @@ uint8_t* load_image_to_buffer(const char *path, uint32_t target_w, uint32_t targ
 
     if (!path) return NULL;
 
-    //расширение = последняя точка после последнего '/'
+    //Расширение = последняя точка после последнего '/'
     for (p = path; *p; p++)
     {
         if (*p == '/') ext = NULL;

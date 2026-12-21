@@ -19,7 +19,7 @@
 //
 //"Ядро - механизм, WM - политика и композитинг":
 //Ядро ведет слоты tty (матрицы, области изменений, фокус клавиатуры).
-//WM сам решает, как раскладывать окна, рисует рамки и статус-бар своими примитивами
+//WM решает, как раскладывать окна, рисует рамки и статус-бар своими примитивами
 //(SYS_GR_PRIM/SYS_DRAW_STRING), а содержимое терминалов переносит на экран
 //через WM_OP_TTY_BLIT (растеризация матрицы силами ядра по координатам WM).
 
@@ -61,7 +61,7 @@ static uint32_t cfg_color_bar_fg    = 0x00FFFFFF;  //текст статус-б�
 //=== Состояние WM ===
 
 //Окно = открытый слот tty + процесс в нем + место в раскладке.
-//Раскладка тайлинга: вертикальный стек используемых окон над статус-баром
+//Раскладка тайлинга: Вертикальный стек используемых окон над статус-баром
 typedef struct
 {
     int      used;
@@ -331,6 +331,26 @@ static void close_window(int idx)
 
 //=== Wallpaper: WM - хозяин tty 0, фон ставит он (см. правило обоев) ===
 
+//Загрузчик изображений требует структуру коллбэков прогресса.
+//WM не рисует прогресс загрузки обоев (экран еще консольный), поэтому
+//передаем заглушки. НО НЕ memset(&loading, 0, ...): все три поля - указатели
+//функций, и декодер PNG/TGA вызывает их напрямую. Нулевой коллбэк -
+//вызов по нулевому адресу и мгновенная смерть WM на первом же шаге загрузки
+static void wm_wp_start(uint32_t min_val, uint32_t max_val)
+{
+    (void)min_val;
+    (void)max_val;
+}
+
+static void wm_wp_step(uint32_t current_point)
+{
+    (void)current_point;
+}
+
+static void wm_wp_stop(void)
+{
+}
+
 static void wm_load_wallpaper(const char *file, const char *flag)
 {
     //Печать до регистрации идет в системную консоль tty 0 и видна на экране:
@@ -355,7 +375,9 @@ static void wm_load_wallpaper(const char *file, const char *flag)
     }
 
     img_loading_struct_t loading;
-    memset(&loading, 0, sizeof(loading));
+    loading.start_loading_phase = wm_wp_start;
+    loading.loading_page_step   = wm_wp_step;
+    loading.stop_loading_phase  = wm_wp_stop;
     uint8_t *buf = load_image_to_buffer(file, w, h, bpp, pitch, mode, &loading);
     if (!buf)
     {

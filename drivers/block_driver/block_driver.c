@@ -40,9 +40,8 @@ static uint32_t part_le32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-//Локальный вывод в COM1 (0x3F8) для диагностики скана разделов:
-//com_puts ядра драйверу не линкуется, а к моменту скана UART уже инициализирован ядром
-//(use_drivers пишет в COM с самого старта) = остается ждать THR empty и писать байт
+//Локальный вывод в COM1 (0x3F8) для диагностики скана разделов
+/*
 static void blk_com_puts(const char *s)
 {
     while (*s)
@@ -51,6 +50,18 @@ static void blk_com_puts(const char *s)
         outb(0x3F8, (uint8_t)*s++);
     }
 }
+
+static void blk_com_puthex32(uint32_t v)
+{
+    static const char hexdigits[] = "0123456789ABCDEF";
+    for (int i = 7; i >= 0; i--)
+    {
+        char c = hexdigits[(v >> (i * 4)) & 0x0F];
+        while (!(inb(0x3F8 + 5) & 0x20)) { }
+        outb(0x3F8, (uint8_t)c);
+    }
+}
+*/
 
 //Устройство начинается с "fd" — дискета (fd0/fd1) или USB-дискета (fduN);
 //определение ниже, в блоке реестра
@@ -142,13 +153,20 @@ int ata_identify(uint16_t base, uint8_t slave, uint16_t *out_identify)
         return FS_IO_ERROR; //no drive
     }
 
+    //BSY=0. Цикл-флаг вместо while(--timeout): при ответе ровно на последней
+    //итерации --timeout обнулял счетчик и успех засчитывался как таймаут
     uint32_t timeout = 500000;
-    while ((inb(base + 7) & 0x80) && --timeout);
-    if (timeout == 0)
+    for (;;)
     {
-        //api_ptr->debug1 = base; api_ptr->debug2 = slave;
-        //api_ptr->debug3 = 0x200;             //"BSY stuck"
-        return FS_IO_ERROR;
+        uint8_t st = inb(base + 7);
+        if (!(st & 0x80)) break;
+        if (timeout == 0)
+        {
+            //api_ptr->debug1 = base; api_ptr->debug2 = slave;
+            //api_ptr->debug3 = 0x200;             //"BSY stuck"
+            return FS_IO_ERROR;
+        }
+        timeout--;
     }
 
     //api_ptr->debug1 = 0;
@@ -168,19 +186,26 @@ int ata_identify(uint16_t base, uint8_t slave, uint16_t *out_identify)
         return FS_IO_ERROR;
     }
 
+    //DRQ=1 (данные IDENTIFY готовы). Тот же цикл-флаг, плюс ERR проверяем
+    //внутри цикла, а не после него
     timeout = 500000;
-    while (!(inb(base + 7) & 0x08) && --timeout);
-    if (timeout == 0)
+    for (;;)
     {
-        //api_ptr->debug1 = base; api_ptr->debug2 = slave;
-        //api_ptr->debug3 = 0x300;             // "DRQ timeout"
-        return FS_IO_ERROR;
-    }
-    if (inb(base + 7) & 0x01)
-    {
-        // api_ptr->debug1 = base; api_ptr->debug2 = slave;
-        //api_ptr->debug3 = 0x400;             // "ERR after DRQ"
-        return FS_IO_ERROR;
+        uint8_t st = inb(base + 7);
+        if (st & 0x08) break;
+        if (st & 0x01)
+        {
+            // api_ptr->debug1 = base; api_ptr->debug2 = slave;
+            //api_ptr->debug3 = 0x400;             // "ERR after DRQ"
+            return FS_IO_ERROR;
+        }
+        if (timeout == 0)
+        {
+            //api_ptr->debug1 = base; api_ptr->debug2 = slave;
+            //api_ptr->debug3 = 0x300;             // "DRQ timeout"
+            return FS_IO_ERROR;
+        }
+        timeout--;
     }
 
     for (int i = 0; i < 256; i++)
@@ -207,20 +232,21 @@ int ata_pio_read(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, voi
         outb(base + 5, (uint8_t)((lba + i) >> 16));
         outb(base + 7, 0x20);
 
+        //Ждем BSY=0 и DRQ=1. Цикл со счетчиком-флагом, а не while(timeout--):
+        //1) timeout-- при истощении уходит в 0xFFFFFFFF (uint) и проверка
+        //   "timeout == 0" не срабатывает - падение в чтение незапрошенных данных
+        //   (мусорный сектор вместо ошибки) на медленных эмуляторах (86box);
+        //2) ответ ровно на последней итерации засчитывался как таймаут,
+        //   хотя сектор уже готов - дальние LBA на 86box читались как IO_ERROR
         uint32_t timeout = 500000;
         uint8_t status = 0;
-        while (timeout--)
+        for (;;)
         {
             status = inb(base + 7);
-            if (!(status & 0x80) && (status & 0x08)) break;
-        }
-        if (timeout == 0)
-        {
-            return FS_IO_ERROR;
-        }
-        if (status & 0x01)
-        {
-            return FS_IO_ERROR;
+            if (!(status & 0x80) && (status & 0x08)) break;   //готов: BSY=0, DRQ=1
+            if (status & 0x01) return FS_IO_ERROR;            //ERR - ждать нечего
+            if (timeout == 0) return FS_IO_ERROR;             //бюджет кончился
+            timeout--;
         }
 
         __asm__ __volatile__("cld");
@@ -249,25 +275,31 @@ int ata_pio_write(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, co
         outb(base + 5, (uint8_t)((lba + i) >> 16));
         outb(base + 7, 0x30);
 
+        //Ожидания готовности - как в ata_pio_read:
+        //while(timeout--) на конце уходит в 0xFFFFFFFF
         uint32_t timeout = 500000;
         uint8_t status = 0;
-        while (timeout--)
+        for (;;)
         {
             status = inb(base + 7);
-            if (!(status & 0x80) && (status & 0x08)) break;
+            if (!(status & 0x80) && (status & 0x08)) break;   //готов: BSY=0, DRQ=1
+            if (status & 0x01) return FS_IO_ERROR;            //ERR - ждать нечего
+            if (timeout == 0) return FS_IO_ERROR;             //бюджет кончился
+            timeout--;
         }
-        if (timeout == 0 || (status & 0x01)) return FS_IO_ERROR;
 
         __asm__ __volatile__("cld");
         outsw(base, ptr + (i * 256), 256);
 
         timeout = 500000;
-        while (timeout--)
+        for (;;)
         {
             status = inb(base + 7);
-            if (!(status & 0x80)) break;
+            if (!(status & 0x80)) break;                      //BSY=0 - устройство приняло
+            if (status & 0x01) return FS_IO_ERROR;            //ERR - ждать нечего
+            if (timeout == 0) return FS_IO_ERROR;             //бюджет кончился
+            timeout--;
         }
-        if (timeout == 0 || (status & 0x01)) return FS_IO_ERROR;
     }
     return FS_OK;
 }
@@ -478,15 +510,13 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
     if (nl < 14) name[nl++] = (char)('0' + num % 10);
     name[nl] = '\0';
 
-    //Границы раздела:
-    //Старт обязан лежать на диске, иначе это мусор в таблице - раздел пропускаем
-    //(в COM, чтобы отказ не был немым)
+    //Границы раздела
+    /*
     if (start_lba >= devices_ptr[disk_id].sector_count)
     {
-        blk_com_puts("[BLK] partition ");
+        blk_com_puts("[BLK] ");
         blk_com_puts(name);
-        blk_com_puts(" skipped: start beyond drive capacity\n");
-        return FS_IO_ERROR;
+        blk_com_puts(" start beyond reported capacity, registering anyway\n");
     }
     if (start_lba + count > devices_ptr[disk_id].sector_count)
     {
@@ -496,7 +526,7 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
         blk_com_puts(name);
         blk_com_puts(" end beyond reported capacity, registering anyway\n");
     }
-
+    */
     //Повторный скан: Раздел с таким именем уже зарегистрирован — пропустить
     for (int i = 0; i < devices_count; i++)
     {
@@ -574,8 +604,25 @@ int block_scan_partitions(uint32_t disk_id)
     uint32_t logical = 5;
     for (int chain = 0; chain < 32 && logical <= 31; chain++)
     {
-        if (d->read_fn(d->priv, ebr_lba, 1, sec) != FS_OK) break;
-        if (sec[510] != 0x55 || sec[511] != 0xAA) break;
+        //Обрыв цепочки
+        if (d->read_fn(d->priv, ebr_lba, 1, sec) != FS_OK)
+        {
+            //blk_com_puts("[BLK] scan ");
+            //blk_com_puts(d->name);
+            //blk_com_puts(": EBR read error at LBA ");
+            //blk_com_puthex32((uint32_t)ebr_lba);
+            //blk_com_puts(" - logical partitions lost\n");
+            break;
+        }
+        if (sec[510] != 0x55 || sec[511] != 0xAA)
+        {
+            //blk_com_puts("[BLK] scan ");
+            //blk_com_puts(d->name);
+            //blk_com_puts(": EBR signature missing at LBA ");
+            //blk_com_puthex32((uint32_t)ebr_lba);
+            //blk_com_puts(" - logical partitions lost\n");
+            break;
+        }
 
         const uint8_t *e0 = sec + 446;
         const uint8_t *e1 = sec + 446 + 16;
