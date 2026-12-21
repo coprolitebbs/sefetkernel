@@ -141,6 +141,19 @@
 #define SYS_CHUSER                81
 #define SYS_GETSU                 82  //-> eax = флаг su текущей задачи (суперпользователь)
 
+//Зарезервировано под оконную подсистему:
+//83 = SYS_WM_IOCTL (op-протокол оконного менеджера, по образцу SYS_DRV_IOCTL)
+//84 = SYS_PROC (список процессов, kill, killtree)
+
+//SYS_GET_TTY_ID:
+//-> eax = номер управляющего терминала текущей задачи (индекс в tty_terminals).
+//0 = системная консоль (дискетный режим: login, kprintf, Сехмет на весь экран).
+//1..TTY_TERMINALS_COUNT-1 = терминалы окон оконного менеджера (наследуются при spawn).
+//Потребитель - Сехмет:
+//wallpaper ставит только хозяин tty 0 (на дискетке - сам Сехмет, в ext2-сборке - оконный менеджер),
+//инстансы Сехмет в окнах обои не трогают
+#define SYS_GET_TTY_ID            85
+
 //оп-коды SYS_GR_PRIM (ebx) и раскладка int32[6] (ecx -> params[]):
 #define GR_PRIM_FILL_RECT   1   //params: x, y, w, h, color(0x00RRGGBB)
 #define GR_PRIM_DRAW_LINE   2   //params: x0, y0, x1, y1, color(0x00RRGGBB)

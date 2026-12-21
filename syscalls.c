@@ -1800,6 +1800,23 @@ void systemcall_get_su(struct regs *r)
     r->eax = current_task ? current_task->su : 0;
 }
 
+//SYS_GET_TTY_ID (85): Номер управляющего терминала текущей задачи.
+//0 = системная консоль (дискетный режим),
+//1..TTY_TERMINALS_COUNT-1 = окна оконного менеджера.
+//Задача узнаёт по нему, живёт ли она в полноценном экране (tty 0) или в окне:
+//Сехмет ставит wallpaper только из tty 0, инстансы в окнах фон не трогают
+void systemcall_get_tty_id(struct regs *r)
+{
+    if (current_task && current_task->tty_id < TTY_TERMINALS_COUNT)
+    {
+        r->eax = current_task->tty_id;
+    }
+    else
+    {
+        r->eax = 0;
+    }
+}
+
 //=== Смена пользователя (команда chuser внутри shell) ===
 
 //Копирование строки из Ring 3 в ядро с проверкой маппинга каждой страницы:
@@ -2787,4 +2804,6 @@ void syscalls_table_init(void)
     //Смена пользователя текущей задачей (chuser в shell)
     syscalls_table[SYS_CHUSER].func = &systemcall_chuser;
     syscalls_table[SYS_GETSU].func  = &systemcall_get_su;
+    //Номер управляющего терминала текущей задачи (оконный фундамент)
+    syscalls_table[SYS_GET_TTY_ID].func = &systemcall_get_tty_id;
 }

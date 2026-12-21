@@ -653,6 +653,16 @@ uint32_t u_getsu(void)
     return ret;
 }
 
+//SYS_GET_TTY_ID: Номер управляющего терминала текущей задачи.
+//0 = системная консоль,
+//>0 = терминал окна оконного менеджера.
+uint32_t u_getttyid(void)
+{
+    uint32_t ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_GET_TTY_ID) : "memory");
+    return ret;
+}
+
 //SYS_CHUSER: Смена пользователя текущей задачи (команда chuser в shell).
 //Аутентификация в ядре (users.cfg + groups.cfg + SHA-256):
 //при успехе креды меняются у вызвавшей задачи и в сессии терминала,
