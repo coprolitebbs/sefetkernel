@@ -30,6 +30,7 @@
 #include "include-kernel/lib.h"
 #include "include-kernel/kernel_heap.h"
 #include "include-kernel/kload_screen.h"
+#include "include-kernel/wm_user.h"
 
 uint32_t console_bgcolor = 0x00000000;
 uint32_t console_fgcolor = 0x00FFFFFF;
@@ -150,6 +151,158 @@ bool tty_ensure_matrix(tty_t *t)
     return true;
 }
 
+//=== Грязь матрицы: bbox + поколение для композитинга оконным менеджером ===
+
+//Расширить bbox грязи одной ячейкой и увеличить поколение.
+//Координаты вне матрицы игнорируются (пишущие точки уже клампят сами)
+void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col)
+{
+    if (!t || row >= t->console_rows || col >= t->console_cols) return;
+    if (!t->dirty_any)
+    {
+        t->dirty_row0 = row;
+        t->dirty_col0 = col;
+        t->dirty_row1 = row;
+        t->dirty_col1 = col;
+        t->dirty_any  = true;
+    }
+    else
+    {
+        if (row < t->dirty_row0) t->dirty_row0 = row;
+        if (col < t->dirty_col0) t->dirty_col0 = col;
+        if (row > t->dirty_row1) t->dirty_row1 = row;
+        if (col > t->dirty_col1) t->dirty_col1 = col;
+    }
+    t->dirty_generation++;
+}
+
+//Вся матрица грязна (clear/scroll/открытие слота): одним поколением,
+//чтобы всплеск изменений не накручивал счетчик лишний раз
+void tty_mark_dirty_all(tty_t *t)
+{
+    if (!t) return;
+    t->dirty_row0 = 0;
+    t->dirty_col0 = 0;
+    t->dirty_row1 = (t->console_rows > 0) ? t->console_rows - 1 : 0;
+    t->dirty_col1 = (t->console_cols > 0) ? t->console_cols - 1 : 0;
+    t->dirty_any  = true;
+    t->dirty_generation++;
+}
+
+//=== Слоты терминалов окон ===
+
+//Открыть слот как терминал окна (WM_OP_TTY_OPEN):
+//матрица, тракты вывода, редакторы строк и ринг клавиатуры сбрасываются,
+//вся матрица помечается грязной - WM заберет содержимое и нарисует окно
+bool tty_wm_open_slot(uint32_t id)
+{
+    if (id == 0 || id >= TTY_TERMINALS_COUNT) return false;
+    tty_t *t = &tty_terminals[id];
+    if (t->wm_open) return false;
+    if (!tty_ensure_matrix(t)) return false;   //не хватило kernel heap
+
+    //Чистая матрица: пробелы в стартовой палитре терминала, прозрачный фон
+    for (uint32_t r = 0; r < CONSOLE_ROWS; r++)
+    {
+        for (uint32_t c = 0; c < CONSOLE_COLS; c++)
+        {
+            t->matrix[r][c].codepoint = ' ';
+            t->matrix[r][c].color = t->fgcolor;
+            t->matrix[r][c].bg = 0xFFFFFFFF;
+        }
+    }
+    t->cursor_x = 0;
+    t->cursor_y = 0;
+    t->pending_wrap = false;
+    t->input_start_x = 0;
+    t->input_start_y = 0;
+    t->line_cursor_pos = 0;
+    //Тракты вывода и редакторы строк
+    kconsole_reset_utf8_state(t);
+    t->fgcolor = console_fgcolor;
+    t->bgcolor = console_bgcolor;
+    t->bg_active = false;
+    t->line_edit_active = false;
+    t->line_anchor_x = 0;
+    t->line_anchor_y = 0;
+    t->line_cursor_off = 0;
+    t->line_cursor_drawn = false;
+    t->kernel_line_active = false;
+    t->kernel_cursor_row = 0;
+    t->kernel_cursor_col = 0;
+    t->kernel_end_row = 0;
+    t->kernel_end_col = 0;
+    t->copied_bytes = 0;
+    t->line_ready = false;
+    t->line_sent_bytes = 0;
+    t->line_buffer[0] = '\0';
+    t->cooked_reader_pid = 0;
+    t->foreground_pid = 0;
+    //Ринг клавиатуры - пустой
+    t->kbd_head = 0;
+    t->kbd_tail = 0;
+
+    t->wm_open = true;
+    tty_mark_dirty_all(t);
+    return true;
+}
+
+//Закрыть слот окна (WM_OP_TTY_CLOSE / развалка после смерти WM):
+//матрица освобождается, редакторы гаснут, фокус уходит в системную консоль.
+//Живые процессы на терминале должен убить вызывающий до закрытия
+void tty_wm_close_slot(uint32_t id)
+{
+    if (id == 0 || id >= TTY_TERMINALS_COUNT) return;
+    tty_t *t = &tty_terminals[id];
+    if (!t->wm_open && !t->matrix) return;
+
+    t->wm_open = false;
+    t->line_edit_active = false;
+    t->line_cursor_drawn = false;
+    t->kernel_line_active = false;
+    t->cooked_reader_pid = 0;
+    t->kbd_head = 0;
+    t->kbd_tail = 0;
+    if (t->matrix)
+    {
+        kfree(t->matrix);
+        t->matrix = nullptr;
+        t->matrix_alloc = false;
+    }
+    if (kbd_focus_tty == id) kbd_focus_tty = 0;
+}
+
+//Растеризация региона матрицы в пиксели экрана (WM_OP_TTY_BLIT):
+//Тот же путь, каким консольный режим рисует матрицу в kconsole_redraw_screen,
+//но в произвольное место экрана - раскладкой окна управляет WM.
+//Прозрачные ячейки (bg = 0xFFFFFFFF) заливаются fill_color окна
+void kconsole_blit_cells_to_fb(tty_t *t, uint32_t row, uint32_t col,
+                               uint32_t rows, uint32_t cols,
+                               uint32_t px, uint32_t py, uint32_t fill_color)
+{
+    if (!t || !t->matrix || !fb || !fb->fill_rect || !fb->draw_codepoint) return;
+    if (row >= t->console_rows || col >= t->console_cols) return;
+    if (rows > t->console_rows - row) rows = t->console_rows - row;
+    if (cols > t->console_cols - col) cols = t->console_cols - col;
+
+    for (uint32_t r = 0; r < rows; r++)
+    {
+        uint32_t y = py + r * t->cell_h;
+        for (uint32_t c = 0; c < cols; c++)
+        {
+            uint32_t x = px + c * t->cell_w;
+            uint32_t ch = t->matrix[row + r][col + c].codepoint;
+            uint32_t bg = t->matrix[row + r][col + c].bg;
+            if (bg == 0xFFFFFFFF) bg = fill_color;
+            fb->fill_rect(x, y, t->cell_w, t->cell_h, bg);
+            if (ch != ' ' && ch != 0)
+            {
+                fb->draw_codepoint(x, y, ch, t->matrix[row + r][col + c].color);
+            }
+        }
+    }
+}
+
 //=== Клавиатура: перекачка в tty фокуса и пер-tty очереди ===
 
 //Перекачка событий из единого ринга драйвера клавиатуры в очередь tty,
@@ -171,6 +324,9 @@ void kconsole_kbd_pump(void)
     while (guard-- > 0 && kbd_driver_api->has_chars())
     {
         uint32_t packed = kbd_driver_api->get_char_blocked();
+        //Глобальные хоткеи оконного менеджера: событие уходит в ринг tty самого WM,
+        //а не в tty фокуса (смысл комбинаций ядро не знает, только сравнивает)
+        if (wm_user_hotkey_route(packed)) continue;
         uint32_t efl;
         //cli-окно против вытеснения между записью и инкрементом головы:
         //Перекачку могут вести параллельно несколько задач
@@ -413,6 +569,7 @@ static void parse_and_execute_ansi(tty_t *t, char cmd)
             {
                 t->matrix[row][c].codepoint = ' ';
                 t->matrix[row][c].bg        = cell_bg;      // ←
+                tty_mark_dirty(t, row, c);
             }
             if (console_delegated) continue;   //рисование - на оконном менеджере
             if (t->bg_active && fb && fb->fill_rect)
@@ -715,7 +872,10 @@ void kernel_stdout_write_codepoint_to(tty_t *t, uint32_t cp, uint32_t color)
             uint32_t pcell_x = t->cursor_x / t->cell_w;
             uint32_t pcell_y = t->cursor_y / t->cell_h;
             if (pcell_y < t->console_rows && pcell_x < t->console_cols)
+            {
                 t->matrix[pcell_y][pcell_x].codepoint = ' ';
+                tty_mark_dirty(t, pcell_y, pcell_x);
+            }
             if (!console_delegated)
             {
                 if (fb && fb->clear_tile) fb->clear_tile(t->cursor_x, t->cursor_y, t->bgcolor);
@@ -735,7 +895,10 @@ void kernel_stdout_write_codepoint_to(tty_t *t, uint32_t cp, uint32_t color)
             uint32_t cell_x = t->cursor_x / t->cell_w;
             uint32_t cell_y = t->cursor_y / t->cell_h;
             if (cell_y < t->console_rows && cell_x < t->console_cols)
+            {
                 t->matrix[cell_y][cell_x].codepoint = ' ';
+                tty_mark_dirty(t, cell_y, cell_x);
+            }
             if (!console_delegated)
             {
                 if (fb && fb->clear_tile) fb->clear_tile(t->cursor_x, t->cursor_y, t->bgcolor);
@@ -750,7 +913,10 @@ void kernel_stdout_write_codepoint_to(tty_t *t, uint32_t cp, uint32_t color)
                 uint32_t cell_x = t->cursor_x / t->cell_w;
                 uint32_t cell_y = t->cursor_y / t->cell_h;
                 if (cell_y < t->console_rows && cell_x < t->console_cols)
+                {
                     t->matrix[cell_y][cell_x].codepoint = ' ';
+                    tty_mark_dirty(t, cell_y, cell_x);
+                }
                 if (!console_delegated)
                 {
                     if (fb && fb->clear_tile) fb->clear_tile(t->cursor_x, t->cursor_y, t->bgcolor);
@@ -821,6 +987,7 @@ void kernel_stdout_write_codepoint_to(tty_t *t, uint32_t cp, uint32_t color)
         t->matrix[cell_y][cell_x].codepoint = cp;
         t->matrix[cell_y][cell_x].color = color;
         t->matrix[cell_y][cell_x].bg = cell_bg;
+        tty_mark_dirty(t, cell_y, cell_x);
     }
 
     //Рисование (в делегированном режиме экран обновляет оконный менеджер Ring 3)
@@ -934,6 +1101,7 @@ void kconsole_clear_current_line(void)
         if (current_row < current_tty->console_rows)
         {
             current_tty->matrix[current_row][c].codepoint = ' ';
+            tty_mark_dirty(current_tty, current_row, c);
         }
         if (console_delegated) continue;   //Рисование - на оконном менеджере
         if (fb && fb->clear_tile)
@@ -966,6 +1134,9 @@ void kconsole_scroll_up_to(tty_t *t)
         t->matrix[t->console_rows - 1][c].color = t->fgcolor;
         t->matrix[t->console_rows - 1][c].bg = 0xFFFFFFFF;
     }
+    //Матрица сдвинулась целиком - в делегированном режиме WM перерисует
+    //окно по полному bbox (пиксельного скролла у него нет)
+    tty_mark_dirty_all(t);
 
     if (console_delegated)
     {
@@ -1079,6 +1250,7 @@ void kconsole_clear_screen_to(tty_t *t)
             t->matrix[r][c].bg        = cell_bg;
         }
     }
+    tty_mark_dirty_all(t);
     t->cursor_x = 0;
     t->cursor_y = 0;
     t->input_start_x = 0;
@@ -1269,6 +1441,14 @@ void kconsole_init(void)
         //Слоты окон выделятся при первом выводе в них
         tty_terminals[t].matrix = nullptr;
         tty_terminals[t].matrix_alloc = false;
+        //Оконный фундамент: слоты окон закрыты, грязь пустая
+        tty_terminals[t].wm_open = false;
+        tty_terminals[t].dirty_generation = 0;
+        tty_terminals[t].dirty_any = false;
+        tty_terminals[t].dirty_row0 = 0;
+        tty_terminals[t].dirty_col0 = 0;
+        tty_terminals[t].dirty_row1 = 0;
+        tty_terminals[t].dirty_col1 = 0;
 
         for (int i = 0; i < LINE_BUFFER_SIZE; i++)
         {
@@ -1436,8 +1616,8 @@ void kconsole_mode_changed(void)
         tty_terminals[t].kernel_line_active = false;
     }
 
-    //Делегированный режим: экран перерисовывает оконный менеджер, ядро молча
-    //пересчитывает геометрию
+    //Делегированный режим:
+    //Экран перерисовывает оконный менеджер, ядро молча пересчитывает геометрию
     if (console_delegated) return;
     kconsole_clear_screen();
     //com_puts("[KCON] mode change done\n");

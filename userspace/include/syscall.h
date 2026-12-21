@@ -154,6 +154,54 @@
 //инстансы Сехмет в окнах обои не трогают
 #define SYS_GET_TTY_ID            85
 
+//=== SYS_WM_IOCTL (83): op-протокол оконного менеджера (Ring 3) ===
+//eax = SYS_WM_IOCTL, ebx = op, ecx = void *uarg (Ring 3), edx = uarg_size
+//-> eax = WM_OK (0) или WM_ERR_* (отрицательные)
+//Все операции, кроме REGISTER, разрешены только зарегистрированному WM
+//(владельцу реестра); uarg проверяется как в SYS_DRV_IOCTL (диапазон + маппинг страниц)
+#define SYS_WM_IOCTL             83
+
+
+//=== SYS_PROC (84): управление процессами с политикой Unix DAC ===
+//eax = SYS_PROC, ebx = op, ecx = void *uarg (Ring 3), edx = uarg_size
+//-> eax = WM_OK или WM_ERR_*
+//Политика: su видит и может убить все процессы, включая ядерные задачи;
+//обычный юзер видит и убивает только свои (uid совпадает, не TASK_DRIVER);
+//задачи с uid = UID_NOBODY никого не видят. idle (pid 0) не убивается никогда
+#define SYS_PROC                 84
+
+//оп-коды SYS_PROC (ebx):
+#define PROC_OP_LIST      1     //uarg = proc_list_arg_t -> заполнить entries, eax = WM_OK
+#define PROC_OP_INFO      2     //uarg = wm_proc_info_t (in: pid; out: остальное)
+#define PROC_OP_KILL      3     //uarg = proc_pid_arg_t -> убить процесс
+#define PROC_OP_KILLTREE  4     //uarg = proc_pid_arg_t -> убить процесс и всех потомков по ppid
+                                 //(ядерные задачи pid 0/TASK_DRIVER в дереве пропускаются)
+
+//Запись о процессе (PROC_OP_LIST/PROC_OP_INFO)
+typedef struct
+{
+    uint32_t pid;
+    uint32_t ppid;
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t su;
+    uint32_t tty_id;
+    uint32_t state;              //TASK_* из ядра (0=RUNNING, 1=READY, 2=BLOCKED, 3=TERMINATED)
+    char     name[16];           //basename образа / первый токен cmdline
+} wm_proc_info_t;
+
+typedef struct
+{
+    uint32_t max_entries;        //размер буфера Ring 3
+    uint32_t written;            //out: сколько записано
+    wm_proc_info_t *entries;     //Ring 3 буфер
+} proc_list_arg_t;
+
+typedef struct
+{
+    uint32_t pid;
+} proc_pid_arg_t;
+
 //оп-коды SYS_GR_PRIM (ebx) и раскладка int32[6] (ecx -> params[]):
 #define GR_PRIM_FILL_RECT   1   //params: x, y, w, h, color(0x00RRGGBB)
 #define GR_PRIM_DRAW_LINE   2   //params: x0, y0, x1, y1, color(0x00RRGGBB)

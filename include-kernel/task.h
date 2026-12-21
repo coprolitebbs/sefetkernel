@@ -177,6 +177,11 @@ void task_mirror_kernel_pde(uint32_t pd_index);
 //Реализуется в task.c. Распространить PTE из critical PDE во все user-PD, у которых в этом PDE свежая копия PT
 void task_propagate_kernel_pte(uint32_t pd_index, uint32_t pt_index, uint32_t pte_val);
 
+//Запрос фоллбека оконной подсистемы: умер зарегистрированный WM
+//(выставляет wm_user_on_task_death из cleanup_tasks; обрабатывает
+//session_watchdog_thread: развалка оконного режима + респавн shell на tty 0)
+extern volatile int kernel_wm_respawn_req;
+
 task_t* create_kernel_thread(uint32_t entry_virt);
 void kernel_init_thread(void);
 

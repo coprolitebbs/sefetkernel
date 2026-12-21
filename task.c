@@ -39,6 +39,7 @@
 #include "include-kernel/graphic_layer.h"
 #include "include-kernel/sound_layer.h"
 #include "include-kernel/drv_user.h"
+#include "include-kernel/wm_user.h"
 
 static spinlock_t sched_spinlock = {0};
 
@@ -458,6 +459,20 @@ void cleanup_tasks(void)
         {
             //Сначала освобождаем всю пользовательскую память процесса
             vm_pages_free_all(cur);
+            //Хук оконной подсистемы: смерть зарегистрированного WM дает запрос
+            //фоллбека (watchdog-поток разложит оконный режим в своем контексте)
+            wm_user_on_task_death(cur->pid);
+            //Гасим cooked-редактор терминала умершего читателя:
+            //иначе мигающий курсор набора строки остается навсегда
+            if (cur->tty_id < TTY_TERMINALS_COUNT)
+            {
+                tty_t *dead_tty = &tty_terminals[cur->tty_id];
+                if (dead_tty->cooked_reader_pid == cur->pid)
+                {
+                    dead_tty->kernel_line_active = false;
+                    dead_tty->cooked_reader_pid = 0;
+                }
+            }
             //Закрываем хэндлы Ring 3-драйверов, открытые этой задачей
             //(без этого слоты открытых хэндлов протекают)
             drv_user_task_cleanup(cur->pid);
@@ -1457,6 +1472,80 @@ static void kernel_task_set_session(task_t *t, uint32_t uid, uint32_t gid, uint3
     t->su  = su;
 }
 
+//=== Watchdog оконной подсистемы ===
+//Постоянный поток ядра:
+//Спит в yield, а по запросу фоллбека (смерть WM, wm_user_on_task_death из cleanup_tasks) разваливает оконный режим
+//в безопасном контексте задачи и пересоздает shell из boot.cfg на tty 0
+volatile int kernel_wm_respawn_req = 0;
+
+static void wm_fallback_teardown(void)
+{
+    //1) Процессы окон (tty_id 1..N-1) остаются без экрана - убиваем.
+    //   Мы - TASK_DRIVER-поток, current_task - мы сами, оконные задачи - чужие,
+    //   поэтому прямое TERMINATED для них безопасно (уберет cleanup_tasks).
+    //   Внутри прохода yield не зовем - кольцо не перестраивается
+    if (ready_queue)
+    {
+        task_t *start = ready_queue;
+        task_t *t = start;
+        do
+        {
+            if (t->pid != 0 && t->type != TASK_DRIVER &&
+                    t->state != TASK_TERMINATED &&
+                    t->tty_id != 0 && t->tty_id < TTY_TERMINALS_COUNT)
+            {
+                wm_user_kill_task(t);
+            }
+            t = t->next;
+        }
+        while (t != start);
+    }
+
+    //2) Закрываем все слоты окон: матрицы освобождаются, фокус -> 0
+    for (uint32_t i = 1; i < TTY_TERMINALS_COUNT; i++)
+    {
+        if (tty_terminals[i].wm_open || tty_terminals[i].matrix)
+        {
+            tty_wm_close_slot(i);
+        }
+    }
+
+    //3) Экран обратно ядру: Делегированный режим отключен, ядро перерисует матрицу tty 0
+    kbd_focus_tty = 0;
+    kconsole_set_delegated(false);
+    com_puts("[WM] fallback: console mode restored\n");
+
+    //4) Респавн shell из boot.cfg на tty 0 с кредами сессии системной консоли
+    const char *shell_path = (kernel_shell[0] != '\0') ? kernel_shell : "/bin/sekhmet.elf";
+    com_puts("[WM] fallback: respawn ");
+    com_puts(shell_path);
+    com_puts("\n");
+    task_t *shell_task = task_spawn_from_file(shell_path, USER_VA_BASE, NULL);
+    uint32_t uid = 0, gid = 0, su = 0;
+    if (kconsole_tty_logged_in(0, &uid, &gid, &su))
+    {
+        kernel_task_set_session(shell_task, uid, gid, su);
+    }
+}
+
+static void session_watchdog_thread(void)
+{
+    for (;;)
+    {
+        if (kernel_wm_respawn_req)
+        {
+            kernel_wm_respawn_req = 0;
+            wm_fallback_teardown();
+        }
+        //Спим до следующего тика планировщика (yield из Ring 0-потока)
+        __asm__ __volatile__(
+            "movl $" XSTR(SYS_YIELD) ", %%eax\n\t"
+            "int $0x80"
+            : : : "eax", "memory"
+        );
+    }
+}
+
 void kernel_init_thread(void)
 {
     drivers_init();
@@ -1564,6 +1653,11 @@ void kernel_init_thread(void)
     //проставит сессию консоли, после чего можно продолжать загрузку userspace
     uint32_t session_uid = UID_NOBODY, session_gid = UID_NOBODY, session_su = 0;
     bool login_required = (kernel_login[0] != '\0');
+
+    //Watchdog оконной подсистемы: переживает kernel_init_thread;
+    //при смерти WM разваливает оконный режим и пересоздает shell на tty 0
+    create_kernel_thread((uint32_t)session_watchdog_thread);
+    com_puts("[BOOT] session watchdog started\n");
 
     if (login_required)
     {

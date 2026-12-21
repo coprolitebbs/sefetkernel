@@ -29,6 +29,7 @@
 #include "include-kernel/kernel_heap.h"
 #include "include-kernel/use_drivers.h"
 #include "include-kernel/drv_user.h"
+#include "include-kernel/wm_user.h"
 #include "include-kernel/kconsole.h"
 #include "include-kernel/ports_io.h"
 #include "include-kernel/kbd_translate.h"
@@ -2806,4 +2807,7 @@ void syscalls_table_init(void)
     syscalls_table[SYS_GETSU].func  = &systemcall_get_su;
     //Номер управляющего терминала текущей задачи (оконный фундамент)
     syscalls_table[SYS_GET_TTY_ID].func = &systemcall_get_tty_id;
+    //Оконная подсистема: op-протокол WM и управление процессами (wm_user.c)
+    syscalls_table[SYS_WM_IOCTL].func = &systemcall_wm_ioctl;
+    syscalls_table[SYS_PROC].func     = &systemcall_proc;
 }

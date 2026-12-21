@@ -1,0 +1,60 @@
+/*
+ * Copyright (C) 2012-2026 SefetOS by Dmitry H
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+//wm_user.c — функции Ring 3 оконной подсистемы (по образцу drv_user.c):
+//
+//SYS_WM_IOCTL (83): Реестр оконного менеджера и операции над терминалами окон.
+//WM — единственный хозяин экрана в делегированном режиме:
+
+//SYS_PROC (84):
+//Список/информация/kill/killtree процессов с политикой Unix DAC:
+//su видит и убивает всех (включая ядерные задачи), обычный юзер — только свои;
+//UID_NOBODY не видит никого, idle (pid 0) не убивается никогда.
+
+#ifndef WM_USER_H
+#define WM_USER_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+struct regs;
+typedef struct task task_t;
+
+//Инициализация реестра (сброс; вызывается из drivers_init() рядом с drv_user_init)
+void wm_user_init(void);
+
+//Обработчики системных вызовов (регистрируются в syscalls_table_init)
+void systemcall_wm_ioctl(struct regs *r);
+void systemcall_proc(struct regs *r);
+
+//Маршрутизация события клавиатуры:
+//true = событие совпало с таблицей глобальных хоткеев WM и положено в ринг tty самого WM
+//(вызывается из kconsole_kbd_pump)
+bool wm_user_hotkey_route(uint32_t packed);
+
+//Внешнее убийство задачи (SYS_PROC, watchdog фоллбека):
+//state = TERMINATED + гашение cooked-редактора терминала задачи.
+//Текущую задачу так не убивают - вызывающий сам делает exit (как SYS_EXIT)
+void wm_user_kill_task(task_t *t);
+
+//Смерть задачи (вызывается из cleanup_tasks для каждой убираемой задачи).
+//Если умер зарегистрированный WM — выставляется запрос фоллбека:
+//watchdog-поток (task.c) убьет процессы окон, закроет слоты, вернет
+//консольный режим и пересоздаст shell из boot.cfg на tty 0
+void wm_user_on_task_death(uint32_t pid);
+
+#endif

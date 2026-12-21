@@ -154,6 +154,7 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="f12ld.asm" />
+		<Unit filename="filesystem/floppies/config/boot/boot.cfg" />
 		<Unit filename="filesystem/root/config/boot/amount.cfg" />
 		<Unit filename="filesystem/root/config/boot/boot.cfg" />
 		<Unit filename="filesystem/root/config/boot/groups.cfg" />
@@ -169,6 +170,7 @@
 		<Unit filename="filesystem/root/config/locales/ru.cfg" />
 		<Unit filename="filesystem/root/config/sekhmet/config.cfg" />
 		<Unit filename="filesystem/root/config/sekhmet/sekhmet.hlp" />
+		<Unit filename="filesystem/root/config/wm/config.cfg" />
 		<Unit filename="font.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -225,6 +227,7 @@
 		<Unit filename="include-kernel/vbe_rm.h" />
 		<Unit filename="include-kernel/vfs.h" />
 		<Unit filename="include-kernel/vmm.h" />
+		<Unit filename="include-kernel/wm_user.h" />
 		<Unit filename="include/a20.inc" />
 		<Unit filename="include/bootinfo.inc" />
 		<Unit filename="include/bootinfo_builder.inc" />
@@ -347,7 +350,10 @@
 		<Unit filename="userspace/include/ugraph.h" />
 		<Unit filename="userspace/include/uimage.h" />
 		<Unit filename="userspace/include/umemory.h" />
+		<Unit filename="userspace/include/uproc.h" />
 		<Unit filename="userspace/include/ustd.h" />
+		<Unit filename="userspace/include/utty.h" />
+		<Unit filename="userspace/include/wm_ioctl_op.h" />
 		<Unit filename="userspace/lib/mouse.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -372,8 +378,14 @@
 		<Unit filename="userspace/lib/umemory.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="userspace/lib/uproc.c">
+			<Option compilerVar="CC" />
+		</Unit>
 		<Unit filename="userspace/lib/userspace.ld" />
 		<Unit filename="userspace/lib/ustd.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/lib/utty.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/arcom/Makefile" />
@@ -414,6 +426,9 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/df/df.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/dscr/dscr.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/free/free.c">
@@ -493,6 +508,9 @@
 		<Unit filename="userspace/system procs/touch/touch.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="userspace/system procs/wm/wm.c">
+			<Option compilerVar="CC" />
+		</Unit>
 		<Unit filename="vbe_rm.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -501,6 +519,9 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="vmm.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="wm_user.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Extensions />

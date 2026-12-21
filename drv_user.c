@@ -125,6 +125,13 @@ static int drv_user_ptr_ok(uint32_t ptr, uint32_t size)
     return 1;
 }
 
+//Открытая обертка проверки указателя для других op-протоколов (SYS_WM_IOCTL, SYS_PROC):
+//Та же дисциплина, что внутри менеджера драйверов
+int drv_user_check_ptr(uint32_t ptr, uint32_t size)
+{
+    return drv_user_ptr_ok(ptr, size);
+}
+
 void drv_user_init(void)
 {
     memset(drv_registry, 0, sizeof(drv_registry));

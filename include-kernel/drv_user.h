@@ -64,6 +64,12 @@ void drv_user_unregister(const char *name);
 //а чужие хэндлы умирающих задач остаются "живыми".
 void drv_user_task_cleanup(uint32_t pid);
 
+//Проверка пользовательского указателя на доступность Ring 3:
+//Диапазон [USER_VA_BASE, USER_STACK_VA_TOP) + реальный маппинг каждой
+//затрагиваемой 4К-страницы в адресном пространстве текущей задачи.
+//Общая утилита op-протоколов Ring 3 (используется и SYS_WM_IOCTL)
+int drv_user_check_ptr(uint32_t ptr, uint32_t size);
+
 int drv_user_count(void);
 
 //Таймерный опрос всех драйверов:

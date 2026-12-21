@@ -34,6 +34,7 @@
 #include "include-kernel/graphic_layer.h"
 #include "include-kernel/sound_layer.h"
 #include "include-kernel/kconsole.h"
+#include "include-kernel/wm_user.h"
 #include "include-kernel/font_data.h"
 #include "include-kernel/locale.h"
 #include "include-kernel/font.h"
@@ -115,6 +116,8 @@ void drivers_init(void)
     //Драйверы регистрируются по мере загрузки ниже;
     //без Ring 3 интерфейса - с user_api = NULL (видны через DRV_IOCTL_GET_INFO, ioctl -> DRV_ERR_NOIF)
     drv_user_init();
+    //Реестр оконного менеджера (SYS_WM_IOCTL/SYS_PROC, wm_user.c)
+    wm_user_init();
 
     m = &boot_info->modules[0];
 

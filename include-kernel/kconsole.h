@@ -184,6 +184,21 @@ typedef struct tty
     //Типизированный указатель сохраняет синтаксис matrix[r][c]
     console_cell_t (*matrix)[CONSOLE_COLS];
     bool matrix_alloc;
+
+    //=== Оконный менеджер (SYS_WM_IOCTL) ===
+
+    //Слот открыт как терминал окна (WM_OP_TTY_OPEN).
+    //Слот 0 - системная консоль, у него флага не бывает
+    volatile bool wm_open;
+
+    //Матрица для делегированного режима:
+    //Каждое изменение ячеек расширяет bbox и увеличивает поколение.
+    //WM опрашивает поколение (WM_OP_TTY_QUERY):
+    //Изменилось - забирает bbox (с reset_bbox) и блитит этот регион в прямоугольник своего окна
+    volatile uint32_t dirty_generation;
+    volatile bool     dirty_any;
+    volatile uint32_t dirty_row0, dirty_col0;      //верхний левый угол (включительно)
+    volatile uint32_t dirty_row1, dirty_col1;      //нижний правый угол (включительно)
 } tty_t;
 
 
@@ -216,6 +231,29 @@ bool kconsole_kbd_has_press(tty_t *t);
 //Выделить матрицу слоту tty, если еще не выделена (ленивое выделение).
 //false - не хватило памяти
 bool tty_ensure_matrix(tty_t *t);
+
+//=== Работа с матрицей (для композитинга оконным менеджером) ===
+//Расширить bbox одной ячейкой и увеличить поколение.
+//Вызывается из всех точек записи матрицы
+void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col);
+//Вся матрица (clear/scroll/открытие слота): Одним поколением
+void tty_mark_dirty_all(tty_t *t);
+
+//=== Слоты окон (SYS_WM_IOCTL, реализация в wm_user.c) ===
+//Открыть слот как терминал окна:
+//Матрица/состояние/ринг клавиатуры сбрасываются. Слот 0 не открывается - он системная консоль
+bool tty_wm_open_slot(uint32_t id);
+//Закрыть слот:
+//Матрица освобождается, редакторы гаснут, фокус уходит в 0.
+//Вызову предшествует убийство процессов терминала (WM_ERR_BUSY защищает от чужих)
+void tty_wm_close_slot(uint32_t id);
+
+//Растеризация региона матрицы в пиксели экрана (WM_OP_TTY_BLIT).
+//Шрифт терминала, прозрачные ячейки заливаются fill_color.
+//Вызывается только из SYS_WM_IOCTL (WM - хозяин экрана в делегированном режиме)
+void kconsole_blit_cells_to_fb(tty_t *t, uint32_t row, uint32_t col,
+                               uint32_t rows, uint32_t cols,
+                               uint32_t px, uint32_t py, uint32_t fill_color);
 
 //Вывод в конкретный терминал (Ring-3 приложения пишут в свой tty, ядро -
 //в current_tty через варианты без суффикса)

@@ -92,6 +92,7 @@ $CC $KERNEL_CCFLAGS -Iinclude -c ksha256.c -o bin/ksha256.o
 $CC $KERNEL_CCFLAGS -Iinclude -c graphic_layer.c -o bin/graphic_layer.o
 $CC $KERNEL_CCFLAGS -Iinclude -c sound_layer.c -o bin/sound_layer.o
 $CC $KERNEL_CCFLAGS -Iinclude -c vbe_rm.c -o bin/vbe_rm.o
+$CC $KERNEL_CCFLAGS -Iinclude -c wm_user.c -o bin/wm_user.o
 
 nasm -f elf32 isr.asm -o bin/isr_asm.o
 nasm -f elf32 vbe_rm_blob.asm -o bin/vbe_rm_blob.o
@@ -212,7 +213,7 @@ bin/pmm.o bin/vmm.o bin/isr.o bin/syscall.o bin/isr_asm.o bin/font_data.o bin/gd
 bin/task.o bin/debug.o bin/bootinfo.o bin/driver_elf.o bin/use_drivers.o bin/kernel_heap.o \
 bin/comdebug.o bin/ports_io.o bin/hardware.o bin/vfs.o bin/kconsole.o bin/config.o \
 bin/kbd_translate.o bin/font.o bin/locale.o bin/font_vga.o bin/kpanic.o bin/kload_screen.o \
-bin/usb_registry.o bin/drv_user.o bin/ksha256.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
+bin/usb_registry.o bin/drv_user.o bin/wm_user.o bin/ksha256.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
 
 #Сборка отладочного ELF-файла ядра для lldb
 $LD -m elf_i386 -T kernel_elf.ld -o bin/kernel.elf bin/kernel.o bin/lib.o bin/draw.o \
@@ -220,7 +221,7 @@ bin/pmm.o bin/vmm.o bin/isr.o bin/syscall.o bin/isr_asm.o bin/font_data.o bin/gd
 bin/task.o bin/debug.o bin/bootinfo.o bin/driver_elf.o bin/use_drivers.o bin/kernel_heap.o \
 bin/comdebug.o bin/ports_io.o bin/hardware.o bin/vfs.o bin/kconsole.o bin/config.o \
 bin/kbd_translate.o bin/font.o bin/locale.o bin/font_vga.o bin/kpanic.o bin/kload_screen.o \
-bin/usb_registry.o bin/drv_user.o bin/ksha256.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
+bin/usb_registry.o bin/drv_user.o bin/wm_user.o bin/ksha256.o bin/graphic_layer.o bin/sound_layer.o bin/vbe_rm.o bin/vbe_rm_blob.o
 
 
 # Сборка USERSPACE
@@ -263,6 +264,10 @@ $CC $USER_CCFLAGS_ELF -c userspace/lib/ugraph.c -o bin/u_ugraph_elf.o
 #Библиотечка мыши (SYS_MOUSE_* обертки)
 $CC $USER_CCFLAGS -c userspace/lib/mouse.c -o bin/u_mouse.o
 $CC $USER_CCFLAGS_ELF -c userspace/lib/mouse.c -o bin/u_mouse_elf.o
+#Библиотека оконного менеджера (SYS_WM_IOCTL, utty.h)
+$CC $USER_CCFLAGS_ELF -c userspace/lib/utty.c -o bin/u_utty_elf.o
+#Библиотека процессов (SYS_PROC, uproc.h)
+$CC $USER_CCFLAGS_ELF -c userspace/lib/uproc.c -o bin/u_uproc_elf.o
 
 # Тестовые программы
 # hello.c
@@ -341,6 +346,8 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bi
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/main_sefet.c" -o bin/u_modplay_main.o
 #login - программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 (ksha256.c) + SYS_LOGIN
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/login.c" -o bin/u_login.o
+#wm - оконный менеджер: композитинг + SYS_WM_IOCTL
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/wm/wm.c" -o bin/u_wm.o
 
 # Линк flat-бинарника без ELF-заголовков
 # Базовый адрес 0x48000000 - USER_VA_BASE из task.h: выше identity-окна видео
@@ -372,6 +379,8 @@ $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x480
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_lib.o bin/u_memory.o bin/u_uimage.o bin/u_setbg.o -o bin/setbg.bin
 
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_sekhmet.o -o bin/sekhmet.elf
+#wm - оконный менеджер: ustd + память + строки + конфиг + изображения + графпримитивы + utty/uproc
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_ugraph_elf.o bin/u_utty_elf.o bin/u_uproc_elf.o bin/u_wm.o -o bin/wm.elf
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_thoth.o bin/u_thoth_platform.o -o bin/thoth.elf
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_lib_elf.o bin/u_udevices_elf.o bin/u_lsusb.o -o bin/lsusb.elf
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udevices_elf.o bin/u_lspci.o -o bin/lspci.elf
@@ -480,7 +489,7 @@ create_fat_image() {
     mmd -i "$IMG" ::/CONFIG/LOCALES
     mmd -i "$IMG" ::/CONFIG/DRIVERS
 
-    mcopy -i "$IMG" filesystem/root/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
+    mcopy -i "$IMG" filesystem/floppies/config/boot/boot.cfg ::/CONFIG/BOOT/BOOT.CFG
     mcopy -i "$IMG" filesystem/root/config/sekhmet/config.cfg ::/CONFIG/SEKHMET/CONFIG.CFG
     mcopy -i "$IMG" filesystem/root/config/sekhmet/sekhmet.hlp ::/CONFIG/SEKHMET/SEKHMET.HLP
     mcopy -i "$IMG" filesystem/root/config/locales/en.cfg ::/CONFIG/LOCALES/EN.CFG
@@ -822,6 +831,7 @@ e2cp bin/dscr.elf tmp_ext2.img:/bin/dscr.elf
 e2cp bin/graphinfo.elf tmp_ext2.img:/bin/grinfo.elf
 e2cp bin/sbconfig.elf tmp_ext2.img:/bin/sbconfig.elf
 e2cp bin/modplay.elf tmp_ext2.img:/bin/modplay.elf
+e2cp bin/wm.elf tmp_ext2.img:/bin/wm.elf
 
 
 # ---- Заливаем всё содержимое filesystem/ рекурсивно ----
