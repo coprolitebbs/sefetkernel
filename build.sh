@@ -508,7 +508,7 @@ create_fat_image() {
 
 }
 
-#create_fat_image output/fat12_720.img 720 bin/boot_720.bin
+create_fat_image output/fat12_720.img 720 bin/boot_720.bin
 create_fat_image output/fat12_1440.img 1440 bin/boot_1440.bin
 
 #rm -rf tmp_fat12
