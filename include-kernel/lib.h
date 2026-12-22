@@ -27,6 +27,7 @@ void *memmove(void *dest, const void *src, size_t n);
 
 int memcmp(const void *str1, const void *src2, uint32_t n);
 size_t strlen(const char *s);
+uint32_t utf8_strlen(const char *s);
 void itoa(int value, char *str, int base);
 void uitoa(unsigned int value, char *str, int base);
 int strcmp(const char *a,const char *b);

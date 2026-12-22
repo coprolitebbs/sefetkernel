@@ -81,6 +81,19 @@ size_t strlen(const char *s)
     return len;
 }
 
+//Длина строки в видимых знакоместах шрифта.
+uint32_t utf8_strlen(const char *s)
+{
+    uint32_t n = 0;
+    while (*s)
+    {
+        //байт-продолжение (10xxxxxx) — не начало нового глифа
+        if (((uint8_t)*s & 0xC0) != 0x80) n++;
+        s++;
+    }
+    return n;
+}
+
 void itoa(int value, char *str, int base)
 {
     char *ptr = str;

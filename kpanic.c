@@ -25,7 +25,6 @@
 
 
 //Геометрия экрана для окна паники
-
 static void panic_screen_dims(uint32_t *w, uint32_t *h)
 {
     gr_mode_info_t m;
@@ -38,6 +37,8 @@ static void panic_screen_dims(uint32_t *w, uint32_t *h)
     *w = boot_info ? boot_info->width : 0;
     *h = boot_info ? boot_info->height : 0;
 }
+
+
 
 //Рисует по центру экрана окошко "Kernel Panic" с тенью, рамкой, красной шапкой и списком пар "LABEL: 0xXXXXXXXX"
 //Работает и через fb-драйвер, и через boot_info LFB (на ранних стадиях, если драйвер видео не подгрузился)
@@ -56,9 +57,8 @@ void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t 
     const uint32_t pad_y   = 12;
     const uint32_t footer_h = 18;
 
-    //Заголовок "[!] TITLE"
-    uint32_t title_len = 0;
-    while (title[title_len]) title_len++;
+    //Заголовок "[!] TITLE" (длина в глифах, не в байтах)
+    uint32_t title_len = utf8_strlen(title);
     uint32_t title_text_len = title_len + 5;   /* " [!] " */
 
     //Длина самой длинной строки "LABEL: 0xXXXXXXXX" в символах
@@ -71,8 +71,7 @@ void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t 
     }
 
     const char *footer = "Работа Операционной системы остановлена.";
-    uint32_t footer_len = 0;
-    while (footer[footer_len]) footer_len++;
+    uint32_t footer_len = utf8_strlen(footer);   //глифы, не байты — иначе футер уедет влево
 
     uint32_t inner_chars = max_field_len;
     if (title_text_len > inner_chars) inner_chars = title_text_len;
@@ -159,14 +158,11 @@ void draw_shutdown_window(const char *title, const char *const *lines, uint32_t 
     const uint32_t pad_y    = 12;
     const uint32_t footer_h = 20;   //высота полосы финальной надписи
 
-    //Заголовок " [OK] TITLE"
-    uint32_t title_len = 0;
-    while (title[title_len]) title_len++;
-    uint32_t title_text_len = title_len + 6;   /* " [OK] " */
+    //Заголовок шапки (длина в глифах, не в байтах — кириллица в UTF-8 двухбайтная)
+    uint32_t title_text_len = utf8_strlen(title);
 
     //Ширина окна — по самой длинной строке статуса или футера
-    uint32_t footer_len = 0;
-    while (footer[footer_len]) footer_len++;
+    uint32_t footer_len = utf8_strlen(footer);
 
     uint32_t inner_chars = title_text_len;
     for (uint32_t i = 0; i < count; i++)
@@ -183,7 +179,7 @@ void draw_shutdown_window(const char *title, const char *const *lines, uint32_t 
     uint32_t box_w = inner_px + 2 * pad_x;
     uint32_t box_h = title_h + pad_y + count * line_h + pad_y + footer_h;
 
-    //Мягкое ограничение по размеру экрана
+    //Ограничение по размеру экрана
     if (box_w > scr_w - 4) box_w = scr_w - 4;
     if (box_h > scr_h - 4) box_h = scr_h - 4;
 
@@ -210,15 +206,13 @@ void draw_shutdown_window(const char *title, const char *const *lines, uint32_t 
     //Текст заголовка по центру шапки
     uint32_t t_x = box_x + (box_w - title_text_len * cell_w) / 2;
     uint32_t t_y = box_y + 1 + (title_h - 8) / 2;
-    kernel_draw_string(t_x,              t_y, "", c_title_fg);
-    kernel_draw_string(t_x + 6 * cell_w, t_y, title,     c_title_fg);
+    kernel_draw_string(t_x, t_y, title, c_title_fg);
 
     //Строки статуса по центру окна
     uint32_t body_y = box_y + title_h + pad_y;
     for (uint32_t i = 0; i < count; i++)
     {
-        uint32_t l = 0;
-        while (lines[i][l]) l++;
+        uint32_t l = utf8_strlen(lines[i]);
         uint32_t l_x = box_x + (box_w - l * cell_w) / 2;
         kernel_draw_string(l_x, body_y, lines[i], c_body_fg);
         body_y += line_h;
