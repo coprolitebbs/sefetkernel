@@ -459,7 +459,7 @@ void cleanup_tasks(void)
         {
             //Сначала освобождаем всю пользовательскую память процесса
             vm_pages_free_all(cur);
-            //Хук оконной подсистемы: смерть зарегистрированного WM дает запрос
+            //Хук оконной подсистемы: Смерть зарегистрированного WM дает запрос
             //фоллбека (watchdog-поток разложит оконный режим в своем контексте)
             wm_user_on_task_death(cur->pid);
             //Гасим cooked-редактор терминала умершего читателя:
@@ -528,7 +528,7 @@ void cleanup_tasks(void)
             }
 
             //Освобождаем PD и все PT, эксклюзивно принадлежащие задаче
-            //Для kernel-потоков (page_dir == kernel_directory) - no-op
+            //Для kernel-потоков (page_dir == kernel_directory) не работает
 
             if (cur->page_dir)
             {
@@ -669,7 +669,7 @@ void vm_pages_free_all(task_t *task)
         //Возвращаем физическую страницу менеджеру PMM только если это реальная оперативная память пользовательского процесса Ring 3
         //Если физический адрес cur->phys указывает на область выше 128 МБ (0x08000000),
         //или равен адресу LFB (0xFD22B000), ядру запрещено стирать его из PMM,
-        //иначе это уничтожит видеоадаптер и вызовет Page Fault
+        //иначе это вызовет Page Fault
         //if (cur->phys && (uint32_t)cur->phys < 0x08000000) {
         //    pmm_free_page((void*)cur->phys);
         //}
@@ -689,7 +689,7 @@ void vm_pages_free_all(task_t *task)
 
 task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t program_size, const char *cmdline)
 {
-    //Ниже USER_VA_BASE процессы не живут: там identity-окно видео ядра
+    //Ниже USER_VA_BASE процессы не живут, там identity-окно видео ядра
     if (entry_virt < USER_VA_BASE || entry_virt >= 0xC0000000) return NULL;
     task_t *task = (task_t*)kmalloc(sizeof(task_t));
     if (!task) return NULL;
@@ -714,7 +714,7 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
             // (refcount неявный - считается по всем fds всех задач)
         }
         // Специально для STDOUT/STDERR redirect:
-        // если у родителя fds[1] != 1 - наследуем именно это
+        // Если у родителя fds[1] != 1 - наследуем именно это
         if (current_task->fds[1] > 2) task->fds[1] = current_task->fds[1];
         if (current_task->fds[2] > 2) task->fds[2] = current_task->fds[2];
         if (current_task->fds[0] > 2) task->fds[0] = current_task->fds[0];
@@ -734,7 +734,7 @@ task_t* task_spawn_builtin(uint32_t entry_virt, uint8_t *program_code, uint32_t 
     task->parameter = 0;
     task->heap_next = 0x50000000;//0x40001000;
     task->tty_flags = TTY_DEFAULT;   // по умолчанию - ASCII
-    task_init_creds(task, current_task); //Unix DAC: наследование/UID_NOBODY
+    task_init_creds(task, current_task); //Unix DAC: Наследование/UID_NOBODY
     task_init_family(task, cmdline, NULL); //ppid/name/tty_id
     //task->heap_next = virt_addr + pages * PAGE_SIZE;
 
@@ -1501,7 +1501,7 @@ static void wm_fallback_teardown(void)
         while (t != start);
     }
 
-    //2) Закрываем все слоты окон: матрицы освобождаются, фокус -> 0
+    //2) Закрываем все слоты окон: сетки ячеек освобождаются, фокус -> 0
     for (uint32_t i = 1; i < TTY_TERMINALS_COUNT; i++)
     {
         if (tty_terminals[i].wm_open || tty_terminals[i].matrix)
@@ -1510,7 +1510,7 @@ static void wm_fallback_teardown(void)
         }
     }
 
-    //3) Экран обратно ядру: Делегированный режим отключен, ядро перерисует матрицу tty 0
+    //3) Экран обратно ядру: Делегированный режим отключен, ядро перерисует сетку tty 0
     kbd_focus_tty = 0;
     kconsole_set_delegated(false);
     com_puts("[WM] fallback: console mode restored\n");
@@ -1654,7 +1654,7 @@ void kernel_init_thread(void)
     uint32_t session_uid = UID_NOBODY, session_gid = UID_NOBODY, session_su = 0;
     bool login_required = (kernel_login[0] != '\0');
 
-    //Watchdog оконной подсистемы: переживает kernel_init_thread;
+    //Watchdog оконной подсистемы: Переживает kernel_init_thread,
     //при смерти WM разваливает оконный режим и пересоздает shell на tty 0
     create_kernel_thread((uint32_t)session_watchdog_thread);
     com_puts("[BOOT] session watchdog started\n");

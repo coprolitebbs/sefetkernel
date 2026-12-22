@@ -27,7 +27,7 @@
 #include "syscall.h"
 #include "wm_ioctl_op.h"
 
-//Зарегистрировать вызывающего как оконный менеджер (делегированный режим ON).
+//Зарегистрировать вызывающего как оконный менеджер (делегированный режим включен).
 //Требует залогиненной задачи. 0 = успех
 int utty_register(void);
 
@@ -48,17 +48,19 @@ int utty_tty_set_focus(uint32_t tty_id);
 //Совпавшие события ядро кладет в stdin WM (читать в TTY_KBD_RAW через u_read_scancode)
 int utty_hotkey_set(const uint32_t *events, uint32_t count);
 
-//Растеризация региона матрицы терминала в пиксели экрана
+//Растеризация региона сетки терминала в пиксели экрана
 int utty_tty_blit(uint32_t tty_id, uint32_t row, uint32_t col,
                   uint32_t rows, uint32_t cols,
                   uint32_t x, uint32_t y, uint32_t fill_color);
 
-//Состояние терминала (геометрия, курсор, поколение и прямоугольник изменений).
-//reset_bbox != 0 — сбросить прямоугольник изменений после чтения. 0 = успех
+//Состояние терминала (геометрия, курсор, поколение и прямоугольник перерисовки).
+//reset_bbox != 0 — сбросить прямоугольник перерисовки после чтения.
+//0 = успех
 int utty_tty_query(uint32_t tty_id, uint32_t reset_bbox, wm_tty_info_t *out);
 
-//Копия ячеек матрицы наружу (для собственной растеризации WM).
-//>= 0 = сколько ячеек скопировано, < 0 = WM_ERR_*
+//Копия ячеек сетки наружу (для собственной растеризации WM).
+//>= 0 = сколько ячеек скопировано,
+//< 0 = WM_ERR_*
 int utty_tty_get_cells(uint32_t tty_id, uint32_t row, uint32_t col,
                        uint32_t rows, uint32_t cols,
                        wm_cell_t *cells, uint32_t max_cells);

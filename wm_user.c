@@ -16,7 +16,7 @@
  */
 
 //wm_user.c — функции Ring 3 оконной подсистемы.
-//Дизайн: "ядро — механизм, WM — политика и композитинг".
+//Принцип работы: "ядро — механизм, WM — логика и композинг".
 
 
 #include "include-kernel/wm_user.h"
@@ -124,9 +124,7 @@ static task_t *wm_find_task(uint32_t pid)
 }
 
 //Видимость процесса вызывающему (политика SYS_PROC).
-//UID_NOBODY не видит никого;
-//su видит всех;
-//юзер - только свои пользовательские задачи
+//UID_NOBODY не видит никого, su видит всех, юзер - только свои пользовательские задачи
 static bool wm_proc_visible(task_t *caller, task_t *target)
 {
     if (!caller || !target) return false;
@@ -229,7 +227,7 @@ void systemcall_wm_ioctl(struct regs *r)
         wm_hotkey_count   = 0;
         //Делегированный режим:
         //Экран отныне рисует WM.
-        //Все слоты помечаем изменёнными - WM заберет матрицы при первом проходе
+        //Все слоты помечаем изменёнными - WM заберет сетки при первом проходе
         for (int i = 0; i < TTY_TERMINALS_COUNT; i++)
         {
             tty_mark_dirty_all(&tty_terminals[i]);
@@ -701,7 +699,7 @@ void systemcall_proc(struct regs *r)
             return;
         }
         //Собираем дерево потомков по ppid (фикспойнт по кольцу):
-        //список pid до 64 - в окнах больше не живет
+        //Список pid до 64 - в окнах больше не живет
         #define WM_TREE_MAX 64
         uint32_t pids[WM_TREE_MAX];
         uint32_t count = 0;

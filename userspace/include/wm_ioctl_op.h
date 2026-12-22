@@ -27,7 +27,7 @@
 #define WM_OP_TTY_OPEN      3    //Открыть терминал окна:
                                  //uarg = wm_tty_arg_t. tty_id = WM_TTY_AUTO -
                                  //выбрать нижний свободный слот 1..N-1, иначе конкретный слот.
-                                 //Матрица выделяется лениво, состояние сбрасывается. -> eax = tty_id
+                                 //Сетка выделяется лениво, состояние сбрасывается. -> eax = tty_id
 #define WM_OP_TTY_CLOSE     4    //Закрыть слот окна:
                                  //uarg = wm_tty_arg_t. Ядро отказывает (WM_ERR_BUSY), пока на
                                  //терминале живы процессы - сначала killtree
@@ -35,12 +35,13 @@
 #define WM_OP_HOTKEY_SET    6    //Таблица глобальных хоткеев WM: uarg = wm_hotkey_arg_t.
                                  //Совпавшее событие клавиатуры ядро кладет в ринг tty самого WM
                                  //(смысл комбинаций ядро не знает, только сравнивает packed-события)
-#define WM_OP_TTY_BLIT      7    //Растеризация ячеек матрицы в пиксели экрана: uarg = wm_blit_arg_t.
+#define WM_OP_TTY_BLIT      7    //Растеризация ячеек сетки в пиксели экрана: uarg = wm_blit_arg_t.
                                  //Ядро рисует регион [row..row+rows) x [col..col+cols) в (x,y) шрифтом
-                                 //терминала; ячейки с прозрачным bg заливаются fill_color
+                                 //терминала, ячейки с прозрачным bg возвращают обои (clear_tile),
+                                 //без обоев заливаются fill_color
 #define WM_OP_TTY_QUERY     8    //Состояние терминала: uarg = wm_tty_info_t (in: tty_id, reset_bbox;
-                                 //Выход: геометрия, курсор, поколение и прямоугольник изменённых ячеек)
-#define WM_OP_TTY_GET_CELLS 9    //Копия ячеек матрицы наружу: uarg = wm_cells_arg_t (для собственной
+                                 //Выход: Геометрия, курсор, поколение и прямоугольник перерисовки)
+#define WM_OP_TTY_GET_CELLS 9    //Копия ячеек сетки наружу: uarg = wm_cells_arg_t (для собственной
                                  //растеризации WM;
                                  //ячейка = wm_cell_t, раскладка как console_cell_t)
 #define WM_OP_TTY_SPAWN     10   //Запуск процесса в терминале окна: uarg = wm_spawn_arg_t.
@@ -52,14 +53,14 @@
 #define WM_ERR_BADARG   -1    //плохой uarg/указатель/диапазон
 #define WM_ERR_PERM     -2    //нет прав (не залогинен, чужой объект)
 #define WM_ERR_STATE    -3    //не зарегистрирован / уже зарегистрирован / слот занят
-#define WM_ERR_NOMEM    -4    //не хватило памяти под матрицу
+#define WM_ERR_NOMEM    -4    //не хватило памяти под сетку ячеек
 #define WM_ERR_BUSY     -5    //на терминале живые процессы (TTY_CLOSE)
 
 #define WM_TTY_AUTO      0xFFFFFFFFu   //WM_OP_TTY_OPEN: Выбрать свободный слот автоматически
 #define WM_HOTKEY_MAX    8             //Размер таблицы глобальных хоткеев WM
 #define WM_CELL_TRANSPARENT 0xFFFFFFFFu //bg ячейки "без заливки"
 
-//Ячейка матрицы терминала (ABI-копия console_cell_t из include-kernel/kconsole.h)
+//Ячейка сетки терминала (ABI-копия console_cell_t из include-kernel/kconsole.h)
 typedef struct
 {
     uint32_t codepoint;      //Unicode codepoint, ' ' или 0 = пусто
@@ -81,7 +82,7 @@ typedef struct
 typedef struct
 {
     uint32_t tty_id;
-    uint32_t row, col, rows, cols;         //регион матрицы
+    uint32_t row, col, rows, cols;         //регион сетки
     uint32_t x, y;                         //пиксельные координаты на экране
     uint32_t fill_color;                   //заливка ячеек с прозрачным bg
 } wm_blit_arg_t;
@@ -90,7 +91,7 @@ typedef struct
 {
     //in:
     uint32_t tty_id;
-    uint32_t reset_bbox;                   //1 = после чтения сбросить прямоугольник изменений
+    uint32_t reset_bbox;                   //1 = после чтения сбросить прямоугольник перерисовки
     //out:
     uint32_t state;                        //1 = слот открыт
     uint32_t cols, rows;                   //знакомест
@@ -99,8 +100,8 @@ typedef struct
     uint32_t cursor_code;                  //глиф курсора (кодпойнт)
     uint32_t cursor_period;                //период мигания в тиках
     uint32_t tick_count;                   //текущий тик системы (фаза мигания = tick/period)
-    uint32_t dirty_generation;             //поколение изменений (растет при каждой правке матрицы)
-    uint32_t bbox_row, bbox_col;           //изменённый регион (0 строк, если пусто)
+    uint32_t dirty_generation;             //поколение изменений (растет при каждой правке сетки)
+    uint32_t bbox_row, bbox_col;           //прямоугольник перерисовки (0 строк, если пусто)
     uint32_t bbox_rows, bbox_cols;
     uint32_t fgcolor, bgcolor;             //текущие SGR-цвета терминала
     uint32_t kernel_line_active;           //идет cooked-набор строки (курсор ядра)

@@ -42,11 +42,11 @@
 #define DSCR_MISSILES_EU_MAX      5    // ...и максимум
 #define DSCR_RU_TO_EU_PERCENT    35    // доля ракет РФ, целящих в Европу, %
 #define DSCR_RU_TGT_WEST_PERCENT 75    // доля целей в РФ на западе страны, %
-#define DSCR_SECOND_RU_MIN       10    // «повторный удар» из РФ: минимум ракет
+#define DSCR_SECOND_RU_MIN       10    // "повторный удар" из РФ: минимум ракет
 #define DSCR_SECOND_RU_MAX       20    // ...и максимум
 #define DSCR_US_RESPONSE_MIN      3    // ответный залп США: минимум ракет
 #define DSCR_US_RESPONSE_MAX      5    // ...и максимум
-#define DSCR_PERIM_FLIGHT_TICKS  900   // полет ракеты «Периметра» (9 c)
+#define DSCR_PERIM_FLIGHT_TICKS  900   // полет ракеты "Периметра" (9 c)
 #define DSCR_ABM_PROB_PERCENT    35    // шанс противоракеты на запуск, %
 #define DSCR_LAUNCH_SPREAD_TICKS 800   // разброс запусков внутри цикла (100 Гц)
 #define DSCR_FLIGHT_MIN_TICKS    600   // минимальное время полета (6 c)
@@ -139,26 +139,22 @@ static uint32_t g_cols, g_rows, g_cell_w, g_cell_h;
 static int g_sw, g_sh;                 // поле рисования = площадь консоли
 static int g_mx, g_my, g_mw, g_mh;     // область карты
 
-//Буфер фона карты: авторитетная копия (суша+сетка+следы+воронки).
+//Буфер фона карты: Копия (суша+сетка+следы+воронки).
 //Стирание = blit под-прямоугольника из него, поэтому фон всегда точен.
 //Пиксели хранятся в НАТИВНОМ формате текущего видеорежима (см. ниже)
 static uint8_t *g_bg = 0;
 static int g_bg_w = 0, g_bg_h = 0;
 
-#define TRAIL_N    64                  // точек в полилинии траектории
-#define SEG_SUB    1024                // микро-шагов на сегмент
+#define TRAIL_N    64                  // Точек в полилинии траектории
+#define SEG_SUB    1024                // Микро-шагов на сегмент
 #define TRAIL_TOTAL ((TRAIL_N - 1) * SEG_SUB)
 
 #define BLIT_TMP_W 72
 #define BLIT_TMP_H 72
-static uint8_t *g_blit_tmp = 0;        // из той же кучи (см. main)
+static uint8_t *g_blit_tmp = 0;        // Из той же кучи (см. main)
 
 // ============================================================
-// Формат пикселей текущего видеорежима — как в gputest.
-// fill/line/строки принимают 0x00RRGGBB и пакует их само ядро,
-// а BLIT ждет буфер УЖЕ в формате текущего bpp (строки без padding).
-// Буферы держим в нативном формате режима и пакуем сами,
-// иначе на режимах 15/16/24 bpp blit разваливается в мусор.
+// Формат пикселей текущего видеорежима
 // ============================================================
 static u_gr_mode_info_t g_mode;
 static int g_bpp_bytes = 4;            // байт на пиксель текущего режима
@@ -261,14 +257,14 @@ static void gr_fill(int x, int y, int w, int h, uint32_t color)
     u_gr_prim(GR_PRIM_FILL_RECT, p);
 }
 
-//адрес пикселя (x,y) в буфере фона; координаты — ОТНОСИТЕЛЬНО КАРТЫ
+//адрес пикселя (x,y) в буфере фона, координаты — относительно карты
 static uint8_t *bg_at(int x, int y)
 {
     return g_bg + ((uint32_t)y * (uint32_t)g_bg_w + (uint32_t)x) * (uint32_t)g_bpp_bytes;
 }
 
 //Точный blit под-прямоугольника фона карты на экран.
-//Координаты — ОТНОСИТЕЛЬНО КАРТЫ (row 0 = верх карты), не экрана!
+//Координаты - относительно карты (row 0 = верх карты)
 static void bg_blit(int x, int y, int w, int h)
 {
     if (x < 0) { w += x; x = 0; }
@@ -277,7 +273,7 @@ static void bg_blit(int x, int y, int w, int h)
     if (y + h > g_mh) h = g_mh - y;
     if (w <= 0 || h <= 0) return;
     if (!g_blit_ok || w > BLIT_TMP_W || h > BLIT_TMP_H) {
-        //резервный путь: построчно цветами фона (пакует само ядро)
+        //резервный путь: Построчно цветами фона (пакует само ядро)
         for (int r = 0; r < h; r++)
             for (int cx = 0; cx < w; cx++)
                 gr_fill(g_mx + x + cx, g_my + y + r, 1, 1,
@@ -292,7 +288,7 @@ static void bg_blit(int x, int y, int w, int h)
 }
 
 //Прямая запись пикселя в фон (не трогает экран). Цвет — 0x00RRGGBB, пакуем тут.
-//Координаты — ОТНОСИТЕЛЬНО КАРТЫ (row 0 = верх карты), не экрана!
+//Координаты - относительно карты (row 0 = верх карты)
 static void bg_px(int x, int y, uint32_t c)
 {
     if (x < 0 || y < 0 || x >= g_mw || y >= g_mh) return;
@@ -300,7 +296,7 @@ static void bg_px(int x, int y, uint32_t c)
 }
 
 //Записать пиксель в фон И вывести на экран (выжигание следа/воронки).
-//Координаты — ЭКРАННЫЕ (как у ракет/взрывов), внутри переводятся в карту.
+//Координаты — экранные (как у ракет/взрывов), внутри переводятся в карту.
 static void burn_px(int x, int y, uint32_t c)
 {
     int bx = x - g_mx, by = y - g_my;
@@ -446,7 +442,7 @@ typedef struct {
     int wave;           // WV_*
     int tgt_side;       // TGT_*: куда летит
     int is_abm;
-    int target;         // для противоракеты: индекс цели
+    int target;         // для противоракеты: Индекс цели
     int launch_at;      // тик запуска
     int born;           // тик фактического старта
     int sx, sy, tx, ty; // старт и цель (px экрана)
@@ -465,14 +461,14 @@ enum { BOOM_LAUNCH = 0, BOOM_IMPACT = 1, BOOM_INTERCEPT = 2 };
 typedef struct {
     int active, kind;
     int x, y;
-    int r, r_max;       // текущий и максимальный радиус
-    int r_drawn;        // радиус прошлого кадра (для стирания)
-    int age, life;      // тики
+    int r, r_max;       // Текущий и максимальный радиус
+    int r_drawn;        // Радиус прошлого кадра (для стирания)
+    int age, life;      // Тики
 } boom_t;
 
 typedef struct {
     int active;
-    char text[96];      // самая длинная строка — 82 байта, 64 не хватало (хвост обрезался)
+    char text[96];      // Самая длинная строка — 82 байта
     int x, y, w;
     int die;
 } msg_t;
@@ -487,7 +483,7 @@ static int g_wave_running = 0;
 static int g_aftermath_start = 0;
 static uint32_t g_now = 0;
 static int g_wave1_ru_total = 0;      // ракет РФ в первом обмене
-static int g_perimeter_launched = 0;  // «Периметр» уже стартовал
+static int g_perimeter_launched = 0;  // "Периметр" уже стартовал
 static int g_second_msg_done = 0;     // надпись повторного удара показана
 static int g_us_msg_done = 0;         // надпись ответа США показана
 
@@ -537,7 +533,7 @@ static void rasterize_map(void)
 {
     bg_fill_all(COL_BG);
 
-    //Координатная сетка (под сушей): шаг 30 градусов
+    //Координатная сетка (под сушей): Шаг 30 градусов
     uint32_t grid_p = pack_cached(COL_GRID);
     int step_x = g_mw / 12;
     int step_y = g_mh / 6;
@@ -554,7 +550,7 @@ static void rasterize_map(void)
             px_store(row + (uint32_t)x * g_bpp_bytes, grid_p);
     }
 
-    //Суша: сканлайн-заливка + береговая линия (Брезенхэм)
+    //Суша: Сканлайн-заливка + береговая линия (Брезенхам)
     uint32_t land_p = pack_cached(COL_LAND);
     static int xs[96];
     for (int p = 0; p < POLY_N; p++) {
@@ -576,7 +572,7 @@ static void rasterize_map(void)
                 }
             }
             if (nx < 2) continue;
-            for (int i = 1; i < nx; i++) {          // сортировка вставками
+            for (int i = 1; i < nx; i++) {          // Сортировка вставками
                 int v = xs[i], j = i - 1;
                 while (j >= 0 && xs[j] > v) { xs[j + 1] = xs[j]; j--; }
                 xs[j + 1] = v;
@@ -604,7 +600,7 @@ static void rasterize_map(void)
             for (;;) {
                 bg_px(x, y, COL_LAND_EDGE);
                 if (x == x1 && y == y1) break;
-                int e2 = err * 2;                // не сдвиг: err бывает отрицательным
+                int e2 = err * 2;                // Не сдвиг: err бывает отрицательным
                 if (e2 > -dy) { err -= dy; x += sx; }
                 if (e2 <  dx) { err += dx; y += sy; }
             }
@@ -706,7 +702,7 @@ static void boom_draw(boom_t *b)
 // ============================================================
 // Надписи (вне карты: верхняя и нижняя полосы)
 // ============================================================
-//Пересекается ли новая надпись (полоса y, диапазон x..x+w) с уже активными?
+//Проверка, пересекается ли новая надпись (полоса y, диапазон x..x+w) с уже активными
 //Надписи одной полосы живут на одной строке, поэтому сравниваем только по x.
 static int msg_overlaps(int y, int x, int w)
 {
@@ -723,7 +719,7 @@ static void msg_spawn(const char *text, int y, uint32_t color)
     int cp = utf8_cps(text);
     int w = cp * (int)g_cell_w;
     int x_min = 4;
-    //в нижней полосе ПОСЛЕ цикла не заезжаем на зону обратного отсчета
+    //в нижней полосе после цикла не заезжаем на зону обратного отсчета
     //(сама зона отсчета: x 4 .. cell_w*30+12)
     if (y >= g_my + g_mh && !g_wave_running)
         x_min = (int)g_cell_w * 30 + 20;
@@ -746,9 +742,7 @@ static void msg_spawn(const char *text, int y, uint32_t color)
         }
         return;                               // свободных слотов нет
     }
-    //все попытки попали на занятые места — надпись пропускаем,
-    //перекрывать чужой текст нельзя
-}
+    //Все попытки попали на занятые места — надпись пропускаем
 
 static void msg_erase(msg_t *m)
 {
@@ -784,12 +778,12 @@ static void msg_random_flight(void)
 }
 
 // ============================================================
-// Табло (верхняя строка, красные «светодиоды»)
+// Табло (верхняя строка, красные "светодиоды")
 // ============================================================
 static void led_draw(void)
 {
-    //худшая строка (с «/// ПЕРИМЕТР») занимает 116 байт вместе с NUL;
-    //buf[96] переполнялся ровно в момент пуска «Периметра» и затирал
+    //худшая строка (с "/// ПЕРИМЕТР") занимает 116 байт вместе с NUL;
+    //buf[96] переполнялся ровно в момент пуска "Периметра" и затирал
     //фрейм вызывающего кода — мусорный указатель и Page Fault в Ring 3
     char buf[160];
     gr_fill(2, 2, g_sw - 4, (int)g_cell_h + 2, COL_BG);
@@ -852,8 +846,8 @@ static void missile_place(ms_t *m)
     m->ty = lat_to_y(lat_t);
 }
 
-//Квадратичная дуга (Де Кастельжо, чистые целые): старт -> вершина -> цель
-//loft != 0: прижать вершину дуги к верхней кромке карты (полет «Периметра»)
+//Квадратичная дуга (Де Кастельжо, чистые целые): Старт -> вершина -> цель
+//loft != 0: прижать вершину дуги к верхней кромке карты (полет "Периметра")
 static void missile_path_ex(ms_t *m, int loft)
 {
     int ctrl_x = (m->sx + m->tx) / 2;
@@ -891,8 +885,8 @@ static void spawn_wave(void)
     g_ms_n = 0;
     for (int i = 0; i < DSCR_MAX_BOOMS; i++) g_boom[i].active = 0;
     for (int i = 0; i < DSCR_MAX_MSGS; i++)
-        if (g_msg[i].active) msg_erase(&g_msg[i]);   // стереть надпись С ЭКРАНА,
-                                                     // а не только снять флаг
+        if (g_msg[i].active) msg_erase(&g_msg[i]);   // стереть надпись с экрана,
+                                                     // не только снять флаг
     g_targets_in_air = 0;
     g_intercepted = 0;
     g_struck = 0;
@@ -962,7 +956,7 @@ static void missile_launch(ms_t *m)
     boom_start(BOOM_LAUNCH, m->sx, m->sy);
     g_targets_in_air++;
 
-    //противоракета: расчет в момент старта ракеты.
+    //противоракета: Расчет в момент старта ракеты.
     //Ответный залп США (WV_RESP) сопровождается противоракетами всегда
     int abm_p = (m->wave == WV_RESP) ? 100 : DSCR_ABM_PROB_PERCENT;
     if ((int)(rnd() % 100) < abm_p && g_ms_n < DSCR_MAX_MISSILES) {
@@ -1011,7 +1005,7 @@ static void missile_launch(ms_t *m)
 }
 
 // ============================================================
-// Система «Периметр»: багровый ретранслятор и повторный удар
+// Система "Периметр": Красный ретранслятор и повторный удар
 // ============================================================
 static void perimeter_launch(void)
 {
@@ -1023,7 +1017,7 @@ static void perimeter_launch(void)
     m->tgt_side = TGT_RU;
     m->target = -1; m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
 
-    //старт — район Москвы, маршрут через всю РФ: запад -> Камчатка
+    //Старт — район Москвы, маршрут через всю РФ: Запад -> Камчатка
     const int *bp = BASES_RU[0];               // подмосковная позиция
     m->sx = lon_to_x(bp[0] + rnd_range(-25, 25));
     m->sy = lat_to_y(bp[1] + rnd_range(-20, 20));
@@ -1042,7 +1036,7 @@ static void perimeter_launch(void)
     msg_spawn("Система «Периметр» активирована", g_my + g_mh + 6, COL_ALERT);
     msg_spawn("Боевой сигнал ретранслируется", g_my + g_mh + 6, COL_TEXT);
 
-    //повторный удар: ракеты РФ активируются по мере пролета ретранслятора
+    //Повторный удар: Ракеты РФ активируются по мере пролета ретранслятора
     int n = DSCR_SECOND_RU_MIN +
             (int)(rnd() % (uint32_t)(DSCR_SECOND_RU_MAX - DSCR_SECOND_RU_MIN + 1));
     int flight = TRAIL_TOTAL / m->speed;
@@ -1053,7 +1047,7 @@ static void perimeter_launch(void)
         s->launch_at = m->born + flight * (i + 1) / (n + 1);
         s->target = -1; s->cx = -1; s->abm_bx = -1; s->trail_i = 0;
     }
-    //ответ США: с середины пролета «Периметра», с разбросом
+    //Ответ США: С середины пролета "Периметра", с разбросом
     int n2 = DSCR_US_RESPONSE_MIN +
              (int)(rnd() % (uint32_t)(DSCR_US_RESPONSE_MAX - DSCR_US_RESPONSE_MIN + 1));
     for (int i = 0; i < n2 && g_ms_n < DSCR_MAX_MISSILES; i++) {
@@ -1067,7 +1061,7 @@ static void perimeter_launch(void)
 }
 
 // ============================================================
-// Кадр: стирание -> моделирование -> отрисовка (только грязные зоны)
+// Кадр: Стирание -> моделирование -> отрисовка (только зоны перерисовки)
 // ============================================================
 static void frame(int dt)
 {
@@ -1114,7 +1108,7 @@ static void frame(int dt)
         m->prog += m->speed * dt;
         if (m->prog >= TRAIL_TOTAL) {
             if (m->wave == WV_PERIM) {
-                m->state = MS_DOWN;    // ретранслятор сошел с траектории
+                m->state = MS_DOWN;    // Ретранслятор сошел с траектории
                 msg_spawn("Ретрансляция боевого сигнала завершена",
                           g_my + g_mh + 6, COL_TEXT);
             } else {
@@ -1133,7 +1127,7 @@ static void frame(int dt)
         if (a->abm_prog >= 1024) a->abm_prog = 1024;
     }
 
-    //---- 3.5 «Периметр»: первый обмен ракетами из РФ завершен ----
+    //---- 3.5 "Периметр": первый обмен ракетами из РФ завершен ----
     if (!g_perimeter_launched && g_wave1_ru_total > 0) {
         int done = 0;
         for (int i = 0; i < g_ms_n; i++) {
@@ -1144,7 +1138,7 @@ static void frame(int dt)
         if (done >= g_wave1_ru_total) perimeter_launch();
     }
 
-    //---- 4. Перехват: сближение противоракеты с целью ----
+    //---- 4. Перехват: Сближение противоракеты с целью ----
     for (int i = 0; i < g_ms_n; i++) {
         ms_t *a = &g_ms[i];
         if (a->state != MS_FLY || !a->is_abm) continue;
@@ -1170,7 +1164,7 @@ static void frame(int dt)
         }
     }
 
-    //---- 5. Взрывы: старение ----
+    //---- 5. Взрывы -  Старение ----
     for (int i = 0; i < DSCR_MAX_BOOMS; i++) {
         boom_t *b = &g_boom[i];
         if (!b->active) continue;
@@ -1179,7 +1173,7 @@ static void frame(int dt)
         if (b->age >= b->life) b->active = 0;
     }
 
-    //---- 6. Надписи: истечение ----
+    //---- 6. Надписи - Истечение ----
     for (int i = 0; i < DSCR_MAX_MSGS; i++) {
         msg_t *m = &g_msg[i];
         if (m->active && (int)g_now >= m->die) msg_erase(m);
@@ -1398,10 +1392,10 @@ int main(int argc, char *argv[])
         uint32_t t2 = get_ticks();
         int dt = (int)(t2 - g_now);
         g_now = t2;
-        //yield при единственной задаче возвращается МГНОВЕННО (schedule видит
+        //yield при единственной задаче возвращается мгновенно (schedule видит
         //только себя и возвращается в нее же), поэтому между тиками (100 Гц)
         //цикл крутится много раз с dt=0. Клампить 0 в 1 нельзя — ракеты
-        //ускоряются в сотни раз. Не прошел реальный тик — только ждем.
+        //ускоряются в сотни раз. Не прошел реальный тик - ждем.
         if (dt <= 0) { yield(); continue; }
         if (dt > 30) dt = 30;
 
@@ -1423,7 +1417,7 @@ int main(int argc, char *argv[])
                 last_secs = left;
                 draw_countdown(left);
             }
-            //небольшая пауза после показа «00», чтобы отсчет был виден
+            //небольшая пауза после показа "00", чтобы отсчет был виден
             if (elapsed >= DSCR_WAVE_PAUSE_SEC * 100 + 50) {
                 last_secs = -1;
                 countdown_erase();               // убрать строку отсчета

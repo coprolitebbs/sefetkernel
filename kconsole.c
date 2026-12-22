@@ -45,7 +45,7 @@ uint32_t console_fgcolor = 0x00FFFFFF;
 uint32_t kbd_focus_tty = 0;
 
 //Делегированный режим (оконный менеджер Ring 3 рисует экран сам):
-//Ядро ведет только матрицы и состояние терминалов, все обращения к fb->
+//Ядро ведет только сетки ячеек и состояние терминалов, все обращения к fb->
 //(глифы, заливки, скролл, мигание курсора) гейтятся этим флагом.
 //Включается вместе с будущим SYS_WM_IOCTL, без него поведение прежнее
 static bool console_delegated = false;
@@ -128,9 +128,7 @@ void kernel_clipboard_clear(void)
 }
 
 //===============================================
-
-
-//Выделить слоту tty матрицу ячеек в kernel heap (ленивое выделение).
+//Выделить слоту tty сетку ячеек в kernel heap (ленивое выделение).
 //Синтаксис matrix[r][c] сохраняется за счет типа указателя
 bool tty_ensure_matrix(tty_t *t)
 {
@@ -152,10 +150,10 @@ bool tty_ensure_matrix(tty_t *t)
     return true;
 }
 
-//=== Область изменений матрицы: Прямоугольник и поколение для композитинга ===
+//=== Прямоугольник перерисовки: Область изменившихся ячеек сетки и итерацию для композитинга ===
 
-//Расширить прямоугольник изменений одной ячейкой и увеличить поколение.
-//Координаты вне матрицы игнорируются (пишущие точки уже клампят сами)
+//Расширить прямоугольник перерисовки одной ячейкой и увеличить итерацию.
+//Координаты вне сетки игнорируются (пишущие точки уже клампят сами)
 void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col)
 {
     if (!t || row >= t->console_rows || col >= t->console_cols) return;
@@ -177,7 +175,7 @@ void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col)
     t->dirty_generation++;
 }
 
-//Вся матрица изменена (clear/scroll/открытие слота): одним поколением,
+//Вся сетка изменена (clear/scroll/открытие слота): Одной итерацией,
 //чтобы всплеск изменений не накручивал счетчик лишний раз
 void tty_mark_dirty_all(tty_t *t)
 {
@@ -193,16 +191,16 @@ void tty_mark_dirty_all(tty_t *t)
 //=== Слоты терминалов окон ===
 
 //Открыть слот как терминал окна (WM_OP_TTY_OPEN):
-//Матрица, тракты вывода, редакторы строк и ринг клавиатуры сбрасываются,
-//вся матрица помечается изменённой - WM заберет содержимое и нарисует окно
+//Сетка, тракты вывода, редакторы строк и ринг клавиатуры сбрасываются,
+//вся сетка помечается изменённой - WM заберет содержимое и нарисует окно
 bool tty_wm_open_slot(uint32_t id)
 {
     if (id == 0 || id >= TTY_TERMINALS_COUNT) return false;
     tty_t *t = &tty_terminals[id];
     if (t->wm_open) return false;
-    if (!tty_ensure_matrix(t)) return false;   //не хватило kernel heap
+    if (!tty_ensure_matrix(t)) return false;   //Не хватило kernel heap
 
-    //Чистая матрица: пробелы в стартовой палитре терминала, прозрачный фон
+    //Чистая сетка: Пробелы в стартовой палитре терминала, прозрачный фон
     for (uint32_t r = 0; r < CONSOLE_ROWS; r++)
     {
         for (uint32_t c = 0; c < CONSOLE_COLS; c++)
@@ -249,7 +247,7 @@ bool tty_wm_open_slot(uint32_t id)
 }
 
 //Закрыть слот окна (WM_OP_TTY_CLOSE / развалка после смерти WM):
-//Матрица освобождается, редакторы гаснут, фокус уходит в системную консоль.
+//Сетка освобождается, редакторы гаснут, фокус уходит в системную консоль.
 //Живые процессы на терминале должен убить вызывающий до закрытия
 void tty_wm_close_slot(uint32_t id)
 {
@@ -273,10 +271,7 @@ void tty_wm_close_slot(uint32_t id)
     if (kbd_focus_tty == id) kbd_focus_tty = 0;
 }
 
-//Растеризация региона матрицы в пиксели экрана (WM_OP_TTY_BLIT):
-//Тот же путь, каким консольный режим рисует матрицу в kconsole_redraw_screen,
-//но в произвольное место экрана - раскладкой окна управляет WM.
-//Прозрачные ячейки (bg = 0xFFFFFFFF) заливаются fill_color окна
+//Растеризация региона сетки ячеек в пиксели экрана (WM_OP_TTY_BLIT)
 void kconsole_blit_cells_to_fb(tty_t *t, uint32_t row, uint32_t col,
                                uint32_t rows, uint32_t cols,
                                uint32_t px, uint32_t py, uint32_t fill_color)
@@ -294,8 +289,23 @@ void kconsole_blit_cells_to_fb(tty_t *t, uint32_t row, uint32_t col,
             uint32_t x = px + c * t->cell_w;
             uint32_t ch = t->matrix[row + r][col + c].codepoint;
             uint32_t bg = t->matrix[row + r][col + c].bg;
-            if (bg == 0xFFFFFFFF) bg = fill_color;
-            fb->fill_rect(x, y, t->cell_w, t->cell_h, bg);
+            if (bg == 0xFFFFFFFF)
+            {
+                //Прозрачная ячейка: Вернуть обои (тайл 8x8) или, когда обоев нет,
+                //залить цветом заливки окна
+                if (fb->clear_tile)
+                {
+                    fb->clear_tile(x, y, fill_color);
+                }
+                else
+                {
+                    fb->fill_rect(x, y, t->cell_w, t->cell_h, fill_color);
+                }
+            }
+            else
+            {
+                fb->fill_rect(x, y, t->cell_w, t->cell_h, bg);
+            }
             if (ch != ' ' && ch != 0)
             {
                 fb->draw_codepoint(x, y, ch, t->matrix[row + r][col + c].color);
@@ -308,9 +318,7 @@ void kconsole_blit_cells_to_fb(tty_t *t, uint32_t row, uint32_t col,
 
 //Перекачка событий из единого ринга драйвера клавиатуры в очередь tty,
 //находящегося в фокусе ввода.
-//Вызывается перед любым чтением ввода:
-//Перекачивать может любая задача, события всегда попадают в tty фокуса (kbd_focus_tty),
-//а не в tty читателя.
+//Вызывается перед любым чтением ввода
 //Пока фокус один (0), поведение эквивалентно прежнему единому рингу.
 //Выкачиваем до последнего события нажатия:
 //Отпускания, оставшиеся в ринге после последнего нажатия, уйдут вместе с следующим нажатием
@@ -531,7 +539,7 @@ static void parse_and_execute_ansi(tty_t *t, char cmd)
             //Терминальные координаты ANSI начинаются с 1,1
             int row = args[0] > 0 ? args[0] - 1 : 0;
             int col = args[1] > 0 ? args[1] - 1 : 0;
-            //Защита от выхода за границы текстовой матрицы консоли
+            //Защита от выхода за границы сетки ячеек консоли
             if (row >= t->console_rows) row = t->console_rows - 1;
             if (col >= t->console_cols) col = t->console_cols - 1;
             t->cursor_x = col * t->cell_w;
@@ -649,7 +657,7 @@ void kconsole_get_render_coords(uint32_t buffer_idx, uint32_t *out_x, uint32_t *
 
 //Отрисовка/восстановление одной ячейки мигающего курсора строки Ring-3.
 //draw_glyph=true  — нарисовать глиф курсора (cursor_code)
-//draw_glyph=false — восстановить содержимое ячейки из текстовой матрицы
+//draw_glyph=false — восстановить содержимое ячейки из сетки ячеек
 //В делегированном режиме глиф не рисуется:
 //Курсор рисует оконный менеджер, читая позицию курсора через SYS_WM_IOCTL
 static void kconsole_line_cursor_render_at(tty_t *t, uint32_t cell_x, uint32_t cell_y, bool draw_glyph)
@@ -1135,14 +1143,14 @@ void kconsole_scroll_up_to(tty_t *t)
         t->matrix[t->console_rows - 1][c].color = t->fgcolor;
         t->matrix[t->console_rows - 1][c].bg = 0xFFFFFFFF;
     }
-    //Матрица сдвинулась целиком - в делегированном режиме WM перерисует
-    //окно по полному прямоугольнику изменений (пиксельного скролла у него нет)
+    //Сетка сдвинулась целиком - в делегированном режиме WM перерисует
+    //окно по полному прямоугольнику перерисовки (пиксельного скролла у него нет)
     tty_mark_dirty_all(t);
 
     if (console_delegated)
     {
-        //Делегированный режим: Пиксельный скролл экрана выполняет оконный менеджер
-        //(или перерисовывает окно по изменению матрицы)
+        //Делегированный режим:
+        //Пиксельный скролл экрана выполняет оконный менеджер (или перерисовывает окно по изменению сетки)
     }
     else
     {
@@ -1438,11 +1446,11 @@ void kconsole_init(void)
         //Пер-tty очередь клавиатуры - пустая
         tty_terminals[t].kbd_head = 0;
         tty_terminals[t].kbd_tail = 0;
-        //Матрица ленивая: Выделяем только слоту 0 (системная консоль).
+        //Сетка ленивая: Выделяем только слоту 0 (системная консоль).
         //Слоты окон выделятся при первом выводе в них
         tty_terminals[t].matrix = nullptr;
         tty_terminals[t].matrix_alloc = false;
-        //Оконный фундамент: слоты окон закрыты, область изменений пустая
+        //Оконный фундамент: слоты окон закрыты, прямоугольник перерисовки пуст
         tty_terminals[t].wm_open = false;
         tty_terminals[t].dirty_generation = 0;
         tty_terminals[t].dirty_any = false;
@@ -1457,7 +1465,7 @@ void kconsole_init(void)
         }
     }
 
-    //Системная консоль существует всегда - матрица нужна сразу
+    //Системная консоль существует всегда - сетка нужна сразу
     tty_ensure_matrix(&tty_terminals[0]);
     current_tty = &tty_terminals[0];
 }
@@ -1552,7 +1560,7 @@ void kconsole_reconfigure(cfg_file_t *cfg)
             tty_terminals[t].fgcolor = console_fgcolor;
             tty_terminals[t].bgcolor = console_bgcolor;
         }
-        //Накатываем новые цвета текстовых символов на матрицу системной консоли
+        //Накатываем новые цвета текстовых символов на сетку системной консоли
         if (tty_terminals[0].matrix)
         {
             for (uint32_t r = 0; r < tty_terminals[0].console_rows; r++)
@@ -1563,7 +1571,7 @@ void kconsole_reconfigure(cfg_file_t *cfg)
                 }
             }
         }
-        //Чисто заливаем видеоматрицу экрана новым цветом фона
+        //Перекрашиваем экран целиком новым цветом фона
         kconsole_clear_screen();
         //kprintf("[ACPI] Display reconfigured dynamically. Theme applied successfully.\n");
     }
@@ -1605,7 +1613,7 @@ void kconsole_mode_changed(void)
         tty_terminals[t].console_cols = cols;
         tty_terminals[t].console_rows = rows;
 
-        //сброс позиций вывода и редакторов строк - содержимое набранных строк не сохраняем,
+        //Сброс позиций вывода и редакторов строк - содержимое набранных строк не сохраняем,
         //после смены разрешения экран все равно чист
         tty_terminals[t].cursor_x = 0;
         tty_terminals[t].cursor_y = 0;

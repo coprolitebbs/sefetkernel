@@ -41,7 +41,6 @@ static uint32_t part_le32(const uint8_t *p)
 }
 
 //Локальный вывод в COM1 (0x3F8) для диагностики скана разделов
-
 static void blk_com_puts(const char *s)
 {
     while (*s)
@@ -62,6 +61,13 @@ static void blk_com_puthex32(uint32_t v)
     }
 }
 
+//Диагностика ATA: Cтатус и регистр ошибок последней неудачной команды чтения.
+//Заполняются в ata_pio_read, печатаются сканом разделов
+//err=0x10 (IDNF) - LBA за пределами емкости диска (диск меньше таблицы разделов),
+//err=0x04 (ABRT) - команда не поддержана устройством,
+//err=0x00 - готовности DRQ так и не дождались (тайм-аут цикла опроса)
+static volatile uint8_t ata_diag_status = 0;
+static volatile uint8_t ata_diag_error  = 0;
 
 //Устройство начинается с "fd" — дискета (fd0/fd1) или USB-дискета (fduN);
 //определение ниже, в блоке реестра
@@ -103,8 +109,6 @@ block_driver_api_t *api_ptr;
 description_driver_api_t descr_api;
 
 //  ----- внутренние функции  -----
-
-
 // ATA PIO
 
 void ata_soft_reset(uint16_t base)
@@ -121,12 +125,12 @@ void ata_soft_reset(uint16_t base)
 
 int ata_identify(uint16_t base, uint8_t slave, uint16_t *out_identify)
 {
-    //Если канал залип — программный сброс
+    //Если канал залип - программный сброс
     uint32_t pre = 500000;
     while ((inb(base + 7) & 0x80) && --pre);
     if (pre == 0) ata_soft_reset(base);
 
-    //Если DRQ=1 (данные от предыдущей команды не вычитаны) — вычитать
+    //Если DRQ=1 (данные от предыдущей команды не вычитаны) - вычитать
     if (inb(base + 7) & 0x08)
     {
         __asm__ __volatile__("cld");
@@ -153,8 +157,7 @@ int ata_identify(uint16_t base, uint8_t slave, uint16_t *out_identify)
         return FS_IO_ERROR; //no drive
     }
 
-    //BSY=0. Цикл-флаг вместо while(--timeout): при ответе ровно на последней
-    //итерации --timeout обнулял счетчик и успех засчитывался как таймаут
+    //BSY=0. Цикл-флаг вместо while(--timeout):
     uint32_t timeout = 500000;
     for (;;)
     {
@@ -186,8 +189,7 @@ int ata_identify(uint16_t base, uint8_t slave, uint16_t *out_identify)
         return FS_IO_ERROR;
     }
 
-    //DRQ=1 (данные IDENTIFY готовы). Тот же цикл-флаг, плюс ERR проверяем
-    //внутри цикла, а не после него
+    //DRQ=1 (данные IDENTIFY готовы)
     timeout = 500000;
     for (;;)
     {
@@ -244,8 +246,19 @@ int ata_pio_read(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, voi
         {
             status = inb(base + 7);
             if (!(status & 0x80) && (status & 0x08)) break;   //готов: BSY=0, DRQ=1
-            if (status & 0x01) return FS_IO_ERROR;            //ERR - ждать нечего
-            if (timeout == 0) return FS_IO_ERROR;             //бюджет кончился
+            if (status & 0x01)
+            {
+                //ERR: регистр Error (base+1) поясняет причину (IDNF/ABRT/UNC...)
+                ata_diag_status = status;
+                ata_diag_error  = inb(base + 1);
+                return FS_IO_ERROR;                           //ERR - ждать нечего
+            }
+            if (timeout == 0)
+            {
+                ata_diag_status = status;
+                ata_diag_error  = 0;                          //ERR не было - тайм-аут
+                return FS_IO_ERROR;
+            }
             timeout--;
         }
 
@@ -284,7 +297,7 @@ int ata_pio_write(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, co
             status = inb(base + 7);
             if (!(status & 0x80) && (status & 0x08)) break;   //готов: BSY=0, DRQ=1
             if (status & 0x01) return FS_IO_ERROR;            //ERR - ждать нечего
-            if (timeout == 0) return FS_IO_ERROR;             //бюджет кончился
+            if (timeout == 0) return FS_IO_ERROR;
             timeout--;
         }
 
@@ -297,7 +310,7 @@ int ata_pio_write(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, co
             status = inb(base + 7);
             if (!(status & 0x80)) break;                      //BSY=0 - устройство приняло
             if (status & 0x01) return FS_IO_ERROR;            //ERR - ждать нечего
-            if (timeout == 0) return FS_IO_ERROR;             //бюджет кончился
+            if (timeout == 0) return FS_IO_ERROR;
             timeout--;
         }
     }
@@ -434,8 +447,8 @@ int block_enum_devices(int index, block_info_t *out)
 {
     floppy_ensure_init();
     if (index < 0) return FS_NOT_FOUND;
-    //Компактное перечисление: index — это порядковый номер среди используемых
-    //слотов (дырки от unregister_device пропускаются)
+    //Компактное перечисление:
+    //index — это порядковый номер среди используемых слотов (дырки от unregister_device пропускаются)
     int seen = 0;
     for (int i = 0; i < devices_count; i++)
     {
@@ -521,7 +534,7 @@ static int block_register_partition(uint32_t disk_id, uint32_t num,
     if (start_lba + count > devices_ptr[disk_id].sector_count)
     {
         //Хвост раздела за объявленной диску ёмкостью - регистрируем и его:
-        //так бывает при несовпадении геометрии носителя и таблицы разделов.
+        //Так бывает при несовпадении геометрии носителя и таблицы разделов.
         blk_com_puts("[BLK] ");
         blk_com_puts(name);
         blk_com_puts(" end beyond reported capacity, registering anyway\n");
@@ -573,7 +586,17 @@ int block_scan_partitions(uint32_t disk_id)
     if (block_dev_is_floppy(d)) return FS_OK;    //fd0/fd1/fdu0 — цельные устройства
 
     uint8_t sec[SECTOR_SIZE];
-    if (d->read_fn(d->priv, 0, 1, sec) != FS_OK) return FS_IO_ERROR;
+    if (d->read_fn(d->priv, 0, 1, sec) != FS_OK)
+    {
+        blk_com_puts("[BLK] scan ");
+        blk_com_puts(d->name);
+        blk_com_puts(": MBR read error (ata status=");
+        blk_com_puthex32(ata_diag_status);
+        blk_com_puts(" err=");
+        blk_com_puthex32(ata_diag_error);
+        blk_com_puts(")\n");
+        return FS_IO_ERROR;
+    }
     if (sec[510] != 0x55 || sec[511] != 0xAA) return FS_OK;   //таблицы нет
 
     uint64_t ext_start = 0;
@@ -597,6 +620,9 @@ int block_scan_partitions(uint32_t disk_id)
 
     if (!has_ext) return FS_OK;
 
+    //Емкость диска по IDENTIFY (word 60/61) - база для классификации отказов ниже
+    uint32_t cap = devices_ptr[disk_id].sector_count;
+
     //Цепочка EBR:
     //запись 0 — логический диск (старт относительно этого EBR),
     //запись 1 — следующий EBR (старт относительно начала extended)
@@ -604,6 +630,21 @@ int block_scan_partitions(uint32_t disk_id)
     uint32_t logical = 5;
     for (int chain = 0; chain < 32 && logical <= 31; chain++)
     {
+        //EBR за объявленной емкостью диска: диск в конфигурации машины/эмулятора
+        //меньше таблицы разделов (так бывает, когда образ пересоздают больше,
+        //а диск в настройках остается старым). Команду можно не посылать -
+        //устройство ответит IDNF, логические разделы все равно недостижимы
+        if (ebr_lba >= cap)
+        {
+            blk_com_puts("[BLK] scan ");
+            blk_com_puts(d->name);
+            blk_com_puts(": EBR at LBA ");
+            blk_com_puthex32((uint32_t)ebr_lba);
+            blk_com_puts(" beyond drive capacity ");
+            blk_com_puthex32(cap);
+            blk_com_puts(" sectors - drive smaller than partition table\n");
+            break;
+        }
         //Обрыв цепочки
         if (d->read_fn(d->priv, ebr_lba, 1, sec) != FS_OK)
         {
@@ -611,7 +652,11 @@ int block_scan_partitions(uint32_t disk_id)
             blk_com_puts(d->name);
             blk_com_puts(": EBR read error at LBA ");
             blk_com_puthex32((uint32_t)ebr_lba);
-            blk_com_puts(" - logical partitions lost\n");
+            blk_com_puts(" (ata status=");
+            blk_com_puthex32(ata_diag_status);
+            blk_com_puts(" err=");
+            blk_com_puthex32(ata_diag_error);
+            blk_com_puts(") - logical partitions lost\n");
             break;
         }
         if (sec[510] != 0x55 || sec[511] != 0xAA)
@@ -620,7 +665,9 @@ int block_scan_partitions(uint32_t disk_id)
             blk_com_puts(d->name);
             blk_com_puts(": EBR signature missing at LBA ");
             blk_com_puthex32((uint32_t)ebr_lba);
-            blk_com_puts(" - logical partitions lost\n");
+            blk_com_puts(" (drive capacity ");
+            blk_com_puthex32(cap);
+            blk_com_puts(") - logical partitions lost\n");
             break;
         }
 
