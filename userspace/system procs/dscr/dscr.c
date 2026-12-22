@@ -743,6 +743,8 @@ static void msg_spawn(const char *text, int y, uint32_t color)
         return;                               // свободных слотов нет
     }
     //Все попытки попали на занятые места — надпись пропускаем
+}
+
 
 static void msg_erase(msg_t *m)
 {
