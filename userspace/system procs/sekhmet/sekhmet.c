@@ -50,7 +50,7 @@ int history_browse_idx = -1;
 char startup_paths[MAX_ENV_PATHS][MAX_PATH_LEN];
 int startup_paths_count = 0;
 char greeting[128], greeting2[150], appname[32], prompt_format[128], help_path[128], help_notfound[64];
-char f_execute_mess[64], wallp_load[32], f_cd_mess[64], exit_mess[64], awake_mess[20], awake_failed_mess[64];
+char f_execute_mess[64], wallp_load[32], f_cd_mess[128], exit_mess[64], awake_mess[20], awake_failed_mess[64];
 //Имя текущего пользователя терминала.
 //Заполняется командой chuser
 //(начальный вход делает login — shell имени не знает, поэтому до chuser
@@ -1327,7 +1327,7 @@ void load_config(void)
     printf(".");
     cfg_read_string(cfg, "messages", "wallp_load", "Loading wallpaper...", wallp_load, 32);
     printf(".");
-    cfg_read_string(cfg, "messages", "f_cd", "cd: no such file or directory", f_cd_mess, 64);
+    cfg_read_string(cfg, "messages", "f_cd", "cd: no such file or directory", f_cd_mess, 128);
     printf(".");
     cfg_read_string(cfg, "messages", "exit_mess", "shell session dissolved. Looming into darkness", exit_mess, 64);
     printf(".");
