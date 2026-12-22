@@ -32,12 +32,11 @@
 //  Под обычным (не-su) пользователем chown отвергнет ядро - не страшно:
 //  Владелец остаётся прежним, а доступ суперпользователям даёт su-флаг.
 //
-//Отсутствие работы — не ошибка (все случаи — тихий выход 0):
+//Отсутствие работы (тихий выход 0):
 //  - нет имени пользователя (загрузка без входа, например дискетка);
-//  - нет /home (дискетка: /config/boot/amount.cfg туда не кладётся, автомонтирования нет;
-//    проверяем именно точку монтирования, чтобы не создавать папки в корневой ФС,
-//    если automount не сработал);
 //  - /home/<имя> уже существует.
+//Есть /home - используем как есть
+//Нет /home вовсе - сообщаем и выходим (код 1).
 //На дискетные образы mkuserdir не ставится вовсе.
 //Если программы нет на диске, ядро просто не заспавнит её (task_spawn_from_file вернёт NULL)
 //и загрузка продолжится как ни в чём не бывало.
@@ -45,32 +44,11 @@
 #include "../../include/ustd.h"
 #include "../../include/uconfig.h"
 #include "../../include/fileattrs.h"
-#include "../../include/mount_structures.h"
 #include "../../include/syscall.h"    //CHOWN_KEEP (SYS_CHOWN: поле не менять)
 
 #define HOME_ROOT      "/home"
 #define HOME_DIR_MODE  0770    //rwxrwx---: владелец + группа superuser, остальным нет
 #define GROUPS_CFG     "/config/boot/groups.cfg"
-
-//Убедимся, что /home — это именно точка монтирования (sda5 из amount.cfg),
-//а не просто каталог-заглушка в корневой ФС: если automount не отработал,
-//домашние папки создавать некуда
-static bool home_is_mounted(void)
-{
-    int n = u_get_mount_count();
-    for (int i = 0; i < n; i++)
-    {
-        u_mount_info_t mi;
-        if (u_get_mount_info(i, &mi) != 0) continue;
-        if (mi.mount_point[0] == '/' && mi.mount_point[1] == 'h' &&
-            mi.mount_point[2] == 'o' && mi.mount_point[3] == 'm' &&
-            mi.mount_point[4] == 'e' && mi.mount_point[5] == '\0')
-        {
-            return true;
-        }
-    }
-    return false;
-}
 
 int main(int argc, char *argv[])
 {
@@ -84,10 +62,12 @@ int main(int argc, char *argv[])
         return 0;   //загрузка без входа — создавать некому
     }
 
-    //2) /home должен существовать и быть смонтированным томом
-    if (!directoryexists(HOME_ROOT) || !home_is_mounted())
+    //2) /home должна существовать - используем как есть, смонтирована или нет.
+    //Нет вовсе (кривой образ) - сообщаем и выходим
+    if (!directoryexists(HOME_ROOT))
     {
-        return 0;
+        printf("mkuserdir: Папка %s не найдена, домашняя папка не создана\n", HOME_ROOT);
+        return 1;
     }
 
     //3) Путь /home/<имя>

@@ -1986,6 +1986,158 @@ void systemcall_chuser(struct regs *r)
     r->eax = 0;
 }
 
+//SYS_GETUSER (ebx = char *buf, ecx = размер буфера):
+//Имя текущего пользователя:
+//uid активной задачи резолвится по
+// /config/boot/users.cfg (перебор секций {user:имя}, ключ uid=).
+//Обратное SYS_CHUSER - вместо сверки пароля просто ищем uid.
+//eax = длина имени (буфер терминирован), -1 = имени нет:
+//UID_NOBODY (не залогинен), uid вне users.cfg (дискетка без входа),
+//нет users.cfg.
+//Буфер пользователя не пишется при -1
+void systemcall_getuser(struct regs *r)
+{
+    char *user_buf = (char *)r->ebx;
+    uint32_t buf_size = (uint32_t)r->ecx;
+    if (!user_buf || buf_size == 0 || (uint32_t)user_buf < USER_VA_BASE)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    task_t *t = current_task;
+    if (!t || t->uid == UID_NOBODY)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    cfg_file_t *cfg = cfg_open("/config/boot/users.cfg", FS_OPEN_READ, true);
+    if (!cfg)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    //Перебор секций users.cfg: {user:имя} -> uid=... ищем uid задачи
+    char found[32];
+    uint32_t found_len = 0;
+    bool ok = false;
+
+    int idx = 0;
+    char sec[80];
+    while (cfg_enum_sections(cfg, &idx, sec, sizeof(sec)))
+    {
+        //Только секции пользователей ("user:имя")
+        if (sec[0] != 'u' || sec[1] != 's' || sec[2] != 'e' ||
+            sec[3] != 'r' || sec[4] != ':') continue;
+
+        const char *name = sec + 5;
+        if (name[0] == '\0') continue;
+
+        int uid_val = cfg_read_int(cfg, sec, "uid", -1);
+        if (uid_val >= 0 && (uint32_t)uid_val == t->uid)
+        {
+            uint32_t n = 0;
+            while (name[n] != '\0' && n < sizeof(found) - 1)
+            {
+                found[n] = name[n];
+                n++;
+            }
+            found[n] = '\0';
+            found_len = n;
+            ok = true;
+            break;
+        }
+    }
+    cfg_close(cfg);
+
+    if (!ok)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    //Копия в буфер процесса (схема systemcall_get_current_work_dir)
+    if (found_len > buf_size - 1) found_len = buf_size - 1;
+    for (uint32_t i = 0; i < found_len; i++) user_buf[i] = found[i];
+    user_buf[found_len] = '\0';
+    r->eax = found_len;
+}
+
+//SYS_CHMOD (ebx = const char *path, ecx = mode):
+//Смена прав пути (Unix DAC).
+//Только rwx-биты 0..0777, тип файла (0xF000) сохраняет драйвер ФС.
+//Менять права может владелец объекта или su (потоки ядра приравнены к su).
+//Тома без прав (FAT12) -> VFS_STATUS_NOT_SUPPORTED
+void systemcall_chmod(struct regs *r)
+{
+    const char *user_path = (const char *)r->ebx;
+    uint32_t mode = (uint32_t)r->ecx;
+    if (!user_path)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    //Динамическая аллокация в куче Ring 0 для защиты 4 КБ стека ядра
+    //(схема systemcall_mkdir)
+    char *kernel_path = (char *)kmalloc(VFS_PATH_MAX);
+    char *absolute_path = (char *)kmalloc(VFS_PATH_MAX);
+    if (!kernel_path || !absolute_path)
+    {
+        if (kernel_path) kfree(kernel_path);
+        if (absolute_path) kfree(absolute_path);
+        r->eax = (uint32_t)-1;
+        return;
+    }
+    memset(kernel_path, 0, VFS_PATH_MAX);
+    for (int i = 0; i < (VFS_PATH_MAX - 1) && user_path[i] != '\0'; i++)
+    {
+        kernel_path[i] = user_path[i];
+    }
+    //Относительный путь -> абсолютный по CWD активного процесса
+    vfs_resolve_relative_path(kernel_path, absolute_path);
+    kfree(kernel_path);
+    r->eax = vfs_chmod(absolute_path, mode);
+    kfree(absolute_path);
+}
+
+//SYS_CHOWN (ebx = const char *path, ecx = uid, edx = gid):
+//Смена владельца/группы пути (Unix DAC). CHOWN_KEEP = поле не менять.
+//Только su (потоки ядра - как su). ext2 хранит 16-битные uid/gid -
+//значения выше 0xFFFF отвергает vfs_chown
+void systemcall_chown(struct regs *r)
+{
+    const char *user_path = (const char *)r->ebx;
+    uint32_t uid = (uint32_t)r->ecx;
+    uint32_t gid = (uint32_t)r->edx;
+    if (!user_path)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+
+    char *kernel_path = (char *)kmalloc(VFS_PATH_MAX);
+    char *absolute_path = (char *)kmalloc(VFS_PATH_MAX);
+    if (!kernel_path || !absolute_path)
+    {
+        if (kernel_path) kfree(kernel_path);
+        if (absolute_path) kfree(absolute_path);
+        r->eax = (uint32_t)-1;
+        return;
+    }
+    memset(kernel_path, 0, VFS_PATH_MAX);
+    for (int i = 0; i < (VFS_PATH_MAX - 1) && user_path[i] != '\0'; i++)
+    {
+        kernel_path[i] = user_path[i];
+    }
+    vfs_resolve_relative_path(kernel_path, absolute_path);
+    kfree(kernel_path);
+    r->eax = vfs_chown(absolute_path, uid, gid);
+    kfree(absolute_path);
+}
+
 void systemcall_tty_set_flags(struct regs *r)
 {
     //ebx = new_flags, ecx = mask (0 = писать все биты)
@@ -2807,6 +2959,10 @@ void syscalls_table_init(void)
     syscalls_table[SYS_GETGID].func = &systemcall_get_gid;
     //Смена пользователя текущей задачей (chuser в shell)
     syscalls_table[SYS_CHUSER].func = &systemcall_chuser;
+    //Имя текущего пользователя (uid -> users.cfg) и права пути (Unix DAC)
+    syscalls_table[SYS_GETUSER].func = &systemcall_getuser;
+    syscalls_table[SYS_CHMOD].func   = &systemcall_chmod;
+    syscalls_table[SYS_CHOWN].func   = &systemcall_chown;
     syscalls_table[SYS_GETSU].func  = &systemcall_get_su;
     //Номер управляющего терминала текущей задачи (оконный фундамент)
     syscalls_table[SYS_GET_TTY_ID].func = &systemcall_get_tty_id;
