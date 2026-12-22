@@ -210,7 +210,7 @@ void draw_shutdown_window(const char *title, const char *const *lines, uint32_t 
     //Текст заголовка по центру шапки
     uint32_t t_x = box_x + (box_w - title_text_len * cell_w) / 2;
     uint32_t t_y = box_y + 1 + (title_h - 8) / 2;
-    kernel_draw_string(t_x,              t_y, " [OK] ", c_title_fg);
+    kernel_draw_string(t_x,              t_y, "", c_title_fg);
     kernel_draw_string(t_x + 6 * cell_w, t_y, title,     c_title_fg);
 
     //Строки статуса по центру окна
