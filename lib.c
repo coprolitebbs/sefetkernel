@@ -17,6 +17,8 @@
 
 #include "include-kernel/lib.h"
 
+
+
 void *memset(void *s, int c, size_t n)
 {
     unsigned char *p = (unsigned char*)s;
@@ -421,3 +423,6 @@ int streq(const char *a, const char *b)
     }
     return (*a == *b);
 }
+
+
+

@@ -169,10 +169,8 @@ static void line_fix_anchor_after_scroll(int end_row, int end_col)
 static alias_t g_aliases[MAX_ALIASES];
 static int     g_alias_count = 0;
 
-//uint32_t loading_start_pos = 0;
-//uint32_t loading_end_pos = 0;
+
 uint32_t loading_pos = 0;
-//uint32_t loading_delim = 0;
 float loading_delim_f = 0.f;
 
 uint32_t loading_screen_start_pos = 0;

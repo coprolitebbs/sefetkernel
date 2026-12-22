@@ -23,11 +23,18 @@
 static char     g_out[16384];
 static unsigned g_pos = 0;
 
-static void out_reset(void) { g_pos = 0; }
+static void out_reset(void)
+{
+    g_pos = 0;
+}
 
 static void out_flush(void)
 {
-    if (g_pos) { fm_console_write(g_out, g_pos); g_pos = 0; }
+    if (g_pos)
+    {
+        fm_console_write(g_out, g_pos);
+        g_pos = 0;
+    }
 }
 
 static void out_put(char c)
@@ -43,9 +50,18 @@ static void out_str(const char *s)
 
 static void out_uint(unsigned v)
 {
-    char b[12]; int n = 0;
-    if (!v) { out_put('0'); return; }
-    while (v) { b[n++] = '0' + (v % 10); v /= 10; }
+    char b[12];
+    int n = 0;
+    if (!v)
+    {
+        out_put('0');
+        return;
+    }
+    while (v)
+    {
+        b[n++] = '0' + (v % 10);
+        v /= 10;
+    }
     while (n) out_put(b[--n]);
 }
 
@@ -70,8 +86,16 @@ void ui_shutdown(void)
     out_flush();
 }
 
-void ui_begin_frame(void) { out_reset(); out_str("\x1B[H"); }
-void ui_end_frame(void)   { out_str("\x1B[0m"); out_flush(); }
+void ui_begin_frame(void)
+{
+    out_reset();
+    out_str("\x1B[H");
+}
+void ui_end_frame(void)
+{
+    out_str("\x1B[0m");
+    out_flush();
+}
 
 void ui_goto(int x, int y)
 {
@@ -86,7 +110,11 @@ void ui_goto(int x, int y)
 void ui_color(int fg, int bg, int bold)
 {
     out_str("\x1B[");
-    if (bold) { out_put('1'); out_put(';'); }
+    if (bold)
+    {
+        out_put('1');
+        out_put(';');
+    }
     out_uint((unsigned)(fg + 30));
     out_put(';');
     out_uint((unsigned)(bg + 40));
@@ -114,14 +142,32 @@ void ui_color_rgb(unsigned fg, unsigned bg)
 }
 
 
-void ui_reset_color(void) { out_str("\x1B[0m"); }
-void ui_inverse(void)     { out_str("\x1B[7m"); }
-void ui_puts(const char *s) { out_str(s); }
-void ui_putc(char c) { out_put(c); }
-void ui_pad(int count) { while (count-- > 0) out_put(' '); }
+void ui_reset_color(void)
+{
+    out_str("\x1B[0m");
+}
+void ui_inverse(void)
+{
+    out_str("\x1B[7m");
+}
+void ui_puts(const char *s)
+{
+    out_str(s);
+}
+void ui_putc(char c)
+{
+    out_put(c);
+}
+void ui_pad(int count)
+{
+    while (count-- > 0) out_put(' ');
+}
 
 // Стереть до конца строки (не двигает курсор, не скроллит)
-void ui_clear_eol(void) { out_str("\x1B[K"); }
+void ui_clear_eol(void)
+{
+    out_str("\x1B[K");
+}
 
 // Записать строку, при необходимости обрезав, добить пробелами до max-1.
 // Не трогает последнюю ячейку строки — безопасно и для последней строки экрана.
@@ -130,18 +176,34 @@ void ui_putn(const char *s, int max)
     if (max <= 1) return;
     int limit = max - 1;
     int i = 0;
-    while (s[i] && i < limit) { out_put(s[i]); i++; }
-    while (i < limit) { out_put(' '); i++; }
+    while (s[i] && i < limit)
+    {
+        out_put(s[i]);
+        i++;
+    }
+    while (i < limit)
+    {
+        out_put(' ');
+        i++;
+    }
 }
 
 //Как ui_putn, но добивает остаток строки через \x1B[K, чтобы визуально залить всю ширину цветом фона.
-//Безопасно в самой нижней строке — SEFET OS  не сдвигает курсор при K, а вызовы
+//Безопасно в самой нижней строке — Sefet OS  не сдвигает курсор при K, а вызовы
 //fill_rect/clear_tile проходят по всей строке без wrap'а и без scroll_up.
 void ui_putn_eol(const char *s, int max)
 {
-    if (max <= 1) { out_str("\x1B[K"); return; }
+    if (max <= 1)
+    {
+        out_str("\x1B[K");
+        return;
+    }
     int limit = max - 1;
     int i = 0;
-    while (s[i] && i < limit) { out_put(s[i]); i++; }
+    while (s[i] && i < limit)
+    {
+        out_put(s[i]);
+        i++;
+    }
     out_str("\x1B[K");
 }

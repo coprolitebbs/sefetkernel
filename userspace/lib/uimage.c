@@ -1551,7 +1551,9 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
             close(fd);
             return NULL;
         }
+
     }
+
     close(fd);
     if (loading_struct && loading_struct->stop_loading_phase)
         loading_struct->stop_loading_phase();
@@ -1569,6 +1571,7 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
     {
         return NULL;
     }
+
     //Конверсия в целевой формат — как в load_tga_to_buffer()
     uint32_t dest_size_bytes = target_h * target_pitch;
     uint8_t *dest_canvas = (uint8_t *)malloc(dest_size_bytes);
@@ -1646,7 +1649,6 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
             }
         }
     }
-
     free(src_pixels);
     return dest_canvas;
 }

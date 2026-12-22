@@ -32,5 +32,7 @@ typedef struct
 
 void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t count);
 
+//Графическое окно завершения работы
+void draw_shutdown_window(const char *title, const char *const *lines, uint32_t count, const char *footer);
 
 #endif
