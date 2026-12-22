@@ -675,6 +675,36 @@ int u_chuser(const char *name, const char *pass)
     return ret;
 }
 
+//=== Учётная запись и права (Unix DAC) ===
+
+//SYS_GETUSER: Имя текущего пользователя.
+//Ядро резолвит uid задачи по /config/boot/users.cfg (секции {user:имя}).
+//Возврат: длина имени (буфер терминирован) или -1 = не залогинен / uid вне users.cfg
+int u_getuser(char *buf, uint32_t size)
+{
+    int ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_GETUSER), "b"(buf), "c"(size) : "memory");
+    return ret;
+}
+
+//SYS_CHMOD: Смена прав пути (только rwx-биты, тип файла сохраняет драйвер).
+//0 = успех, < 0 = отказ/нет прав/том без прав (FAT12 -> NOT_SUPPORTED)
+int u_chmod(const char *path, uint32_t mode)
+{
+    int ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_CHMOD), "b"(path), "c"(mode) : "memory");
+    return ret;
+}
+
+//SYS_CHOWN: Смена владельца/группы пути (только su);
+//CHOWN_KEEP = не менять
+int u_chown(const char *path, uint32_t uid, uint32_t gid)
+{
+    int ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_CHOWN), "b"(path), "c"(uid), "d"(gid) : "memory");
+    return ret;
+}
+
 
 int u_locale_get(void)
 {

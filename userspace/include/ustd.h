@@ -121,6 +121,18 @@ uint32_t u_getttyid(void);
 //Аутентификация в ядре: 0 = успех, < 0 = неверное имя/пароль.
 //Креды меняются у вызвавшей задачи и в сессии терминала.
 int      u_chuser(const char *name, const char *pass);
+
+//=== Учётная запись и права (Unix DAC) ===
+//SYS_GETUSER: Имя текущего пользователя (ядро резолвит uid по users.cfg).
+//buf заполняется именем с терминатором; возврат - длина имени (>=0) или
+//-1 = не залогинен / uid вне users.cfg (загрузка без входа, например дискетка)
+int      u_getuser(char *buf, uint32_t size);
+//SYS_CHMOD: Смена прав пути (только rwx-биты, тип файла сохраняет драйвер).
+//0 = успех, < 0 = отказ/нет прав/том без прав (FAT12)
+int      u_chmod(const char *path, uint32_t mode);
+//SYS_CHOWN: Смена владельца/группы пути (только su); CHOWN_KEEP = не менять
+int      u_chown(const char *path, uint32_t uid, uint32_t gid);
+
 int u_locale_get(void);
 int u_locale_get_keymap(locale_keymap_t *out);
 void u_get_console_geometry(uint32_t *cols, uint32_t *rows,uint32_t *cell_w, uint32_t *cell_h);

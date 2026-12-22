@@ -154,6 +154,31 @@
 //инстансы Сехмет в окнах обои не трогают
 #define SYS_GET_TTY_ID            85
 
+//=== Учётная запись и права (Unix DAC) ===
+//SYS_GETUSER:
+//ebx = char *user_buf, ecx = размер буфера (имя + терминатор).
+//-> eax = длина имени текущего пользователя, -1 = имени нет.
+//Ядро резолвит uid задачи по /config/boot/users.cfg (секции {user:имя}).
+//Для задач без сессии (UID_NOBODY) и uid вне users.cfg (загрузка без входа,
+//например дискетка) вернётся -1 - вызывающий подставляет "unknown".
+//Буфер всегда терминируется нулём
+#define SYS_GETUSER               86
+
+//SYS_CHMOD:
+//ebx = const char *path, ecx = mode (только rwx-биты 0..0777).
+//Тип файла (старшие биты 0xF000) сохраняет драйвер ФС.
+//Unix DAC: Менять права может владелец объекта и su (потоки ядра - как su).
+//Тома без прав (FAT12) -> -8 (NOT_SUPPORTED)
+#define SYS_CHMOD                 87
+
+//SYS_CHOWN:
+//ebx = const char *path, ecx = uid, edx = gid; CHOWN_KEEP = поле не менять.
+//Смена владельца/группы - только su (аналог root в Linux).
+//ext2 хранит 16-битные uid/gid: Значения выше 0xFFFF отвергаются
+#define SYS_CHOWN                 88
+
+#define CHOWN_KEEP                0xFFFFFFFFu
+
 //=== SYS_WM_IOCTL (83): op-протокол оконного менеджера (Ring 3) ===
 //eax = SYS_WM_IOCTL, ebx = op, ecx = void *uarg (Ring 3), edx = uarg_size
 //-> eax = WM_OK (0) или WM_ERR_* (отрицательные)

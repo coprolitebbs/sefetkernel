@@ -85,7 +85,8 @@ static void u32_to_dec(uint32_t v, char *out) {
 }
 
 //Собирает "NN%" — знак '%' кладём прямо в буфер, не через формат,
-//иначе ustd.c-овский printf съест его как спецификатор. printf у нас пока кривой
+//иначе ustd.c-овский printf съест его как спецификатор.
+//printf у нас пока кривой
 static void build_pct_string(uint32_t pct, char *out) {
     u32_to_dec(pct, out);
     int i = 0;
@@ -232,8 +233,9 @@ static void draw_art(const char *const *lines, const unsigned char *colors, int 
     printf("\x1B[0m");
 }
 
-// Печать логотипа построчно. Цвета зашиты в сами строки ANSI-кодами
-// Каждая строка начинается с \x1B[0m — сбрасывает bg, чтобы ведущие пробелы не красились.
+//Печать логотипа построчно.
+//Цвета зашиты в сами строки ANSI-кодами
+//Каждая строка начинается с \x1B[0m — сбрасывает bg, чтобы ведущие пробелы не красились.
 static void draw_artc(const char *const *lines, int n) {
     for (int i = 0; i < n; i++) {
         printf("\x1B[%d;%dH%s", LOGO_ROW + i, LOGO_COL, lines[i]);
@@ -250,6 +252,96 @@ static int str_eq(const char *a, const char *b) {
 
 static char lowc(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
+// ============ Домен из /config/network/global.cfg ============
+
+//Домен для шапки "user@domain".
+//Конфиг /config/network/global.cfg добавлен под сетевые настройки.
+//Своя мини-обработка строк вместо библиотеки uconfig
+//нет файла или ключа - оставляем пустую строку (подставит "unknown")
+
+//Срезает пробелы/табы по краям строки
+static void trim_spaces(char *s) {
+    int i = 0;
+    while (s[i] == ' ' || s[i] == '\t') i++;
+    if (i > 0) {
+        int j = 0;
+        while (s[i]) { s[j++] = s[i++]; }
+        s[j] = '\0';
+    }
+    int len = 0;
+    while (s[len]) len++;
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' ||
+                       s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+}
+
+static void read_domain_cfg(char *out, int cap) {
+    out[0] = '\0';
+
+    int fd = open("/config/network/global.cfg", FS_OPEN_READ);
+    if (fd < 0) return;
+
+    char buf[1024];
+    int total = u_read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (total <= 0) return;
+    buf[total] = '\0';
+
+    int in_global = 0;
+    int pos = 0;
+    while (buf[pos] != '\0') {
+        //Очередная строка
+        int start = pos;
+        while (buf[pos] != '\0' && buf[pos] != '\n') pos++;
+        int end = pos;
+        if (buf[pos] == '\n') pos++;
+
+        int len = end - start;
+        if (len <= 0 || len >= 127) continue;
+
+        //Копия строки
+        char line[128];
+        for (int i = 0; i < len; i++) line[i] = buf[start + i];
+        line[len] = '\0';
+        trim_spaces(line);
+        if (line[0] == '\0' || line[0] == '#' || line[0] == ';') continue;
+
+        if (line[0] == '{') {
+            //Секция: {global}?
+            in_global = (line[1] == 'g' && line[2] == 'l' && line[3] == 'o' &&
+                         line[4] == 'b' && line[5] == 'a' && line[6] == 'l' &&
+                         line[7] == '}');
+            continue;
+        }
+
+        if (!in_global) continue;
+
+        //key=value
+        int eq = -1;
+        for (int i = 0; line[i] != '\0'; i++) {
+            if (line[i] == '=') { eq = i; break; }
+        }
+        if (eq <= 0) continue;
+
+        //Ключ "domain"? Ключ обрезается, как в парсере конфигов ядра
+        char key[16];
+        if (eq >= (int)sizeof(key)) continue;
+        for (int i = 0; i < eq; i++) key[i] = line[i];
+        key[eq] = '\0';
+        trim_spaces(key);
+        if (!str_eq(key, "domain")) continue;
+
+        //Значение
+        int vlen = 0;
+        while (line[eq + 1 + vlen] != '\0' && vlen < cap - 1) vlen++;
+        for (int i = 0; i < vlen; i++) out[i] = line[eq + 1 + i];
+        out[vlen] = '\0';
+        trim_spaces(out);
+        return;
+    }
 }
 
 // Причёсывает название CPU, чтобы строка гарантированно влезла в 80 колонок:
@@ -369,6 +461,21 @@ int main(int argc, char *argv[]) {
     if (locale_idx == 0)      locale_name = "en";
     else if (locale_idx == 1) locale_name = "ru";
 
+    // Пользователь: SYS_GETUSER - Ядро резолвит имя по uid задачи
+    //(секции {user:имя} в /config/boot/users.cfg).
+    //Без логина (дискетка, загрузка без login.elf) — "unknown"
+    char user_buf[32];
+    const char *user_str = "unknown";
+    if (u_getuser(user_buf, sizeof(user_buf)) >= 0 && user_buf[0] != '\0') {
+        user_str = user_buf;
+    }
+
+    // Домен: /config/network/global.cfg ({global} domain=).
+    //Нет файла или ключа — тоже "unknown"
+    char domain_buf[32];
+    read_domain_cfg(domain_buf, (int)sizeof(domain_buf));
+    const char *domain_str = (domain_buf[0] != '\0') ? domain_buf : "unknown";
+
     clear_screen();
 
     // ---- Компактный режим ----
@@ -397,7 +504,7 @@ int main(int argc, char *argv[]) {
 
     // ---- Широкий режим ----
     printf("\x1B[37m");
-    printf("\x1B[2;%dHuser@sefetos", INFO_COL);
+    printf("\x1B[2;%dH%s@%s", INFO_COL, user_str, domain_str);
     printf("\x1B[3;%dH==================", INFO_COL);
     printf("\x1B[0m");
 

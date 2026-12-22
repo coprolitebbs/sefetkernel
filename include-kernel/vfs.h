@@ -82,6 +82,12 @@ int vfs_unlink(const char *path);
 int vfs_rename(const char *oldpath, const char *newpath);
 int vfs_rmdir(const char *path);
 int vfs_stat(const char *path, fs_stat_t *st);
+//Unix DAC: Смена прав/владельца пути (SYS_CHMOD/SYS_CHOWN).
+//chmod - только rwx-биты (тип файла сохраняет драйвер);
+//chown - uid/gid, FS_CHOWN_KEEP = не менять.
+//Тома без прав (FAT12) -> VFS_STATUS_NOT_SUPPORTED
+int vfs_chmod(const char *path, uint32_t mode);
+int vfs_chown(const char *path, uint32_t uid, uint32_t gid);
 void vfs_resolve_relative_path(const char *user_path, char *out_absolute_path);
 
 //существующий VFS_STATUS_*

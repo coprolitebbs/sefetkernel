@@ -350,3 +350,46 @@ uint32_t cfg_read_hex(cfg_file_t *cfg_file, const char *section, const char *key
     }
     return default_val;
 }
+
+
+//Перебор секций конфига по порядку (см. config.h).
+//Каждый вызов перечитывает файл с начала и пропускает *index уже выданных
+//секций - так курсор не зависит от cfg_read_string/int, перематывающих файл
+//(конфиги маленькие, квадратичный перебор не страшен)
+int cfg_enum_sections(cfg_file_t *cfg_file, int *index, char *out_name, int max_len)
+{
+    if (!cfg_file || !index || !out_name || max_len <= 0 || *index < 0) return 0;
+
+    cfg_reset_file(cfg_file);
+
+    int seen = 0;
+    char line_buf[256];
+    char clean_line[256];
+
+    while (cfg_get_line(cfg_file, line_buf, 256) == 1)
+    {
+        trim(clean_line, line_buf);
+
+        if (clean_line[0] == ';' || clean_line[0] == '#' || clean_line[0] == '\0') continue;
+        if (clean_line[0] != '{') continue;
+
+        int len = 0;
+        while (clean_line[len] != '\0') len++;
+        if (len < 2 || clean_line[len - 1] != '}') continue;
+
+        //Имя секции - содержимое между скобками
+        int name_len = len - 2;
+        if (name_len >= max_len) name_len = max_len - 1;
+
+        if (seen == *index)
+        {
+            for (int i = 0; i < name_len; i++) out_name[i] = clean_line[1 + i];
+            out_name[name_len] = '\0';
+            (*index)++;
+            return 1;
+        }
+        seen++;
+    }
+
+    return 0;
+}

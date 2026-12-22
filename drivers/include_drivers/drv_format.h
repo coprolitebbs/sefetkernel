@@ -343,6 +343,10 @@ typedef struct
 //Владельцем файлов, созданных до входа, остается системный 0
 #define FS_UID_NOBODY 0xFFFFu
 
+//SYS_CHOWN: Значение "поле не менять" для uid/gid
+//(0xFFFF занят FS_UID_NOBODY, а валидные uid/gid в ext2 - 16-битные)
+#define FS_CHOWN_KEEP 0xFFFFFFFFu
+
 typedef struct
 {
     int (*mount)(uint32_t drive);
@@ -403,6 +407,14 @@ typedef struct
     //Пустой путь или "/" — корень тома.
     //NULL = ФС не хранит права (FAT12) - VFS пропускает все проверки на этом томе
     int (*get_perm)(void *vol, const char *path, fs_perm_t *out);
+
+    //Unix DAC: Смена прав/владельца пути (SYS_CHMOD/SYS_CHOWN).
+    //Пути - в тех же координатах, что get_perm/open/mkdir.
+    //chmod: mode — только rwx-биты (0..0777), тип файла (0xF000) сохраняет драйвер.
+    //chown: uid/gid = FS_CHOWN_KEEP — поле не менять.
+    //NULL (как у FAT12) = том без прав - VFS вернет VFS_STATUS_NOT_SUPPORTED
+    int (*chmod)(void *vol, const char *path, uint32_t mode);
+    int (*chown)(void *vol, const char *path, uint32_t uid, uint32_t gid);
 
     //Креды активной задачи (fs_cred_t*) для установки владельца создаваемых файлов.
     //Пришивается ядром в use_drivers.c; может быть NULL до инициализации задач

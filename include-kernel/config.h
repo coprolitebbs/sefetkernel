@@ -43,5 +43,12 @@ float cfg_read_float(cfg_file_t *cfg_file, const char *section, const char *key,
 bool cfg_read_bool(cfg_file_t *cfg_file, const char *section, const char *key, bool default_val);
 uint32_t cfg_read_hex(cfg_file_t *cfg_file, const char *section, const char *key, uint32_t default_val);
 
+//Перебор секций конфига по порядку: выдаёт по одной секции за вызов (имя без фигурных скобок).
+//index - курсор: Сколько секций уже выдано;
+//при *index == 0 чтение начинается с начала файла.
+//Вернул 0 - секции кончились.
+//Чередовать с cfg_read_string/int можно: Они каждый раз читают файл заново
+int cfg_enum_sections(cfg_file_t *cfg_file, int *index, char *out_name, int max_len);
+
 
 #endif

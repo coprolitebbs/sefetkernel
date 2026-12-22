@@ -151,8 +151,8 @@ static const char* vfs_get_relative_path(const char *path, uint32_t match_len)
 
 //Unix DAC: Система проверки прав (см. vfs_check_perm в vfs.h).
 //Креды активной задачи отдаются и ФС-драйверам (fs_driver_api_t.get_current_cred):
-//uid/gid/su лежат в task_t подряд — отдаём их одним указателем.
-static fs_cred_t vfs_boot_cred = {0, 0, 0}; //контекст без задачи (ранняя загрузка)
+//uid/gid/su лежат в task_t подряд - отдаём их одним указателем.
+static fs_cred_t vfs_boot_cred = {0, 0, 0}; //Контекст без задачи (ранняя загрузка)
 
 const fs_cred_t *vfs_get_current_cred(void)
 {
@@ -214,7 +214,7 @@ static int vfs_check_parent_perm(vfs_mount_t *mnt, const char *rel_path, uint32_
 
     if (last_slash <= 0)
     {
-        parent[0] = '\0';   //"/file" или "file" — родитель корень тома
+        parent[0] = '\0';   //"/file" или "file" - родитель корень тома
     }
     else
     {
@@ -229,7 +229,7 @@ static int vfs_check_parent_perm(vfs_mount_t *mnt, const char *rel_path, uint32_
     return r;
 }
 
-//Публичная проверка (сисколлы: exec в SYS_SPAWN). path — абсолютный
+//Публичная проверка (сисколлы: exec в SYS_SPAWN). path - абсолютный
 int vfs_check_perm(const char *path, uint32_t need)
 {
     if (!path || path[0] != '/') return VFS_STATUS_IO_ERROR;
@@ -371,7 +371,7 @@ int vfs_open(const char *path, uint32_t flags)
 
     //Unix DAC: Права проверяются при открытии:
     //Чтение открытого дескриптора дальше не перепроверяется.
-    //Запись существующего файла — write-бит файла;
+    //Запись существующего файла - write-бит файла,
     //Создание нового - write-бит родительского каталога
     if (vfs_perm_active(mnt))
     {
@@ -381,7 +381,7 @@ int vfs_open(const char *path, uint32_t flags)
             pr = vfs_check_rel_perm(mnt, local_rel_path, VFS_PERM_WRITE);
             if (pr != VFS_STATUS_OK)
             {
-                //Файла нет (или недоступен) — если это создание, проверяем родителя
+                //Файла нет (или недоступен) - если это создание, проверяем родителя
                 fs_perm_t probe;
                 if (mnt->driver->get_perm(mnt->volume, local_rel_path, &probe) != FS_OK)
                 {
@@ -513,7 +513,7 @@ int vfs_mkdir(const char *path)
     vfs_mount_t *mnt = &vfs_mount_table[slot];
     const char *relative_path = vfs_get_relative_path(path, match_len);
 
-    //Unix DAC: создание каталога — write-бит родительского каталога
+    //Unix DAC: создание каталога - write-бит родительского каталога
     if (vfs_perm_active(mnt))
     {
         int pr = vfs_check_parent_perm(mnt, relative_path, VFS_PERM_WRITE);
@@ -521,6 +521,67 @@ int vfs_mkdir(const char *path)
     }
 
     return mnt->driver->mkdir(mnt->volume, relative_path);
+}
+
+//Unix DAC: Смена прав пути (SYS_CHMOD).
+//Менять права может владелец объекта или su (потоки ядра приравнены к su)
+//Тома без прав (chmod == NULL, FAT12) - VFS_STATUS_NOT_SUPPORTED
+int vfs_chmod(const char *path, uint32_t mode)
+{
+    if (!path || path[0] != '/') return VFS_STATUS_IO_ERROR;
+
+    uint32_t match_len = 0;
+    int slot = vfs_find_mount_slot(path, &match_len);
+    if (slot == -1) return VFS_STATUS_IO_ERROR;
+
+    vfs_mount_t *mnt = &vfs_mount_table[slot];
+    if (!mnt->driver->chmod) return VFS_STATUS_NOT_SUPPORTED;
+    const char *relative_path = vfs_get_relative_path(path, match_len);
+
+    task_t *t = current_task;
+    const fs_cred_t *c = vfs_get_current_cred();
+    bool trusted = (t && t->type == TASK_DRIVER) || (c && c->su);
+
+    if (!trusted)
+    {
+        //Только владелец объекта (как chmod в Linux)
+        fs_perm_t p;
+        int gr = mnt->driver->get_perm(mnt->volume, relative_path, &p);
+        if (gr != FS_OK) return gr;
+        if (c->uid != p.uid) return VFS_STATUS_ACCESS_DENIED;
+    }
+
+    //Только rwx-биты, тип файла (0xF000) сохраняет драйвер
+    return mnt->driver->chmod(mnt->volume, relative_path, mode & 0x0FFFu);
+}
+
+//Unix DAC: смена владельца/группы пути (SYS_CHOWN).
+//Только su (аналог root в Linux, потоки ядра приравнены к su).
+//uid/gid = FS_CHOWN_KEEP - поле не менять, ext2 хранит 16-битные значения
+int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
+{
+    if (!path || path[0] != '/') return VFS_STATUS_IO_ERROR;
+
+    uint32_t match_len = 0;
+    int slot = vfs_find_mount_slot(path, &match_len);
+    if (slot == -1) return VFS_STATUS_IO_ERROR;
+
+    vfs_mount_t *mnt = &vfs_mount_table[slot];
+    if (!mnt->driver->chown) return VFS_STATUS_NOT_SUPPORTED;
+
+    if ((uid != FS_CHOWN_KEEP && uid > 0xFFFFu) ||
+        (gid != FS_CHOWN_KEEP && gid > 0xFFFFu))
+    {
+        return VFS_STATUS_IO_ERROR;
+    }
+
+    task_t *t = current_task;
+    const fs_cred_t *c = vfs_get_current_cred();
+    bool trusted = (t && t->type == TASK_DRIVER) || (c && c->su);
+    if (!trusted) return VFS_STATUS_ACCESS_DENIED;
+
+    const char *relative_path = vfs_get_relative_path(path, match_len);
+    return mnt->driver->chown(mnt->volume, relative_path, uid, gid);
 }
 
 int vfs_unlink(const char *path)
@@ -562,7 +623,7 @@ int vfs_rename(const char *oldpath, const char *newpath)
     vfs_get_relative_path_safe(oldpath, old_ml, old_rel);
     vfs_get_relative_path_safe(newpath, new_ml, new_rel);
 
-    //Unix DAC: Переименование — write-бит родительских каталогов источника и приёмника
+    //Unix DAC: Переименование - write-бит родительских каталогов источника и приёмника
     if (vfs_perm_active(mnt))
     {
         int pr = vfs_check_parent_perm(mnt, old_rel, VFS_PERM_WRITE);
@@ -578,7 +639,7 @@ int vfs_rename(const char *oldpath, const char *newpath)
         if (r != FS_NOT_SUPPORTED) return r;
     }
 
-    //2. Если приёмник существует — unlink его (это быстро) и повторить rename
+    //2. Если приёмник существует - unlink его (это быстро) и повторить rename
     //Иначе копирование через буфер (медленно)
     fs_stat_t st;
     bool dest_exists = (vfs_stat(newpath, &st) == FS_OK);
@@ -646,7 +707,7 @@ int vfs_rmdir(const char *path)
     vfs_mount_t *mnt = &vfs_mount_table[slot];
     const char *relative_path = vfs_get_relative_path(path, match_len);
 
-    //Unix DAC: удаление каталога — write-бит его родителя
+    //Unix DAC: Удаление каталога - write-бит его родителя
     if (vfs_perm_active(mnt))
     {
         int pr = vfs_check_parent_perm(mnt, relative_path, VFS_PERM_WRITE);
@@ -707,7 +768,7 @@ int vfs_init_system(void)
     {
 
         //Приоритетная подсказка от BIOS:
-        //boot 0x00/0x01 — fd0/fd1 (FDC) или fdu0 (USB-fdd), boot 0x80+N — N-й диск
+        //boot 0x00/0x01 - fd0/fd1 (FDC) или fdu0 (USB-fdd), boot 0x80+N - N-й диск
         uint32_t boot_id = 0;
         if (blockdevice_driver->resolve_boot_drive)
         {
@@ -861,7 +922,7 @@ void vfs_resolve_relative_path(const char *user_path, char *out_absolute_path)
     }
     else
     {
-        //Путь относительный — приклеиваем CWD текущего процесса
+        //Путь относительный - приклеиваем CWD текущего процесса
         int idx = 0;
         for (int i = 0; current_task->cwd[i] != '\0' && idx < (VFS_PATH_MAX - 2); i++)
         {

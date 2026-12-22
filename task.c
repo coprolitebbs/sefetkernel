@@ -1461,6 +1461,74 @@ static char kernel_autostart[128];
 //Пустой login = загрузка без входа (например, 720K-дискета без login.elf) - по старой схеме, всё разрешено
 static char kernel_login[128];
 static char kernel_shell[128];
+//boot.cfg {main} overridesuperuser=1: при загрузке без входа (программа login
+//отсутствует или не задана) принудительно работать под учёткой user из
+//группы superuser, а не под старыми кредами uid=0/gid=0
+static int kernel_override_superuser = 0;
+
+//Имя принудительной учётки для overridesuperuser (boot.cfg дискеток):
+//секция {user:user} users.cfg + членство в группе superuser (groups.cfg)
+#define OVERRIDE_USER_NAME "user"
+
+//Креды принудительной учётки для загрузки без входа:
+//uid/gid - из users.cfg ({user:user} uid=/gid=), su - из membership
+//"user" в группе superuser (groups.cfg {group:superuser} members=).
+//Конфигов нет (дискетка без users.cfg) - встроенный дефолт поставки:
+//user/100/100, member of superuser
+static void kernel_override_user_creds(uint32_t *uid, uint32_t *gid, uint32_t *su)
+{
+    *uid = 100;   //дефолтная учётка user из поставки users.cfg
+    *gid = 100;
+    *su  = 1;     //"user" - член группы superuser (groups.cfg поставки)
+
+    cfg_file_t *cfg = cfg_open("/config/boot/users.cfg", FS_OPEN_READ, true);
+    if (cfg)
+    {
+        int uid_val = cfg_read_int(cfg, "user:" OVERRIDE_USER_NAME, "uid", -1);
+        int gid_val = cfg_read_int(cfg, "user:" OVERRIDE_USER_NAME, "gid", -1);
+        cfg_close(cfg);
+        if (uid_val >= 0) *uid = (uint32_t)uid_val;
+        if (gid_val >= 0) *gid = (uint32_t)gid_val;
+    }
+
+    cfg = cfg_open("/config/boot/groups.cfg", FS_OPEN_READ, true);
+    if (cfg)
+    {
+        char members[256];
+        int got = cfg_read_string(cfg, "group:superuser", "members", "", members, sizeof(members));
+        cfg_close(cfg);
+        *su = 0;
+        if (got)
+        {
+            //Список через запятую: ищем точное совпадение элемента с именем
+            int name_len = 0;
+            const char *want = OVERRIDE_USER_NAME;
+            while (want[name_len]) name_len++;
+
+            int i = 0;
+            while (members[i] != '\0')
+            {
+                while (members[i] == ' ' || members[i] == ',') i++;
+                if (members[i] == '\0') break;
+
+                int start = i;
+                while (members[i] != '\0' && members[i] != ',') i++;
+                int end = i;
+                while (end > start && members[end - 1] == ' ') end--;
+
+                if (end - start == name_len)
+                {
+                    int eq = 1;
+                    for (int k = 0; k < name_len; k++)
+                    {
+                        if (members[start + k] != want[k]) { eq = 0; break; }
+                    }
+                    if (eq) { *su = 1; break; }
+                }
+            }
+        }
+    }
+}
 
 //Назначить креды сессии задаче, заспавненной потоком ядра:
 //Дети TASK_DRIVER получают UID_NOBODY по умолчанию, после логина им нужно вручную выдать юзера
@@ -1593,9 +1661,9 @@ void kernel_init_thread(void)
         int adddrv_status = load_additional_drivers(cfg);
         if(adddrv_status != DRV_STATUS_OK)
         {
-            com_puts("[KERNEL THREAD] Additional drv load error: ");
-            com_puthex(adddrv_status);
-            com_puts("\n");
+            //com_puts("[KERNEL THREAD] Additional drv load error: ");
+            //com_puthex(adddrv_status);
+            //com_puts("\n");
             load_screen_add_string("Additional drv load error:%x",adddrv_status);
         }
         else
@@ -1609,6 +1677,10 @@ void kernel_init_thread(void)
         //Пустой login = загрузка без входа (FAT12-дискета без login.elf)
         cfg_read_string(cfg, "main", "login", "", kernel_login, sizeof(kernel_login));
         cfg_read_string(cfg, "main", "shell", "", kernel_shell, sizeof(kernel_shell));
+        //overridesuperuser=1:
+        //При загрузке без входа работать под учёткой user из группы superuser
+        //(см. kernel_override_user_creds)
+        kernel_override_superuser = cfg_read_int(cfg, "main", "overridesuperuser", 0);
         cfg_close(cfg);
 
         //Автомонтирование не-корневых ФС (/config/boot/amount.cfg):
@@ -1654,16 +1726,28 @@ void kernel_init_thread(void)
     uint32_t session_uid = UID_NOBODY, session_gid = UID_NOBODY, session_su = 0;
     bool login_required = (kernel_login[0] != '\0');
 
-    //Watchdog оконной подсистемы: Переживает kernel_init_thread,
-    //при смерти WM разваливает оконный режим и пересоздает shell на tty 0
+    //Загрузка вовсе без входа (login не задан в boot.cfg):
+    //с overridesuperuser=1 всё равно работаем под учёткой user, а не под UID_NOBODY
+    if (!login_required && kernel_override_superuser)
+    {
+        kernel_override_user_creds(&session_uid, &session_gid, &session_su);
+        //com_puts("[LOGIN] no login, overridesuperuser: ");
+        //com_puts(OVERRIDE_USER_NAME);
+        //com_puts(" uid=");
+        //com_puthex(session_uid);
+        //com_puts("\n");
+    }
+
+    //Watchdog оконной подсистемы:
+    //Переживает kernel_init_thread, при смерти WM разваливает оконный режим и пересоздает shell на tty 0
     create_kernel_thread((uint32_t)session_watchdog_thread);
-    com_puts("[BOOT] session watchdog started\n");
+    //com_puts("[BOOT] session watchdog started\n");
 
     if (login_required)
     {
-        com_puts("[LOGIN] spawning ");
-        com_puts(kernel_login);
-        com_puts("\n");
+        //com_puts("[LOGIN] spawning ");
+        //com_puts(kernel_login);
+        //com_puts("\n");
         task_t *login_task = task_spawn_from_file(kernel_login, USER_VA_BASE, NULL);
         if (login_task)
         {
@@ -1674,28 +1758,42 @@ void kernel_init_thread(void)
                 for (volatile int spin = 0; spin < 20000; spin++) { /* пауза */ }
             }
             login_required = false; //дальше по ветке "вход выполнен"
-            com_puts("[LOGIN] session started, uid=");
-            com_puthex(session_uid);
-            com_puts("\n");
+            //com_puts("[LOGIN] session started, uid=");
+            //com_puthex(session_uid);
+            //com_puts("\n");
         }
         else
         {
             //Программы входа нет (например, 720K-дискета без login.elf) или её
-            //не удалось загрузить - продолжаем по старой схеме:
-            //Креды superuser для совместимости со старым поведением
-            com_puts("[LOGIN] program not found - skip\n");
-            session_uid = 0;
-            session_gid = 0;
-            session_su  = 1;
+            //не удалось загрузить.
+            //С overridesuperuser=1 (boot.cfg дискеток) принудительно работаем под учёткой
+            //user из группы superuser, иначе - старая схема с кредами uid=0/gid=0 для
+            //совместимости со старым поведением
+            //com_puts("[LOGIN] program not found - skip\n");
+            if (kernel_override_superuser)
+            {
+                kernel_override_user_creds(&session_uid, &session_gid, &session_su);
+                //com_puts("[LOGIN] overridesuperuser: ");
+                //com_puts(OVERRIDE_USER_NAME);
+                //com_puts(" uid=");
+                //com_puthex(session_uid);
+                //com_puts("\n");
+            }
+            else
+            {
+                session_uid = 0;
+                session_gid = 0;
+                session_su  = 1;
+            }
         }
     }
 
     //=== Пользовательские процессы (только после логина) ===
     //Дефолтный командный процессор терминала: {main} shell=/bin/sekhmet.elf
     const char *shell_path = (kernel_shell[0] != '\0') ? kernel_shell : "/bin/sekhmet.elf";
-    com_puts("[BOOT] shell=");
-    com_puts(shell_path);
-    com_puts("\n");
+    //com_puts("[BOOT] shell=");
+    //com_puts(shell_path);
+    //com_puts("\n");
     task_t *shell_task = task_spawn_from_file(shell_path, USER_VA_BASE, NULL);
     kernel_task_set_session(shell_task, session_uid, session_gid, session_su);
 
@@ -1707,11 +1805,11 @@ void kernel_init_thread(void)
     if (kernel_autostart[0] != '\0')
     {
         task_t *auto_task = task_spawn_from_file(kernel_autostart, USER_VA_BASE, NULL);
-        com_puts("[AUTOSTART] ");
-        com_puts(kernel_autostart);
-        com_puts(" -> ");
-        com_puthex((uint32_t)auto_task);
-        com_puts("\n");
+        //com_puts("[AUTOSTART] ");
+        //com_puts(kernel_autostart);
+        //com_puts(" -> ");
+        //com_puthex((uint32_t)auto_task);
+        //com_puts("\n");
         kernel_task_set_session(auto_task, session_uid, session_gid, session_su);
     }
 

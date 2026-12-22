@@ -346,6 +346,9 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bi
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/main_sefet.c" -o bin/u_modplay_main.o
 #login - программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 (ksha256.c) + SYS_LOGIN
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/login.c" -o bin/u_login.o
+#mkuserdir - создание /home/<пользователь> по автозапуску boot.cfg после входа
+#(SYS_GETUSER + mkdir + chmod 0770 + chown в группу superuser из groups.cfg)
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/mkuserdir/mkuserdir.c" -o bin/u_mkuserdir.o
 #wm - оконный менеджер: композитинг + SYS_WM_IOCTL
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/wm/wm.c" -o bin/u_wm.o
 
@@ -397,6 +400,8 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_sbconfig.o -o bin/s
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o bin/u_modplay_sefet.o bin/u_modplay_main.o -o bin/modplay.elf
 #login - вход в систему
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_ksha256_elf.o bin/u_login.o -o bin/login.elf
+#mkuserdir
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_mkuserdir.o -o bin/mkuserdir.elf
 
 #clear
 #Чистим объектники после линковки
@@ -791,6 +796,7 @@ e2cp bin/mouse_driver.elf tmp_ext2.img:/adrv/mouse.drv
 e2cp bin/ac97.elf tmp_ext2.img:/adrv/ac97.drv
 e2cp bin/sb16.elf tmp_ext2.img:/adrv/sb16.drv
 e2cp bin/login.elf tmp_ext2.img:/bin/login.elf
+e2cp bin/mkuserdir.elf tmp_ext2.img:/bin/mkuserdir.elf
 
 e2mkdir tmp_ext2.img:/usbin
 e2mkdir tmp_ext2.img:/bin

@@ -207,7 +207,7 @@ void systemcall_alloc_page(struct regs *r)
     vmm_map_page(current_task->page_dir, virt, phys, flags);
     if (vmm_get_phys_addr(current_task->page_dir, virt) == 0)
     {
-        //маппинг провалился — не пишем memset по незамапленному VA
+        //маппинг провалился - не пишем memset по незамапленному VA
         pmm_free_page((void*)phys);
         kernel_schedule_lock = 0;
         r->eax = 0;
@@ -419,10 +419,10 @@ void systemcall_readdir(struct regs *r)
 }
 
 //Канонический редактор строки ядра (cooked STDIN) SYS_READ(STDIN) в cooked-режиме сам
-//набирает строку до Enter: Печатает эхо, правит её (Backspace/DEL, стрелки, HOME/END),
-//отменяет по Ctrl+C и мигает курсором
+//набирает строку до Enter:
+//Печатает эхо, правит её (Backspace/DEL, стрелки, HOME/END), отменяет по Ctrl+C и мигает курсором
 //Приложение получает готовую UTF-8 строку, завершённую '\n'
-//(пользовательский scanf/u_read этого не замечают — они читают байты).
+//(пользовательский scanf/u_read этого не замечают - они читают байты).
 
 //Число Unicode-кодпойнтов в первых bytes байтах UTF-8 строки
 static uint32_t cooked_cp_count(const char *buf, uint32_t bytes)
@@ -481,7 +481,7 @@ static uint32_t cooked_next_cp(const char *buf, uint32_t pos, uint32_t len)
     return i;
 }
 
-//Первая свободная ячейка за последним символом строки — по фактическому текстовому курсору ядра
+//Первая свободная ячейка за последним символом строки - по фактическому текстовому курсору ядра
 //(он после печати всегда стоит ровно там, включая автоперенос на новую строку и скролл)
 static void cooked_track_end_from_cursor(tty_t *t)
 {
@@ -557,7 +557,7 @@ static void cooked_emit_cup(tty_t *t, int32_t row, int32_t col)
 
 //Перерисовка хвоста строки:
 //CUP к ячейке (row,col), печать line_buffer[from..),
-//фиксация нового конца строки и EL-очистка остатка ряда (вместо пробела — чтобы не уехать за
+//фиксация нового конца строки и EL-очистка остатка ряда (вместо пробела - чтобы не уехать за
 //нижнюю границу экрана и не вызвать лишний скролл)
 //При отключенном эхе (TTY_ECHO снят) печать не производится вовсе
 static void cooked_repaint_from(tty_t *t, uint32_t from, int32_t row, int32_t col, bool echo)
@@ -568,7 +568,7 @@ static void cooked_repaint_from(tty_t *t, uint32_t from, int32_t row, int32_t co
     {
         kernel_stdout_write_char_to(t, t->line_buffer[i], t->fgcolor);
     }
-    //Конец строки — где текстовый курсор сразу после печати хвоста
+    //Конец строки - где текстовый курсор сразу после печати хвоста
     cooked_track_end_from_cursor(t);
     //Стираем бывший хвост старой отрисовки до края ряда (без скролла)
     kernel_stdout_write_char_to(t, '\x1B', t->fgcolor);
@@ -701,7 +701,7 @@ void systemcall_file_read(struct regs *r)
 
         bool echo = (current_task->tty_flags & TTY_ECHO) != 0;
 
-        //1) Уже готовая строка — отдаём её байты (возможно, по частям)
+        //1) Уже готовая строка - отдаём её байты (возможно, по частям)
         int ready = cooked_deliver_line(tty, (uint8_t *)user_buf, count);
         if (ready >= 0)
         {
@@ -709,7 +709,7 @@ void systemcall_file_read(struct regs *r)
             return;
         }
 
-        //2) Старт новой строки: привязка — текущая позиция текстового курсора ядра
+        //2) Старт новой строки: привязка - текущая позиция текстового курсора ядра
         if (!tty->kernel_line_active && tty->copied_bytes == 0)
         {
             tty->input_start_x      = tty->cursor_x;
@@ -721,7 +721,7 @@ void systemcall_file_read(struct regs *r)
             tty->kernel_e0_prefix   = false;
             //Конец строки сейчас = сама привязка
             cooked_track_end_from_cursor(tty);
-            //Мигание и глиф — только при включенном эхе (ввод без эха — невидимый)
+            //Мигание и глиф - только при включенном эхе (ввод без эха - невидимый)
             tty->kernel_line_active = echo;
             tty->cursor_visible     = true;
             tty->last_blink_tick    = tick_count;
@@ -792,7 +792,7 @@ void systemcall_file_read(struct regs *r)
             //Расширенные клавиши: стрелки, HOME/END, DEL
             if (e0)
             {
-                if (sc == 0x4B) //стрелка влево — на кодпойнт влево
+                if (sc == 0x4B) //стрелка влево - на кодпойнт влево
                 {
                     if (pos > 0)
                     {
@@ -801,7 +801,7 @@ void systemcall_file_read(struct regs *r)
                     }
                     continue;
                 }
-                if (sc == 0x4D) //стрелка вправо — на кодпойнт вправо
+                if (sc == 0x4D) //стрелка вправо - на кодпойнт вправо
                 {
                     if (pos < len)
                     {
@@ -810,7 +810,7 @@ void systemcall_file_read(struct regs *r)
                     }
                     continue;
                 }
-                if (sc == 0x47) //HOME — начало строки
+                if (sc == 0x47) //HOME - начало строки
                 {
                     if (pos != 0)
                     {
@@ -819,7 +819,7 @@ void systemcall_file_read(struct regs *r)
                     }
                     continue;
                 }
-                if (sc == 0x4F) //END — конец строки
+                if (sc == 0x4F) //END - конец строки
                 {
                     if (pos != len)
                     {
@@ -828,7 +828,7 @@ void systemcall_file_read(struct regs *r)
                     }
                     continue;
                 }
-                if (sc == 0x53) //DEL — удалить кодпойнт ПОД курсором
+                if (sc == 0x53) //DEL - удалить кодпойнт ПОД курсором
                 {
                     if (pos < len)
                     {
@@ -846,7 +846,7 @@ void systemcall_file_read(struct regs *r)
                     }
                     continue;
                 }
-                //Стрелки вверх/вниз и прочие расширенные — игнорируем
+                //Стрелки вверх/вниз и прочие расширенные - игнорируем
                 continue;
             }
 
@@ -911,12 +911,12 @@ void systemcall_file_read(struct regs *r)
                         tty->line_cursor_pos = len + (uint32_t)step;
                         if (echo)
                         {
-                            //Текстовый курсор ядра мог остаться где угодно (после вставки в середину строки или стрелок) —
+                            //Текстовый курсор ядра мог остаться где угодно (после вставки в середину строки или стрелок) -
                             //сначала ставим его в первую свободную ячейку за строкой и только затем печатаем символ. Иначе
                             //символ ложится поверх середины строки
                             cooked_emit_cup(tty, tty->kernel_end_row, tty->kernel_end_col);
                             kernel_stdout_write_codepoint_to(tty, cp, tty->fgcolor);
-                            //Конец строки — где курсор сразу после печати
+                            //Конец строки - где курсор сразу после печати
                             cooked_track_end_from_cursor(tty);
                         }
                         cooked_sync_cursor(tty, tty->line_cursor_pos, echo);
@@ -925,10 +925,10 @@ void systemcall_file_read(struct regs *r)
                 continue;
             }
             //Прочие управляющие коды игнорируем (например '\t': он занимает
-            //4 ячейки, но один кодпойнт — сломал бы расчёт позиций)
+            //4 ячейки, но один кодпойнт - сломал бы расчёт позиций)
         }
 
-        //4) Если во время разбора нажали Enter — сразу отдаём начало строки
+        //4) Если во время разбора нажали Enter - сразу отдаём начало строки
         int ready_after = cooked_deliver_line(tty, (uint8_t *)user_buf, count);
         if (ready_after >= 0)
         {
@@ -936,7 +936,7 @@ void systemcall_file_read(struct regs *r)
             return;
         }
 
-        r->eax = 0; //строка ещё не готова — приложение подождёт
+        r->eax = 0; //строка ещё не готова - приложение подождёт
         return;
     }
 
@@ -1232,10 +1232,10 @@ void systemcall_spawn_process(struct regs *r)
     //Блокируем вытеснение на время спавна:
     //1) task_spawn_elf/builtin переключают CR3 на каталог новой задачи и обратно
     //   Если посреди этого окна придёт таймер, schedule() уйдёт с CR3=new-PD,
-    //   а вернётся в продолжение спавна с CR3=родителя — и оставшаяся часть спавна
+    //   а вернётся в продолжение спавна с CR3=родителя - и оставшаяся часть спавна
     //   (memcpy сегментов ELF в user-VA нового процесса, argv push на его стек)
     //   молча запишет в чужую память
-    //2) spawn — самый глубокий syscall, вложенный IRQ0+schedule()+cleanup_tasks()
+    //2) spawn - самый глубокий syscall, вложенный IRQ0+schedule()+cleanup_tasks()
     //   на том же kernel stack лишний раз съедают его запас
     //Если спавн запущен из контекста, где блокировка уже была выставлена, наружу выйдет с тем же значением.
     uint8_t saved_sched_lock = kernel_schedule_lock;
@@ -1299,7 +1299,7 @@ void systemcall_spawn_process(struct regs *r)
         k_cmdline[end_space--] = '\0';
     }
 
-    //Unix DAC: запуск программы — exec-право на файл (только для абсолютных путей;
+    //Unix DAC: запуск программы - exec-право на файл (только для абсолютных путей;
     //относительные оставлены для совместимости со старыми вызовами)
     if (k_path[0] == '/')
     {
@@ -1524,8 +1524,9 @@ void systemcall_sbrk(struct regs *r)
     }
     //Повторно перезагружаем CR3 каталогом текущего процесса для фиксации TLB-кэша
     vmm_switch_directory(current_task->page_dir_phys);
-    //Откат частичного выделения: если цикл прервался на i-й странице, у нас замаплены
-    //страницы от old_heap_next до current_task->heap_next, возвращаем их PMM и откатываем heap_next
+    //Откат частичного выделения:
+    //Если цикл прервался на i-й странице, у нас замаплены страницы от old_heap_next
+    //до current_task->heap_next, возвращаем их PMM и откатываем heap_next
     if (!alloc_success)
     {
         while (current_task->heap_next > old_heap_next)
@@ -1580,7 +1581,7 @@ void systemcall_chdir(struct regs *r)
     }
     vfs_resolve_relative_path(kernel_path, absolute_path);
     kfree(kernel_path);
-    //Проверяем, что путь существует и является каталогом — без открытия fd
+    //Проверяем, что путь существует и является каталогом - без открытия fd
     fs_stat_t st;
     memset(&st, 0, sizeof(st));
     int st_res = vfs_stat(absolute_path, &st);
@@ -1642,8 +1643,8 @@ void systemcall_get_bootinfo_struct(struct regs *r)
 
 void systemcall_kbd_hit(struct regs *r)
 {
-    //Семантика прежнего KBHIT: 1, если в очереди терминала ЗАДАЧИ
-    //есть событие нажатия (отпускания не считаются)
+    //Семантика прежнего KBHIT:
+    //1, если в очереди терминала задачи есть событие нажатия (отпускания не считаются)
     r->eax = kconsole_kbd_has_press(task_tty()) ? 1 : 0;
 }
 
@@ -1653,7 +1654,7 @@ void systemcall_framebuffer_clear_tile(struct regs *r)
     uint32_t x = r->ebx;
     uint32_t y = r->ecx;
     uint32_t color = r->edx;
-    //Если драйвер фреймбуфера загружен — вызываем его функцию fb_clear_tile, восстанавливающую кусок обоев
+    //Если драйвер фреймбуфера загружен - вызываем его функцию fb_clear_tile, восстанавливающую кусок обоев
     if (fb && fb->clear_tile)
     {
         fb->clear_tile(x, y, color);
@@ -1671,7 +1672,7 @@ void systemcall_system_halt(struct regs *r)
 {
     //Пытаемся безопасно размонтировать VFS и проверить открытые дескрипторы
     int shutdown_res = vfs_shutdown_system();
-    //Если ФС занята или драйвер отклонил umount — не выключаем ПК
+    //Если ФС занята или драйвер отклонил umount - не выключаем ПК
     //Возвращаем код ошибки обратно пользовательской утилите
     if (shutdown_res != HALT_SUCCESS)
     {
@@ -1750,10 +1751,10 @@ void systemcall_tty_get_flags(struct regs *r)
 
 //SYS_LOGIN (ebx = uid, ecx = gid, edx = su):
 //Завершить вход на текущем терминале.
-//Разрешён только задачам с uid = UID_NOBODY — до логина userspace-задач, кроме login,
+//Разрешён только задачам с uid = UID_NOBODY - до логина userspace-задач, кроме login,
 //не существует, а после логина все дети наследуют реальный uid.
-//Пароли проверяет login в Ring 3 (SHA-256 от /config/boot/users.cfg), ядро
-//только фиксирует креды, назначенные login'ом
+//Пароли проверяет login в Ring 3 (SHA-256 от /config/boot/users.cfg),
+//ядро только фиксирует креды, назначенные login'ом
 void systemcall_login(struct regs *r)
 {
     task_t *t = current_task;
@@ -1773,8 +1774,8 @@ void systemcall_login(struct regs *r)
     t->gid = r->ecx;
     t->su  = (r->edx != 0) ? 1u : 0u;
 
-    //Сессия активного терминала: по ней kernel_init_thread продолжает загрузку
-    tty_t *tty = task_tty();   //сессия ставится терминалу ЗАДАЧИ (login внутри окна)
+    //Сессия активного терминала: По ней kernel_init_thread продолжает загрузку
+    tty_t *tty = task_tty();   //сессия ставится терминалу задачи (login внутри окна)
     if (tty)
     {
         tty->session_uid = t->uid;
@@ -1784,7 +1785,7 @@ void systemcall_login(struct regs *r)
     r->eax = 0;
 }
 
-//SYS_GETUID / SYS_GETGID: креды текущей задачи
+//SYS_GETUID / SYS_GETGID: Креды текущей задачи
 void systemcall_get_uid(struct regs *r)
 {
     r->eax = current_task ? current_task->uid : UID_NOBODY;
@@ -1795,7 +1796,7 @@ void systemcall_get_gid(struct regs *r)
     r->eax = current_task ? current_task->gid : UID_NOBODY;
 }
 
-//SYS_GETSU: флаг суперпользователя текущей задачи (член группы superuser)
+//SYS_GETSU: Флаг суперпользователя текущей задачи (член группы superuser)
 void systemcall_get_su(struct regs *r)
 {
     r->eax = current_task ? current_task->su : 0;
@@ -1804,8 +1805,7 @@ void systemcall_get_su(struct regs *r)
 //SYS_GET_TTY_ID (85): Номер управляющего терминала текущей задачи.
 //0 = системная консоль (дискетный режим),
 //1..TTY_TERMINALS_COUNT-1 = окна оконного менеджера.
-//Задача узнаёт по нему, живёт ли она в полноценном экране (tty 0) или в окне:
-//Сехмет ставит wallpaper только из tty 0, инстансы в окнах фон не трогают
+//Задача узнаёт по нему, живёт ли она в полноценном экране (tty 0) или в окне
 void systemcall_get_tty_id(struct regs *r)
 {
     if (current_task && current_task->tty_id < TTY_TERMINALS_COUNT)
@@ -1821,7 +1821,7 @@ void systemcall_get_tty_id(struct regs *r)
 //=== Смена пользователя (команда chuser внутри shell) ===
 
 //Копирование строки из Ring 3 в ядро с проверкой маппинга каждой страницы:
-//Строка может пересекать границу 4К, а page fault в ядре — паника всей системы (isr_pagefault).
+//Строка может пересекать границу 4К, а page fault в ядре - паника всей системы (isr_pagefault).
 //Возврат:
 //0 = ок (out терминирован),
 //-1 = плохой указатель / нет маппинга / нет терминатора до конца буфера.
@@ -1833,7 +1833,7 @@ static int sys_copy_user_str(const char *ustr, char *out, uint32_t max_len)
 
     for (uint32_t i = 0; i < max_len - 1; i++)
     {
-        //Первая страница и каждая новая — только под проверкой
+        //Первая страница и каждая новая - только под проверкой
         if (i == 0 || ((va + i) & (PAGE_SIZE - 1)) == 0)
         {
             if (vmm_get_phys_addr(current_task->page_dir, va + i) == 0)
@@ -1887,12 +1887,13 @@ static uint32_t sys_chuser_is_superuser(const char *name)
 }
 
 //SYS_CHUSER (ebx = const char *name, ecx = const char *pass):
-//Смена пользователя текущей задачей — команда chuser в shell.
-//Аутентификация в ядре: имя/пароль сверяются с /config/boot/users.cfg
-//(hash = SHA256(salt || password)), su - по groups.cfg.
-//Разрешён только залогиненной задаче: Начальный вход — через login (SYS_LOGIN).
-//На успехе (eax = 0) креды получают вызвавшая задача и сессия терминала;
-//дети (команды shell) наследуют новые креды через task_init_creds.
+//Смена пользователя текущей задачей - команда chuser в shell.
+//Аутентификация в ядре:
+//Имя/пароль сверяются с /config/boot/users.cfg (hash = SHA256(salt || password)),
+//su - по groups.cfg.
+//Разрешён только залогиненной задаче: Начальный вход - через login (SYS_LOGIN).
+//На успехе (eax = 0) креды получают вызвавшая задача и сессия терминала.
+//Дети (команды shell) наследуют новые креды через task_init_creds.
 void systemcall_chuser(struct regs *r)
 {
     task_t *t = current_task;
@@ -1902,7 +1903,7 @@ void systemcall_chuser(struct regs *r)
         return;
     }
 
-    //Смена - только для залогиненных; UID_NOBODY должен идти через login
+    //Смена - только для залогиненных, UID_NOBODY должен идти через login
     if (t->uid == UID_NOBODY)
     {
         r->eax = (uint32_t)-1;
@@ -1919,7 +1920,7 @@ void systemcall_chuser(struct regs *r)
         return;
     }
 
-    //=== users.cfg: секция {user:имя} ===
+    //=== users.cfg: Секция {user:имя} ===
     cfg_file_t *cfg = cfg_open("/config/boot/users.cfg", FS_OPEN_READ, true);
     if (!cfg)
     {
@@ -1951,16 +1952,16 @@ void systemcall_chuser(struct regs *r)
     if (uid_val < 0 || gid_val < 0 || !got_salt || !got_hash ||
         salt_len != 16 || hash_len != KSHA256_DIGEST_SIZE * 2)
     {
-        r->eax = (uint32_t)-1;   //нет такого пользователя или запись повреждена
+        r->eax = (uint32_t)-1;   //Нет такого пользователя или запись повреждена
         return;
     }
 
     //--- salt || password -> SHA-256 -> сравнение с записью hash ---
-    //Схема целиком в ksha256.c — общем модуле с login (ksha256_password_verify):
+    //Схема целиком в ksha256.c - общем модуле с login (ksha256_password_verify):
     //hex-соль, склейка salt||password, хэш и сравнение без учёта регистра
     if (!ksha256_password_verify(salt_hex, kpass, hash_hex))
     {
-        //Пауза при неверном пароле — замедляем перебор из Ring 3
+        //Пауза при неверном пароле - замедляем перебор из Ring 3
         for (volatile uint32_t s = 0; s < 4000000; s++) { }
         r->eax = (uint32_t)-1;
         return;
@@ -1969,13 +1970,13 @@ void systemcall_chuser(struct regs *r)
     //Членство в superuser определяет флаг su
     uint32_t su = sys_chuser_is_superuser(kname);
 
-    //Креды: вызвавшей задаче (дети унаследуют) и сессии текущего терминала
+    //Креды: Вызвавшей задаче (дети унаследуют) и сессии текущего терминала
     t->uid = (uint32_t)uid_val;
     t->gid = (uint32_t)gid_val;
     t->su  = su;
 
 
-    tty_t *tty = task_tty();   //сессия ставится терминалу ЗАДАЧИ (login внутри окна)
+    tty_t *tty = task_tty();   //сессия ставится терминалу задачи (login внутри окна)
     if (tty)
     {
         tty->session_uid = t->uid;
@@ -2046,7 +2047,7 @@ void systemcall_locale_get_keymap(struct regs *r)
         return;
     }
 
-    //Собираем таблицу в локальный буфер ядра (1 КБ на стеке — многовато,
+    //Собираем таблицу в локальный буфер ядра (1 КБ на стеке - многовато,
     //лучше через kmalloc, чтобы не рисковать переполнением kernel stack)
     locale_keymap_t *kmap = (locale_keymap_t *)kmalloc(sizeof(locale_keymap_t));
     if (!kmap)
@@ -2104,9 +2105,9 @@ void systemcall_get_console_geometry(struct regs *r)
 //   ecx = y
 //   edx = w
 //   esi = h
-//   edi = dy (знаковое смещение: >0 — вверх, <0 — вниз)
+//   edi = dy (знаковое смещение: >0 - вверх, <0 - вниз)
 //Полоса, освободившаяся после сдвига, заливается текущим фоном fb-драйвера
-//(тот же цвет, что console_bgcolor; редактору достаточно выставить его через
+//(тот же цвет, что console_bgcolor, редактору достаточно выставить его через
 //ANSI-последовательность или через прямой вызов set_bg до начала работы)
 void systemcall_scroll_rect(struct regs *r)
 {
@@ -2278,11 +2279,12 @@ void systemcall_usb_get_dev(struct regs *r)
 
 
 //USB ручной hotplug
-//SYS_USB_RESCAN (usbscan -update): драйвер пересматривает порты активных контроллеров
+//SYS_USB_RESCAN (usbscan -update):
+//Драйвер пересматривает порты активных контроллеров
 //(добавляет вставленное, снимает вынутое вместе с его block-регистрацией),
 //после чего ядро переложит devices[] в реестр
 //-> eax = число устройств после обновления или отрицательный код
-//Вызов долгий (порт-reset, перечисление, SCSI-инициализация — секунды):
+//Вызов долгий (порт-reset, перечисление, SCSI-инициализация - секунды):
 //драйвер сам держит schedule_lock, как долгая дисковая операция
 void systemcall_usb_rescan(struct regs *r)
 {
@@ -2313,7 +2315,7 @@ void systemcall_usb_rescan(struct regs *r)
 //SYS_PCI_GET_DEV: ebx = idx, ecx = u_pci_dev_t*; -> 0/-1
 //SYS_PCI_READ_CFG: ebx = PCI_BDF(bus,dev,func), ecx = offset (0..255);
 //-> eax = dword из конфиг-пространства или -1
-//Читаются только устройства из реестра — userspace не может тыкать произвольные конфиг-циклы в живую шину
+//Читаются только устройства из реестра - userspace не может тыкать произвольные конфиг-циклы в живую шину
 void systemcall_pci_count(struct regs *r)
 {
     r->eax = (uint32_t)pci_scan_all();
@@ -2369,13 +2371,13 @@ void systemcall_get_tty_cursor_pos(struct regs *r)
 }
 
 
-//SYS_TTY_LINE_EDIT — управление курсором редактора строки из Ring-3
+//SYS_TTY_LINE_EDIT - управление курсором редактора строки из Ring-3
 //Ring-3 шелл (Сехмет) сам рисует строку ввода, а мигающий курсор рисует ядро
-//ebx = 0 — спрятать курсор (строка завершена, идет вывод/выполнение команды)
-//ebx = 1 — включить: ecx = якорь строки (младшие 16 бит — колонка, старшие — строка),
+//ebx = 0 - спрятать курсор (строка завершена, идет вывод/выполнение команды)
+//ebx = 1 - включить: ecx = якорь строки (младшие 16 бит - колонка, старшие - строка),
 //          edx = смещение курсора от якоря в ячейках
 //          Ядро мигает ровно в этой ячейке, переживая переносы и скролл
-//ebx = 2 — задать глиф курсора: ecx = кодпойнт (например 0xB2 из config.cfg)
+//ebx = 2 - задать глиф курсора: ecx = кодпойнт (например 0xB2 из config.cfg)
 void systemcall_tty_line_edit(struct regs *r)
 {
     tty_t *tty = task_tty();
@@ -2387,14 +2389,14 @@ void systemcall_tty_line_edit(struct regs *r)
 
     if (r->ebx == 0)
     {
-        //Строка завершена: стираем нарисованный глиф и отключаем мигание
+        //Строка завершена: Стираем нарисованный глиф и отключаем мигание
         kconsole_line_cursor_hide_to(tty);
         tty->line_edit_active = false;
     }
     else if (r->ebx == 1)
     {
-        //Сначала стираем глиф со старой ячейки,
-        //затем обновляем привязку/смещение и рисуем курсор на новом месте
+        //Сначала стираем глиф со старой ячейки, затем обновляем привязку/смещение
+        //и рисуем курсор на новом месте
         kconsole_line_cursor_hide_to(tty);
         tty->line_anchor_x = (r->ecx & 0xFFFFu) * tty->cell_w;
         tty->line_anchor_y = (r->ecx >> 16) & 0xFFFFu;
@@ -2407,13 +2409,14 @@ void systemcall_tty_line_edit(struct regs *r)
     }
     else if (r->ebx == 2)
     {
-        //Глиф курсора. Из config.cfg Сехмета приходит CP866-код
-        //(cursor_code=0xB1 и т.п.), а шрифт индексируется Unicode-кодпойнтами:
+        //Глиф курсора.
+        //Из config.cfg Сехмета приходит CP866-код (cursor_code=0xB1 и т.п.),
+        //а шрифт индексируется Unicode-кодпойнтами:
         //Значения выше 0xFF считаются уже готовым кодпойнтом
         uint32_t new_code = cp866_byte_to_codepoint(r->ecx);
         if (new_code != tty->cursor_code)
         {
-            //Если глиф сейчас нарисован — сразу перерисовываем с новым кодом,
+            //Если глиф сейчас нарисован - сразу перерисовываем с новым кодом,
             //чтобы смена курсора была видна, не дожидаясь следующего мигания
             bool was_drawn = tty->line_cursor_drawn;
             if (was_drawn) kconsole_line_cursor_hide_to(tty);
@@ -2507,13 +2510,14 @@ _Static_assert(sizeof(u_gr_mode_info_t) == sizeof(gr_mode_info_t),
                "u_gr_mode_info_t layout mismatch");
 _Static_assert(sizeof(u_gr_fix_info_t) == sizeof(gr_fix_info_t),
                "u_gr_fix_info_t layout mismatch");
-//SYS_GRAPH_INFO: информация об активном видеодрайвере графического слоя
-//ebx = op-код GRAPH_INFO_*; ecx = указатель Ring 3 (для GRAPH_INFO_MODE
-//ecx = индекс режима, а указатель лежит в edx; для GRAPH_INFO_SET_MODE
-//ecx = индекс целевого режима). Возврат: eax = 0/-1, для SET_MODE —
-//отрицательный код GR_ERR_*.
-//Источник данных — активный драйвер реестра graphic_layer.c:
-//для fbdrv-fallback это boot-режим из bootinfo, для vesa_fb — вся таблица
+//SYS_GRAPH_INFO:
+//Информация об активном видеодрайвере графического слоя
+//ebx = оп-код GRAPH_INFO_*,
+//ecx = указатель Ring 3 (для GRAPH_INFO_MODE ecx = индекс режима, а указатель лежит в edx,
+//для GRAPH_INFO_SET_MODE ecx = индекс целевого режима).
+//Возврат: eax = 0/-1, для SET_MODE - отрицательный код GR_ERR_*.
+//Источник данных - активный драйвер реестра graphic_layer.c:
+//Для fbdrv-fallback это boot-режим из bootinfo, для vesa_fb - вся таблица
 //VBE-режимов, собранная загрузчиком, с возможной сменой режима на ходу
 void systemcall_graph_info(struct regs *r)
 {
@@ -2598,11 +2602,10 @@ void systemcall_graph_info(struct regs *r)
         break;
     }
 
-    //Смена режима активного драйвера на ходу: ecx = индекс режима (0 .. mode_count-1)
-    // Указателя нет — операция только переключает режим
-    //Возврат не -1, а сам отрицательный код GR_ERR_*:
-    //Ring 3 может отличить "нет такого режима" (-9) от "драйвер не умеет менять режим"
-    //(-3, fbdrv-fallback) и "ошибка ввода-вывода" (-7)
+    //Смена режима активного драйвера на ходу:
+    //ecx = индекс режима (0 .. mode_count-1)
+    // Указателя нет - операция только переключает режим
+    //Возврат - сам отрицательный код GR_ERR_*
     case GRAPH_INFO_SET_MODE:
     {
         //syscall дошел до ядра с нужным индексом
@@ -2623,7 +2626,8 @@ void systemcall_graph_info(struct regs *r)
             r->eax = (uint32_t)rc;
             return;
         }
-        //геометрия консолей привязана к разрешению: Пересчитываем окна TTY под новый режим и очищаем экран
+        //геометрия консолей привязана к разрешению:
+        //Пересчитываем окна TTY под новый режим и очищаем экран
         kconsole_mode_changed();
         kernel_schedule_lock = saved_sched_lock;
         r->eax = 0;
@@ -2638,11 +2642,10 @@ void systemcall_graph_info(struct regs *r)
 
 
 
-//SYS_GR_PRIM: примитивы графического слоя из Ring-3 -
-//заливка, линия (диагонали на Geode идут аппаратным векторным движком GP),
-//копирование области внутри экрана (GP BLT) и блит RAM->FB.
+//SYS_GR_PRIM: Примитивы графического слоя из Ring-3 -
+//заливка, линия, копирование области внутри экрана (GP BLT) и блит RAM->FB.
 //Примитивы сознательно идут через gr_* активного драйвера, а не через fb-драйвер:
-//после смены разрешения fb-драйвер держит геометрию bootinfo, а слой — фактическую.
+//После смены разрешения fb-драйвер держит геометрию bootinfo, а слой - фактическую.
 //gr_* сами возвращают GR_ERR_NODEV (-2), если активного драйвера нет.
 //eax = SYS_GR_PRIM, ebx = op (GR_PRIM_*), ecx = указатель задачи на int32[6] с параметрами (раскладка в userspace/include/syscall.h)
 void systemcall_gr_prim(struct regs *r)
@@ -2807,7 +2810,7 @@ void syscalls_table_init(void)
     syscalls_table[SYS_GETSU].func  = &systemcall_get_su;
     //Номер управляющего терминала текущей задачи (оконный фундамент)
     syscalls_table[SYS_GET_TTY_ID].func = &systemcall_get_tty_id;
-    //Оконная подсистема: op-протокол WM и управление процессами (wm_user.c)
+    //Оконная подсистема: оп-протокол WM и управление процессами (wm_user.c)
     syscalls_table[SYS_WM_IOCTL].func = &systemcall_wm_ioctl;
     syscalls_table[SYS_PROC].func     = &systemcall_proc;
 }
