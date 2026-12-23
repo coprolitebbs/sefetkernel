@@ -47,6 +47,79 @@ int get_fb_info(uint32_t *pitch, uint32_t *bpp, uint32_t *width, uint32_t *heigh
 }
 
 
+//Таблицы соответствия целевых пикселей исходным (общие для TGA и PNG).
+//xtab[x] — байтовое смещение пикселя x в строке источника,
+//ytab[y] — байтовое смещение строки y источника.
+static void ui_src_map_build(uint32_t target_w, uint32_t target_h,
+                             uint32_t src_w, uint32_t src_h,
+                             uint32_t mode, uint32_t src_bpp_bytes,
+                             int flip_y,
+                             uint32_t *xtab, uint32_t *ytab)
+{
+    uint32_t x, y;
+
+    //столбцы
+    if (mode == 2)
+    {
+        //STRETCH — целочисленный nearest neighbor
+        for (x = 0; x < target_w; x++)
+        {
+            uint32_t sx = (x * src_w) / target_w;
+
+            if (sx >= src_w) sx = src_w - 1;   //защита от округления
+            xtab[x] = sx * src_bpp_bytes;
+        }
+    }
+    else if (mode == 1)
+    {
+        //TILE — замощение
+        for (x = 0; x < target_w; x++)
+            xtab[x] = (x % src_w) * src_bpp_bytes;
+    }
+    else
+    {
+        //CENTER — 1:1; для x за краем источника значение не используется
+        //(такие пиксели пропускаются), но зажимаем, чтобы не образовывать
+        //указатели вне объекта
+        for (x = 0; x < target_w; x++)
+            xtab[x] = ((x < src_w) ? x : (src_w - 1)) * src_bpp_bytes;
+    }
+
+    //строки
+    if (mode == 2)
+    {
+        for (y = 0; y < target_h; y++)
+        {
+            uint32_t sy = (y * src_h) / target_h;
+
+            if (sy >= src_h) sy = src_h - 1;
+            if (flip_y) sy = (src_h - 1) - sy;
+            ytab[y] = sy * src_w * src_bpp_bytes;
+        }
+    }
+    else if (mode == 1)
+    {
+        for (y = 0; y < target_h; y++)
+        {
+            uint32_t sy = y % src_h;
+
+            if (flip_y) sy = (src_h - 1) - sy;
+            ytab[y] = sy * src_w * src_bpp_bytes;
+        }
+    }
+    else
+    {
+        for (y = 0; y < target_h; y++)
+        {
+            uint32_t sy = (y < src_h) ? y : (src_h - 1);
+
+            if (flip_y) sy = (src_h - 1) - sy;
+            ytab[y] = sy * src_w * src_bpp_bytes;
+        }
+    }
+}
+
+
 
 uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target_h, uint32_t target_bpp, uint32_t target_pitch, uint32_t mode, img_loading_struct_t *loading_struct)
 {
@@ -84,8 +157,6 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
         for (int i = 0; i < hdr.id_length; i++) u_read(fd, &dummy, 1);
     }
 
-    //Коллбэки проверяем на каждой ступени: Структура передается вызывающим кодом,
-    //и нулевой указатель функции (не заполненная структура) - это вызов по адресу 0
     if (loading_struct != nullptr && loading_struct->start_loading_phase != nullptr)
         loading_struct->start_loading_phase(0,src_size_bytes);
     uint32_t bytes_read = 0;
@@ -127,78 +198,76 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
 
     uint32_t target_bytes_pp = target_bpp / 8;
 
-    for (uint32_t y = 0; y < target_h; y++)
+    //Таблицы соответствия пикселей (см. ui_src_map_build):
+    //Вместо делений на каждый пиксель — две выборки из таблицы
     {
-        for (uint32_t x = 0; x < target_w; x++)
-        {
-            uint32_t src_x = 0;
-            uint32_t src_y = 0;
+        uint32_t *xtab = (uint32_t *)malloc((target_w ? target_w : 1u) * sizeof(uint32_t));
+        uint32_t *ytab = (uint32_t *)malloc((target_h ? target_h : 1u) * sizeof(uint32_t));
+        int      flip_y = (hdr.image_descriptor & 0x20) ? 0 : 1;
 
-            if (mode == 2)
+        if (!xtab || !ytab)
+        {
+            free(xtab);
+            free(ytab);
+            free(raw_pixels);
+            free(dest_canvas);
+            return NULL;
+        }
+
+        ui_src_map_build(target_w, target_h, src_w, src_h, mode, src_bytes_pp,
+                         flip_y, xtab, ytab);
+
+        for (uint32_t y = 0; y < target_h; y++)
+        {
+            const uint8_t *srow = raw_pixels + ytab[y];
+            uint8_t       *drow = dest_canvas + y * target_pitch;
+
+            for (uint32_t x = 0; x < target_w; x++)
             {
-                //Режим WP_MODE_STRETCH (Растягивание)
-                //Целочисленный Nearest Neighbor алгоритм без использования float/FPU
-                src_x = (x * src_w) / target_w;
-                src_y = (y * src_h) / target_h;
-                //Защита от выхода за границы округления
-                if (src_x >= src_w) src_x = src_w - 1;
-                if (src_y >= src_h) src_y = src_h - 1;
-            }
-            else if (mode == 1)
-            {
-                //Режим WP_MODE_TILE (Замощение / Плитка)
-                src_x = x % src_w;
-                src_y = y % src_h;
-            }
-            else
-            {
-                //Режим WP_MODE_CENTER (Обычный вывод 1-к-1 с черными краями)
-                if (x >= src_w || y >= src_h)
+                const uint8_t *sp;
+                uint8_t       *dst_ptr;
+                uint8_t        b, g, r, a;
+
+                //CENTER: Пиксели за краем источника остаются чёрными (memset 0)
+                if (mode == 0 && (x >= src_w || y >= src_h))
                 {
                     continue;
                 }
-                src_x = x;
-                src_y = y;
-            }
 
-            //Учитываем дескриптор направления строк TGA (бит 5)
-            uint32_t actual_src_y = src_y;
-            if (!(hdr.image_descriptor & 0x20))
-            {
-                actual_src_y = (src_h - 1) - src_y;
-            }
+                sp = srow + xtab[x];
+                b = sp[0];
+                g = sp[1];
+                r = sp[2];
+                a = (src_bytes_pp == 4) ? sp[3] : 0xFF;
 
-            uint32_t src_pixel_offset = (actual_src_y * src_w + src_x) * src_bytes_pp;
+                dst_ptr = drow + x * target_bytes_pp;
 
-            uint8_t b = raw_pixels[src_pixel_offset + 0];
-            uint8_t g = raw_pixels[src_pixel_offset + 1];
-            uint8_t r = raw_pixels[src_pixel_offset + 2];
-            uint8_t a = (src_bytes_pp == 4) ? raw_pixels[src_pixel_offset + 3] : 0xFF;
-
-            uint8_t *dst_ptr = dest_canvas + (y * target_pitch) + (x * target_bytes_pp);
-
-            if (target_bpp == 32)
-            {
-                dst_ptr[0] = b;
-                dst_ptr[1] = g;
-                dst_ptr[2] = r;
-                dst_ptr[3] = a;
-            }
-            else if (target_bpp == 24)
-            {
-                dst_ptr[0] = b;
-                dst_ptr[1] = g;
-                dst_ptr[2] = r;
-            }
-            else if (target_bpp == 16)
-            {
-                *(uint16_t*)dst_ptr = u_rgb565(r, g, b);
-            }
-            else if (target_bpp == 8)
-            {
-                dst_ptr[0] = (uint8_t)((r + g + b) / 3);
+                if (target_bpp == 32)
+                {
+                    dst_ptr[0] = b;
+                    dst_ptr[1] = g;
+                    dst_ptr[2] = r;
+                    dst_ptr[3] = a;
+                }
+                else if (target_bpp == 24)
+                {
+                    dst_ptr[0] = b;
+                    dst_ptr[1] = g;
+                    dst_ptr[2] = r;
+                }
+                else if (target_bpp == 16)
+                {
+                    *(uint16_t*)dst_ptr = u_rgb565(r, g, b);
+                }
+                else if (target_bpp == 8)
+                {
+                    dst_ptr[0] = (uint8_t)((r + g + b) / 3);
+                }
             }
         }
+
+        free(xtab);
+        free(ytab);
     }
 
     free(raw_pixels);
@@ -221,6 +290,10 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
  *
  *  Внешний zlib не нужен, всё есть - inflate написан с нуля по RFC 1951.
  *
+ *  Скорость: Декодирование Хаффмана табличное, как в zlib/stb_image —
+ *  коды длиной <= UI_PNG_FAST_BITS бит распаковываются одним lookup,
+ *  длинные — спуском по каноническому дереву по уже подгляженным битам.
+ *
  *  Формат результата: байты B,G,R,A на пиксель (как raw TGA32),
  *  строки сверху-вниз. Дальше load_png_to_buffer() конвертирует
  *  в целевой формат точно так же, как load_tga_to_buffer().
@@ -230,6 +303,13 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
 #define UI_PNG_MAX_HEIGHT    8192u
 #define UI_PNG_MAX_PIXELS    (16u * 1024u * 1024u)   //предел на w*h
 #define UI_PNG_MAX_FILE      (64u * 1024u * 1024u)   //предел на размер файла
+
+//Размер быстрой таблицы Хаффмана: 9 бит -> 512 записей по 2 байта (1 КБ на дерево).
+//Коды короче 9 бит декодируются одним lookup, длиннее — каноническим спуском
+//по подгляженным битам (как в puff, но без вызова функции на каждый бит).
+//Компромисс zlib/stb_image: больше таблица — больше попаданий, но и
+//больше кэша на i386 (у Geode GX1 L1 всего 16 КБ), поэтому 9 бит
+#define UI_PNG_FAST_BITS 9
 
 //Последняя ошибка (для отладки через printf)
 static char ui_png_err[80] = "no error";
@@ -318,17 +398,26 @@ typedef struct
     int            bitcnt;
 } ui_png_bitrd_t;
 
-//Возвращает беззнаковое значение need<=16 бит или -1 (данные кончились)
-static int ui_png_bits(ui_png_bitrd_t *br, int need)
+//Догнать буфер до need бит или сообщить, что данные кончились.
+//Горячий путь (Хаффман) инлайнит эту логику сам, хелпер — для
+//обычных чтений (заголовки блоков, экстра-биты)
+static int ui_png_br_fill(ui_png_bitrd_t *br, int need)
 {
-    int val;
-
     while (br->bitcnt < need)
     {
         if (br->pos >= br->size) return -1;
         br->bitbuf |= (uint32_t)br->data[br->pos++] << br->bitcnt;
         br->bitcnt += 8;
     }
+    return 0;
+}
+
+//Возвращает беззнаковое значение need<=16 бит или -1 (данные кончились)
+static int ui_png_bits(ui_png_bitrd_t *br, int need)
+{
+    int val;
+
+    if (ui_png_br_fill(br, need) != 0) return -1;
     val = (int)(br->bitbuf & ((1u << need) - 1u));
     br->bitbuf >>= need;
     br->bitcnt  -= need;
@@ -340,7 +429,24 @@ typedef struct
 {
     uint16_t count[16];    //Число кодов каждой длины
     uint16_t symbol[288];  //Символы в порядке (длина, номер)
+
+    //Быстрый просмотр: UI_PNG_FAST_BITS младших бит потока (LSB-first)
+    //-> запись (длина<<12)|символ. 0 — кода такой длины нет (медленный путь)
+    uint16_t fast[1 << UI_PNG_FAST_BITS];
 } ui_png_huff_t;
+
+//Реверс len младших бит v: Канонический код (MSB-first) -> индекс потока (LSB-first)
+static uint32_t ui_png_bitrev(uint32_t v, int len)
+{
+    uint32_t r = 0;
+
+    while (len-- > 0)
+    {
+        r = (r << 1) | (v & 1u);
+        v >>= 1;
+    }
+    return r;
+}
 
 //0 - ок, 1 - пустое дерево (нет кодов), -1 - переполнение кодов
 static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
@@ -350,6 +456,7 @@ static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
 
     for (i = 0; i < 16; i++) h->count[i] = 0;
     for (i = 0; i < n;  i++) h->count[lengths[i]]++;
+    memset(h->fast, 0, sizeof(h->fast));   //сброс до ранних выходов
     if (h->count[0] == (uint16_t)n) return 1;
 
     left = 1;
@@ -365,28 +472,102 @@ static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
     for (i = 0; i < n; i++)
         if (lengths[i]) h->symbol[offs[lengths[i]]++] = (uint16_t)i;
 
+    //Заполнение быстрой таблицы: канонические коды (MSB-first) реверсируются
+    //в LSB-first индекс, все индексы с совпадающими младшими len битами
+    //получают одну запись. Коды длиннее UI_PNG_FAST_BITS не попадают —
+    //для них остаётся канонический спуск
+    {
+        uint16_t code = 0;
+        int      idx  = 0, len;
+
+        for (len = 1; len <= 15; len++)
+        {
+            for (i = 0; i < (int)h->count[len]; i++, code++)
+            {
+                uint16_t sym = h->symbol[idx++];
+
+                if (len <= UI_PNG_FAST_BITS)
+                {
+                    uint32_t rev  = ui_png_bitrev(code, len);
+                    uint16_t ent  = (uint16_t)((len << 12) | sym);
+                    uint32_t j, step = 1u << len;
+
+                    for (j = rev; j < (1u << UI_PNG_FAST_BITS); j += step)
+                        h->fast[j] = ent;
+                }
+            }
+            code <<= 1;
+        }
+    }
+
     return 0;
 }
 
 //Возвращает символ или -1/-2 (ошибка потока)
 static int ui_png_huff_decode(ui_png_bitrd_t *br, const ui_png_huff_t *h)
 {
-    int code = 0, first = 0, index = 0, len, bit, cnt;
-
-    for (len = 1; len <= 15; len++)
+    //Быстрый путь: подглядеть UI_PNG_FAST_BITS бит одним куском и взять
+    //готовую запись. Покрывает все коды длиной <= UI_PNG_FAST_BITS.
+    //Логика догрузки продублирована из ui_png_br_fill, чтобы компилятор
+    //не прятал её за вызовом функции в самом горячем месте inflate
+    if (br->bitcnt < UI_PNG_FAST_BITS)
     {
-        bit = ui_png_bits(br, 1);
-        if (bit < 0) return -1;
-        code |= bit;
-
-        cnt = (int)h->count[len];
-        if (code - first < cnt) return (int)h->symbol[index + (code - first)];
-        index += cnt;
-        first += cnt;
-        first <<= 1;
-        code  <<= 1;
+        while (br->bitcnt < UI_PNG_FAST_BITS)
+        {
+            if (br->pos >= br->size) break;   //кончились — медленный путь
+            br->bitbuf |= (uint32_t)br->data[br->pos++] << br->bitcnt;
+            br->bitcnt += 8;
+        }
     }
-    return -2;
+    if (br->bitcnt >= UI_PNG_FAST_BITS)
+    {
+        uint16_t e = h->fast[br->bitbuf & ((1u << UI_PNG_FAST_BITS) - 1u)];
+
+        if (e)
+        {
+            int len = (int)(e >> 12);
+
+            br->bitbuf >>= len;
+            br->bitcnt  -= len;
+            return (int)(e & 0x0FFFu);
+        }
+    }
+
+    //Медленный путь: Канонический спуск по подгляженным битам сразу всем куском
+    //(без вызова ui_png_bits на каждый бит).
+    //Сначала добираем до 15 бит — коды бывают длиной до 15, и проверки "len > bitcnt"
+    //нельзя доверять, пока буфер не выкачан до конца данных
+    //Усечение кода проверяется при поглощении
+    {
+        while (br->bitcnt < 15)
+        {
+            if (br->pos >= br->size) break;   //данные кончились — работаем с тем, что есть
+            br->bitbuf |= (uint32_t)br->data[br->pos++] << br->bitcnt;
+            br->bitcnt += 8;
+        }
+
+        uint32_t peek = br->bitbuf & 0x7FFFu;
+        int code = 0, first = 0, index = 0, len, cnt;
+
+        for (len = 1; len <= 15; len++)
+        {
+            code |= (int)((peek >> (len - 1)) & 1u);
+
+            cnt = (int)h->count[len];
+            if (code - first < cnt)
+            {
+                if (len > br->bitcnt) return -1;   //данные кончились посреди кода
+                br->bitbuf >>= len;
+                br->bitcnt  -= len;
+                return (int)h->symbol[index + (code - first)];
+            }
+            index += cnt;
+            first += cnt;
+            first <<= 1;
+            code  <<= 1;
+        }
+        return -2;   //код вне дерева
+    }
 }
 
 //Таблицы длин/дистанций deflate (RFC 1951, раздел 3.2.5)
@@ -420,10 +601,15 @@ static const uint8_t ui_png_clcidx[19] =
 //Статические буферы декомпрессора
 //Реентерабельность не нужна: в SEFETOS процесс однопоточный, а у каждого процесса своя память
 static ui_png_huff_t ui_png_lit, ui_png_dist, ui_png_clh;
+//Фиксированные коды строятся один раз и живут отдельно от динамических
+//(динамический блок перезаписывает ui_png_lit/ui_png_dist, и пересборка
+//фиксированных на каждый такой блок — лишняя работа)
+static ui_png_huff_t ui_png_lit_fix, ui_png_dist_fix;
+static int           ui_png_fix_ready = 0;
 static uint8_t       ui_png_lens[288 + 32];
 
 
-//inflate: распаковывает deflate-потоки IDAT в out[0..outsize)
+//inflate: Распаковывает deflate-потоки IDAT в out[0..outsize)
 //Возвращает 0 при успехе (out заполнен ровно полностью), иначе -N
 //ls (может быть NULL) получает прогресс через loading_page_step(outpos)
 
@@ -457,14 +643,21 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
 
         if (type == 0)
         {
+            int lenv, nlen;
+
             //сохранённый блок (stored, RFC 1951, 3.2.4):
             //после выравнивания LEN/NLEN читаются побайтно, затем
-            //LEN байт копируются в выход как есть
-            int lenv, nlen, drop;
+            //LEN байт копируются в выход как есть.
+            //Выравнивание считаем точно: декодер предзагружает байты
+            //в bitbuf (они уже учтены в pos), поэтому потреблено бит
+            //8*pos - bitcnt, и граница байта — округление вверх от него
+            {
+                uint32_t consumed = 8u * br.pos - (uint32_t)br.bitcnt;
 
-            drop = br.bitcnt & 7; //выравнивание на байт
-            br.bitbuf >>= drop;
-            br.bitcnt  -= drop;
+                br.pos    = (consumed + 7u) >> 3;
+                br.bitbuf = 0;
+                br.bitcnt = 0;
+            }
 
             lenv = ui_png_bits(&br, 16);
             nlen = ui_png_bits(&br, 16);
@@ -490,31 +683,59 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
                 break;
             }
 
-            while (lenv--) out[outpos++] = br.data[br.pos++];
+            //Копия stored-блока — тоже словами (области не перекрываются)
+            {
+                uint8_t        *dp = out + outpos;
+                const uint8_t  *sp = br.data + br.pos;
+                int             n = lenv;
+
+                while (n >= 4)
+                {
+                    uint32_t tmp;
+
+                    __builtin_memcpy(&tmp, sp, 4);
+                    __builtin_memcpy(dp, &tmp, 4);
+                    dp += 4;
+                    sp += 4;
+                    n -= 4;
+                }
+                while (n--) *dp++ = *sp++;
+                outpos += (uint32_t)lenv;
+                br.pos += (uint32_t)lenv;
+            }
         }
         else if (type == 1 || type == 2)
         {
             //блок Хаффмана (фиксированный или динамический)
+            //plit/pdist — деревья текущего блока (фиксированные или динамические)
+            const ui_png_huff_t *plit, *pdist;
+
             if (type == 1)
             {
-                //фиксированные коды (RFC 1951, 3.2.6)
-                uint8_t fl[288];
-                int i;
-                for (i = 0;   i < 144; i++) fl[i] = 8;
-                for (;       i < 256; i++) fl[i] = 9;
-                for (;       i < 280; i++) fl[i] = 7;
-                for (;       i < 288; i++) fl[i] = 8;
-                if (ui_png_huff_build(&ui_png_lit, fl, 288) < 0)
+                //фиксированные коды (RFC 1951, 3.2.6) — строятся один раз
+                if (!ui_png_fix_ready)
                 {
-                    err = -6;
-                    break;
+                    uint8_t fl[288];
+                    int i;
+                    for (i = 0;   i < 144; i++) fl[i] = 8;
+                    for (;       i < 256; i++) fl[i] = 9;
+                    for (;       i < 280; i++) fl[i] = 7;
+                    for (;       i < 288; i++) fl[i] = 8;
+                    if (ui_png_huff_build(&ui_png_lit_fix, fl, 288) < 0)
+                    {
+                        err = -6;
+                        break;
+                    }
+                    for (i = 0; i < 30; i++) fl[i] = 5;
+                    if (ui_png_huff_build(&ui_png_dist_fix, fl, 30) < 0)
+                    {
+                        err = -6;
+                        break;
+                    }
+                    ui_png_fix_ready = 1;
                 }
-                for (i = 0; i < 30; i++) fl[i] = 5;
-                if (ui_png_huff_build(&ui_png_dist, fl, 30) < 0)
-                {
-                    err = -6;
-                    break;
-                }
+                plit  = &ui_png_lit_fix;
+                pdist = &ui_png_dist_fix;
             }
             else
             {
@@ -627,12 +848,14 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
                     err = -6;    //пустое дерево литералов
                     break;
                 }
+                plit  = &ui_png_lit;
+                pdist = &ui_png_dist;
             }
 
             //декодирование блока
             for (;;)
             {
-                int sym = ui_png_huff_decode(&br, &ui_png_lit);
+                int sym = ui_png_huff_decode(&br, plit);
 
                 if (sym < 0)
                 {
@@ -670,7 +893,7 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
                     }
                     lenv = (int)ui_png_lbase[sym] + eb;
 
-                    dsym = ui_png_huff_decode(&br, &ui_png_dist);
+                    dsym = ui_png_huff_decode(&br, pdist);
                     if (dsym < 0)
                     {
                         err = -4;
@@ -700,10 +923,27 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
                         break;
                     }
 
-                    while (lenv--)
+                    //Копия совпадения. Без перекрытия (d >= lenv) — 32-битными блоками
                     {
-                        out[outpos] = out[outpos - d];
-                        outpos++;
+                        uint8_t        *dp = out + outpos;
+                        const uint8_t  *sp = out + (outpos - d);
+                        int             n = lenv;
+
+                        if ((uint32_t)d >= (uint32_t)lenv)
+                        {
+                            while (n >= 4)
+                            {
+                                uint32_t tmp;
+
+                                __builtin_memcpy(&tmp, sp, 4);
+                                __builtin_memcpy(dp, &tmp, 4);
+                                dp += 4;
+                                sp += 4;
+                                n -= 4;
+                            }
+                        }
+                        while (n--) *dp++ = *sp++;
+                        outpos += (uint32_t)lenv;
                     }
                 }
             }
@@ -773,9 +1013,16 @@ static int ui_png_inflate_multi(const uint8_t *zdata, uint32_t zsize,
         rc = ui_png_inflate_stream(&br, out, outsize, &outpos, ls);
         if (rc != 0) return rc;
 
-        //выравнивание до границы байта после final-блока
-        br.bitbuf = 0;
-        br.bitcnt = 0;
+        //выравнивание до границы байта после final-блока.
+        //Декодер предзагружает байты в bitbuf (учтённые в pos), поэтому
+        //позиция после потока считается точно: потреблено бит = 8*pos - bitcnt
+        {
+            uint32_t consumed = 8u * br.pos - (uint32_t)br.bitcnt;
+
+            br.pos    = (consumed + 7u) >> 3;
+            br.bitbuf = 0;
+            br.bitcnt = 0;
+        }
 
         //Adler32 этого потока (4 байта, big-endian)
         if (br.size - br.pos < 4) return -9;
@@ -790,20 +1037,7 @@ static int ui_png_inflate_multi(const uint8_t *zdata, uint32_t zsize,
     return 0;   //всё распаковано; возможный хвост игнорируем
 }
 
-//предиктор Paeth (RFC 2083, фильтр 4)
-static int ui_png_paeth(int a, int b, int c)
-{
-    int p  = a + b - c;
-    int pa = p > a ? p - a : a - p;
-    int pb = p > b ? p - b : b - p;
-    int pc = p > c ? p - c : c - p;
-
-    if (pa <= pb && pa <= pc) return a;
-    if (pb <= pc)             return b;
-    return c;
-}
-
-//разворачивает одну строку на месте; возвращает -1 при кривом типе фильтра
+//Разворачивает одну строку на месте; возвращает -1 при кривом типе фильтра
 static int ui_png_unfilter_row(uint8_t *row, const uint8_t *prev,
                                uint32_t rb, uint32_t fbpp, uint32_t ft)
 {
@@ -830,13 +1064,19 @@ static int ui_png_unfilter_row(uint8_t *row, const uint8_t *prev,
             row[i] = (uint8_t)(row[i] + ((a + b) >> 1));
         }
         break;
-    case 4: //Paeth
+    case 4: //Paeth - предиктор встроен в цикл
         for (i = 0; i < rb; i++)
         {
-            int a = (i >= fbpp) ? row[i - fbpp] : 0;
-            int b = prev ? prev[i] : 0;
-            int c = (prev && i >= fbpp) ? prev[i - fbpp] : 0;
-            row[i] = (uint8_t)(row[i] + ui_png_paeth(a, b, c));
+            int a  = (i >= fbpp) ? row[i - fbpp] : 0;
+            int b  = prev ? prev[i] : 0;
+            int c  = (prev && i >= fbpp) ? prev[i - fbpp] : 0;
+            int p  = a + b - c;
+            int pa = p > a ? p - a : a - p;
+            int pb = p > b ? p - b : b - p;
+            int pc = p > c ? p - c : c - p;
+            int pr = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+
+            row[i] = (uint8_t)(row[i] + pr);
         }
         break;
     default:
@@ -1584,71 +1824,77 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
 
     uint32_t target_bytes_pp = target_bpp / 8;
 
-    for (uint32_t y = 0; y < target_h; y++)
+    //Таблицы соответствия пикселей (см. ui_src_map_build): вместо делений
+    //на каждый пиксель — две выборки из таблицы
     {
-        for (uint32_t x = 0; x < target_w; x++)
-        {
-            uint32_t src_x = 0;
-            uint32_t src_y = 0;
+        uint32_t *xtab = (uint32_t *)malloc((target_w ? target_w : 1u) * sizeof(uint32_t));
+        uint32_t *ytab = (uint32_t *)malloc((target_h ? target_h : 1u) * sizeof(uint32_t));
 
-            if (mode == 2)
+        if (!xtab || !ytab)
+        {
+            free(xtab);
+            free(ytab);
+            free(src_pixels);
+            free(dest_canvas);
+            return NULL;
+        }
+
+        ui_src_map_build(target_w, target_h, src_w, src_h, mode, 4, 0, xtab, ytab);
+
+        for (uint32_t y = 0; y < target_h; y++)
+        {
+            const uint8_t *srow = src_pixels + ytab[y];
+            uint8_t       *drow = dest_canvas + y * target_pitch;
+
+            for (uint32_t x = 0; x < target_w; x++)
             {
-                //WP_MODE_STRETCH — целочисленный nearest neighbor
-                src_x = (x * src_w) / target_w;
-                src_y = (y * src_h) / target_h;
-                if (src_x >= src_w) src_x = src_w - 1;
-                if (src_y >= src_h) src_y = src_h - 1;
-            }
-            else if (mode == 1)
-            {
-                //WP_MODE_TILE — замощение
-                src_x = x % src_w;
-                src_y = y % src_h;
-            }
-            else
-            {
-                //WP_MODE_CENTER — 1:1, края чёрные
-                if (x >= src_w || y >= src_h)
+                const uint8_t *sp;
+                uint8_t       *dst_ptr;
+                uint8_t        b, g, r, a;
+
+                //CENTER: пиксели за краем источника остаются чёрными (memset 0)
+                if (mode == 0 && (x >= src_w || y >= src_h))
                 {
                     continue;
                 }
-                src_x = x;
-                src_y = y;
-            }
 
-            //PNG всегда хранится сверху-вниз, переворот не нужен
-            uint32_t src_pixel_offset = (src_y * src_w + src_x) * 4;
+                //PNG всегда хранится сверху-вниз, переворот не нужен
+                sp = srow + xtab[x];
+                b = sp[0];
+                g = sp[1];
+                r = sp[2];
+                a = sp[3];
 
-            uint8_t b = src_pixels[src_pixel_offset + 0];
-            uint8_t g = src_pixels[src_pixel_offset + 1];
-            uint8_t r = src_pixels[src_pixel_offset + 2];
-            uint8_t a = src_pixels[src_pixel_offset + 3];
+                dst_ptr = drow + x * target_bytes_pp;
 
-            uint8_t *dst_ptr = dest_canvas + (y * target_pitch) + (x * target_bytes_pp);
-
-            if (target_bpp == 32)
-            {
-                dst_ptr[0] = b;
-                dst_ptr[1] = g;
-                dst_ptr[2] = r;
-                dst_ptr[3] = a;
-            }
-            else if (target_bpp == 24)
-            {
-                dst_ptr[0] = b;
-                dst_ptr[1] = g;
-                dst_ptr[2] = r;
-            }
-            else if (target_bpp == 16)
-            {
-                *(uint16_t*)dst_ptr = u_rgb565(r, g, b);
-            }
-            else if (target_bpp == 8)
-            {
-                dst_ptr[0] = (uint8_t)((r + g + b) / 3);
+                if (target_bpp == 32)
+                {
+                    dst_ptr[0] = b;
+                    dst_ptr[1] = g;
+                    dst_ptr[2] = r;
+                    dst_ptr[3] = a;
+                }
+                else if (target_bpp == 24)
+                {
+                    dst_ptr[0] = b;
+                    dst_ptr[1] = g;
+                    dst_ptr[2] = r;
+                }
+                else if (target_bpp == 16)
+                {
+                    *(uint16_t*)dst_ptr = u_rgb565(r, g, b);
+                }
+                else if (target_bpp == 8)
+                {
+                    dst_ptr[0] = (uint8_t)((r + g + b) / 3);
+                }
             }
         }
+
+        free(xtab);
+        free(ytab);
     }
+
     free(src_pixels);
     return dest_canvas;
 }
