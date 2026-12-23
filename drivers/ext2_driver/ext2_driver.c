@@ -460,6 +460,143 @@ int ext2_find_parent_inode(ext2_volume_t *vol, const char *path, uint32_t *out_p
 
 
 
+//Добавление записи каталога в родительский каталог (общий путь touch/mkdir).
+//Сканируем все прямые блоки каталога (i_block[0..11]):
+//Запись кладется в slack последней записи последнего непустого блока,
+//если slack'а нет - каталог растет
+//i_size/i_blocks/i_block[i] растущего каталога обновляются здесь;
+//i_links_count (+1 подкаталог) инкрементирует вызывающий (mkdir).
+//file_type: 1 = регулярный файл, 2 = каталог (EXT2_FT_DIR).
+static int ext2_dir_add_entry(ext2_volume_t *vol, uint32_t parent_inode_no,
+                              const char *child_name, uint32_t child_inode_no,
+                              uint16_t file_type)
+{
+    if (!vol || !child_name || !child_inode_no) return FS_IO_ERROR;
+
+    uint32_t name_len = strlen(child_name);
+    if (name_len == 0 || name_len > 255) return FS_INVALID_PATH;
+    uint32_t need = (8 + name_len + 3) & ~3;   //минимальная длина новой записи
+
+    ext2_inode_t parent_inode;
+    int r = ext2_read_inode(vol, parent_inode_no, &parent_inode);
+    if (r != FS_OK) return r;
+
+    uint32_t block_size = vol->block_size;
+    uint8_t *dir_buf = (uint8_t *)api_ptr->malloc_ptr(block_size);
+    if (!dir_buf) return FS_IO_ERROR;
+
+    int first_free_slot = -1;   //первый нулевой i_block[i] (конец списка блоков)
+
+    //1) Ищем slack в последней записи последнего непустого блока
+    for (int b = 0; b < 12; b++)
+    {
+        uint32_t blk = parent_inode.i_block[b];
+        if (blk == 0)
+        {
+            first_free_slot = b;
+            break;
+        }
+
+        r = ext2_read_block(vol, blk, dir_buf);
+        if (r != FS_OK)
+        {
+            api_ptr->free_ptr(dir_buf);
+            return r;
+        }
+
+        uint32_t offset = 0;
+        int last_off = -1;
+        while (offset < block_size)
+        {
+            ext2_dir_entry_t *e = (ext2_dir_entry_t *)(dir_buf + offset);
+            if (e->rec_len < 8 || (e->rec_len & 3) || offset + e->rec_len > block_size)
+            {
+                api_ptr->free_ptr(dir_buf);
+                return FS_CORRUPTED;   //битая запись: не лезем дальше
+            }
+            if (offset + e->rec_len >= block_size)
+            {
+                last_off = (int)offset;
+                break;
+            }
+            offset += e->rec_len;
+        }
+
+        if (last_off < 0)
+        {
+            api_ptr->free_ptr(dir_buf);
+            return FS_CORRUPTED;
+        }
+
+        ext2_dir_entry_t *last = (ext2_dir_entry_t *)(dir_buf + last_off);
+        uint32_t last_real = (8 + (last->name_len & 0xFF) + 3) & ~3;
+
+        if (last->rec_len < last_real)   //запись ужимать нельзя - карта битая
+        {
+            api_ptr->free_ptr(dir_buf);
+            return FS_CORRUPTED;
+        }
+
+        if (last->rec_len - last_real >= need)
+        {
+            //Сплит: Последнюю запись ужимаем до реальной длины,
+            //новую кладем следом с остатком rec_len
+            uint32_t old_rec = last->rec_len;
+            last->rec_len = (uint16_t)last_real;
+
+            ext2_dir_entry_t *ne = (ext2_dir_entry_t *)(dir_buf + last_off + last_real);
+            ne->inode = child_inode_no;
+            ne->rec_len = (uint16_t)(old_rec - last_real);
+            ne->name_len = (uint16_t)(name_len | (file_type << 8));
+            memcpy(ne->name, child_name, name_len);
+
+            r = ext2_write_block(vol, blk, dir_buf);
+            api_ptr->free_ptr(dir_buf);
+            return r;
+        }
+        //slack'а нет - Смотрим следующий блок каталога
+    }
+
+    //2) Slack'а нет нигде - каталог растет (нужен свободный слот i_block)
+    if (first_free_slot < 0)
+    {
+        //Все 12 прямых блоков заняты и полны:
+        //Косвенные блоки каталогов не поддерживаем - честный FS_NO_SPACE вместо порчи каталога
+        api_ptr->free_ptr(dir_buf);
+        return FS_NO_SPACE;
+    }
+
+    uint32_t new_blk = 0;
+    r = ext2_alloc_block(vol, 0, &new_blk);
+    if (r != FS_OK)
+    {
+        api_ptr->free_ptr(dir_buf);
+        return r;
+    }
+
+    memset(dir_buf, 0, block_size);
+    ext2_dir_entry_t *ne = (ext2_dir_entry_t *)dir_buf;
+    ne->inode = child_inode_no;
+    ne->rec_len = (uint16_t)block_size;   //единственная запись на весь блок
+    ne->name_len = (uint16_t)(name_len | (file_type << 8));
+    memcpy(ne->name, child_name, name_len);
+
+    r = ext2_write_block(vol, new_blk, dir_buf);
+    if (r != FS_OK)
+    {
+        api_ptr->free_ptr(dir_buf);
+        return r;
+    }
+
+    parent_inode.i_block[first_free_slot] = new_blk;
+    parent_inode.i_blocks += vol->sectors_per_block;
+    parent_inode.i_size += block_size;
+
+    r = ext2_write_inode(vol, parent_inode_no, &parent_inode);
+    api_ptr->free_ptr(dir_buf);
+    return r;
+}
+
 int ext2_touch(void *vol_ptr, const char *path)
 {
     if (!vol_ptr || !path) return FS_INVALID_PATH;
@@ -545,104 +682,12 @@ int ext2_touch(void *vol_ptr, const char *path)
     r = ext2_read_inode(vol, parent_inode_no, &parent_inode);
     if (r != FS_OK) return r;
 
-    uint32_t block_size = vol->block_size;
+    (void)parent_inode;   //блоки каталога читает ext2_dir_add_entry
 
-    uint8_t *dir_buf = (uint8_t *)api_ptr->malloc_ptr(block_size);
-    if (!dir_buf) return FS_IO_ERROR;
-    memset(dir_buf, 0, block_size);
-
-    uint32_t parent_phys_block = parent_inode.i_block[0];
-
-    if (parent_phys_block == 0)
-    {
-        uint32_t allocated_block = 0;
-        int alloc_res = ext2_alloc_block(vol, 0, &allocated_block);
-        if (alloc_res != FS_OK)
-        {
-            api_ptr->free_ptr(dir_buf);
-            return alloc_res;
-        }
-
-        parent_phys_block = allocated_block;
-        parent_inode.i_block[0] = allocated_block;
-        parent_inode.i_blocks += (block_size / 512);
-
-        ext2_dir_entry_t *empty_entry = (ext2_dir_entry_t *)dir_buf;
-        empty_entry->inode = 0;
-        empty_entry->rec_len = block_size;
-        empty_entry->name_len = 0;
-
-        r = ext2_write_block(vol, parent_phys_block, dir_buf);
-        if (r != FS_OK)
-        {
-            api_ptr->free_ptr(dir_buf);
-            return r;
-        }
-
-        ext2_write_inode(vol, parent_inode_no, &parent_inode);
-    }
-
-    r = ext2_read_block(vol, parent_phys_block, dir_buf);
-    if (r != FS_OK)
-    {
-        api_ptr->free_ptr(dir_buf);
-        return r;
-    }
-
-    uint32_t offset = 0;
-    ext2_dir_entry_t *last_entry = NULL;
-
-    while (offset < block_size)
-    {
-        ext2_dir_entry_t *entry = (ext2_dir_entry_t *)(dir_buf + offset);
-        if (entry->rec_len == 0)
-        {
-            api_ptr->free_ptr(dir_buf);
-            return FS_CORRUPTED;
-        }
-
-        if (offset + entry->rec_len >= block_size)
-        {
-            last_entry = entry;
-            break;
-        }
-        offset += entry->rec_len;
-    }
-
-    if (!last_entry)
-    {
-        api_ptr->free_ptr(dir_buf);
-        return FS_CORRUPTED;
-    }
-
-    uint32_t last_real_name_len = last_entry->name_len & 0xFF;
-    uint32_t last_min_rec_len = (8 + last_real_name_len + 3) & ~3;
-
-    uint32_t free_space_in_block = last_entry->rec_len - last_min_rec_len;
-    uint32_t new_min_rec_len = (8 + name_len + 3) & ~3;
-
-    if (free_space_in_block < new_min_rec_len)
-    {
-        api_ptr->free_ptr(dir_buf);
-        return FS_NO_SPACE;
-    }
-
-    uint32_t last_old_rec_len = last_entry->rec_len;
-    last_entry->rec_len = last_min_rec_len;
-
-    ext2_dir_entry_t *new_entry = (ext2_dir_entry_t *)((uint8_t *)last_entry + last_min_rec_len);
-    new_entry->inode = new_inode_no;
-    new_entry->rec_len = last_old_rec_len - last_min_rec_len;
-    new_entry->name_len = name_len | (1 << 8);
-
-    memcpy(new_entry->name, child_name, name_len);
-
-    r = ext2_write_block(vol, parent_phys_block, dir_buf);
-
-    api_ptr->free_ptr(dir_buf);
-
-    if (r != FS_OK) return r;
-    return FS_OK;
+    //Запись в каталог: slack последней записи последнего блока,
+    //при нехватке - рост каталога (новый блок + запись на весь блок).
+    //1 в старшем байте name_len - EXT2_FT_REG (тип записи - файл)
+    return ext2_dir_add_entry(vol, parent_inode_no, child_name, new_inode_no, 1);
 }
 
 
@@ -745,7 +790,7 @@ int ext2_open(void *vol_ptr, const char *name, uint32_t flags)
             return FS_ACCESS_DENIED;
         }
         //Unix DAC:
-        //право WRITE проверяет VFS (vfs_check_perm) по uid/gid задачи;
+        //Право WRITE проверяет VFS (vfs_check_perm) по uid/gid задачи;
         //бит 0x0080 как был, так и остаётся просто источником FS_ATTR_READONLY в stat
     }
 
@@ -1457,41 +1502,18 @@ int ext2_mkdir(void *vol_ptr, const char *path)
         return r;
     }
 
-    uint32_t parent_block = parent_inode.i_block[0];
-    r = ext2_read_block(vol, parent_block, block_buf);
-    if (r != FS_OK)
-    {
-        api_ptr->free_ptr(block_buf);
-        return r;
-    }
-
-    uint32_t current_offset = 0;
-    ext2_dir_entry_t *entry = NULL;
-
-    while (current_offset < vol->block_size)
-    {
-        entry = (ext2_dir_entry_t *)(block_buf + current_offset);
-        uint32_t real_len = (8 + entry->name_len + 3) & ~3;
-
-        if (current_offset + entry->rec_len >= vol->block_size)
-        {
-            uint32_t old_rec_len = entry->rec_len;
-            entry->rec_len = real_len;
-            current_offset += real_len;
-
-            ext2_dir_entry_t *new_entry = (ext2_dir_entry_t *)(block_buf + current_offset);
-            new_entry->inode = new_inode_no;
-            //new_entry->name_len = strlen(child_name);
-            new_entry->name_len = (uint16_t)(strlen(child_name) | (2 << 8)); // EXT2_FT_DIR = 2
-            new_entry->rec_len = old_rec_len - real_len;
-            memcpy(new_entry->name, child_name, new_entry->name_len);
-            break;
-        }
-        current_offset += entry->rec_len;
-    }
-
-    r = ext2_write_block(vol, parent_block, block_buf);
+    //Запись о новом каталоге в родителе: slack последней записи последнего
+    //блока, при нехватке - рост каталога (новый блок + запись на весь блок).
+    //Раньше append работал только с i_block[0] и без проверки slack -
+    //при плотном блоке rec_len новой записи уходил в минус (uint16 -> мусор)
+    r = ext2_dir_add_entry(vol, parent_inode_no, child_name, new_inode_no, EXT2_FT_DIR);
     api_ptr->free_ptr(block_buf);
+    if (r != FS_OK) return r;
+
+    //Родитель получил +1 подкаталог.
+    //Перечитываем инод: если ext2_dir_add_entry растила каталог, на диске уже
+    //новые i_block[]/i_size - инкремент по устаревшей копии их затирал бы
+    r = ext2_read_inode(vol, parent_inode_no, &parent_inode);
     if (r != FS_OK) return r;
 
     parent_inode.i_links_count++;

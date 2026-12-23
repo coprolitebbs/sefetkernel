@@ -21,6 +21,7 @@
 #include "../../include-kernel/block.h"
 #include "../../include-kernel/lib.h"
 #include "../../include-kernel/ports_io.h"
+#include "../../include-kernel/spinlock.h"
 
 block_dev_entry_t devices[MAX_BLOCK_DEVICES];
 block_dev_entry_t *devices_ptr;
@@ -85,7 +86,6 @@ int block_register_device(const char *name, uint32_t sector_count, uint32_t flag
 //Обёртки чтения/записи раздела: адреса внутри раздела переводятся
 //в адреса на диске-родителе прибавлением partition_offset.
 //Выход за границы раздела — ошибка (ФС не должна читать чужие секторы)
-
 int part_read_wrap(void *priv, uint64_t lba, uint32_t count, void *buf)
 {
     part_priv_t *p = (part_priv_t*)priv;
@@ -228,7 +228,7 @@ int ata_pio_read(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, voi
         inb(base + 7);
         inb(base + 7);
         inb(base + 7);
-        inb(base + 7);
+        inb(base + 7);   //~400 нс перед выдачей команды
 
         outb(base + 2, 1);
         outb(base + 3, (uint8_t)(lba + i));
@@ -236,12 +236,7 @@ int ata_pio_read(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, voi
         outb(base + 5, (uint8_t)((lba + i) >> 16));
         outb(base + 7, 0x20);
 
-        //Ждем BSY=0 и DRQ=1. Цикл со счетчиком-флагом, а не while(timeout--):
-        //1) timeout-- при истощении уходит в 0xFFFFFFFF (uint) и проверка
-        //   "timeout == 0" не срабатывает - падение в чтение незапрошенных данных
-        //   (мусорный сектор вместо ошибки) на медленных эмуляторах (86box);
-        //2) ответ ровно на последней итерации засчитывался как таймаут,
-        //   хотя сектор уже готов - дальние LBA на 86box читались как IO_ERROR
+        //Ждем BSY=0 и DRQ=1. Цикл со счетчиком-флагом
         uint32_t timeout = 500000;
         uint8_t status = 0;
         for (;;)
@@ -319,17 +314,27 @@ int ata_pio_write(uint16_t base, uint8_t slave, uint32_t lba, uint32_t count, co
     return FS_OK;
 }
 
+//Атомарность ATA-трансфера (пачка секторов одной команды).
+//Длительность: 2 сектора PIO - микросекунды..единицы мс, приемлемо для cli-окна.
+static spinlock_t ata_xfer_lock = { 0 };
+
 int ata_read_wrap(void *priv, uint64_t lba, uint32_t count, void *buf)
 {
     ata_priv_t *p = (ata_priv_t*)priv;
     if (lba + count > 0xFFFFFFFFull) return FS_IO_ERROR;
-    return ata_pio_read(p->base, p->slave, (uint32_t)lba, count, buf);
+    uint32_t efl = spin_lock_irqsave(&ata_xfer_lock);
+    int r = ata_pio_read(p->base, p->slave, (uint32_t)lba, count, buf);
+    spin_unlock_irqrestore(&ata_xfer_lock, efl);
+    return r;
 }
 int ata_write_wrap(void *priv, uint64_t lba, uint32_t count, const void *buf)
 {
     ata_priv_t *p = (ata_priv_t*)priv;
     if (lba + count > 0xFFFFFFFFull) return FS_IO_ERROR;
-    return ata_pio_write(p->base, p->slave, (uint32_t)lba, count, buf);
+    uint32_t efl = spin_lock_irqsave(&ata_xfer_lock);
+    int r = ata_pio_write(p->base, p->slave, (uint32_t)lba, count, buf);
+    spin_unlock_irqrestore(&ata_xfer_lock, efl);
+    return r;
 }
 
 
@@ -500,8 +505,7 @@ static int block_get_partition(uint32_t disk_id, uint32_t part_num, uint32_t *ou
 //Регистрация раздела как дочернего блочного устройства.
 //Имя: "sda" -> "sda1"/"sda5"; имена с цифрой на конце ("usb0") -> "usb0p1".
 //Логические диски нумеруются с 5 (DOS-традиция, как в Linux).
-//Границы: Отбраковывается только раздел, чей старт за объявленной ёмкостью диска;
-//Хвост за ёмкостью tolerated (несовпадение геометрии носителя) - см. ниже
+//Границы: Отбраковывается только раздел, чей старт за объявленной ёмкостью диска
 static int block_register_partition(uint32_t disk_id, uint32_t num,
                                     uint64_t start_lba, uint32_t count)
 {
@@ -828,7 +832,7 @@ void block_init(struct boot_info *boot)
     //Разделы найденных ATA-дисков: sda1.. (первичные) и sda5.. (логические в extended).
     //Диск без MBR остаётся цельным устройством — так монтируется корневая ФС.
     //Дискеты регистрируются лениво и скан не проходят.
-    //Граница фиксируется до скана: разделы регистрируются в реестр в процессе
+    //Граница фиксируется до скана: Разделы регистрируются в реестр в процессе
     int n_scan = devices_count;
     for (int i = 0; i < n_scan; i++)
     {

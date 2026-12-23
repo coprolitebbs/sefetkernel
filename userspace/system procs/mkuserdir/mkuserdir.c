@@ -39,7 +39,7 @@
 //Нет /home вовсе - сообщаем и выходим (код 1).
 //На дискетные образы mkuserdir не ставится вовсе.
 //Если программы нет на диске, ядро просто не заспавнит её (task_spawn_from_file вернёт NULL)
-//и загрузка продолжится как ни в чём не бывало.
+//и загрузка продолжится дальше
 
 #include "../../include/ustd.h"
 #include "../../include/uconfig.h"
@@ -49,6 +49,56 @@
 #define HOME_ROOT      "/home"
 #define HOME_DIR_MODE  0770    //rwxrwx---: владелец + группа superuser, остальным нет
 #define GROUPS_CFG     "/config/boot/groups.cfg"
+
+//printf в ustd печатает %d как беззнаковый (было "Ошибка 4294967293"),
+//поэтому строку кода со знаком собираем сами
+static void err_code_str(int code, char *out, int out_size)
+{
+    int n = 0;
+    uint32_t mag;
+    if (code < 0)
+    {
+        out[n++] = '-';
+        mag = 0u - (uint32_t)code;   //модуль без 64-битной арифметики
+    }
+    else
+    {
+        mag = (uint32_t)code;
+    }
+
+    char num[16];
+    int i = 0;
+    if (mag == 0) num[i++] = '0';
+    while (mag > 0)
+    {
+        num[i++] = (char)('0' + (mag % 10));
+        mag /= 10;
+    }
+    while (i > 0 && n < out_size - 1)
+    {
+        out[n++] = num[--i];
+    }
+    out[n] = '\0';
+}
+
+//Коды FS_* (fileattrs.h) - то, что доходит от драйвера ФС через VFS
+static const char *fs_error_text(int code)
+{
+    switch (code)
+    {
+        case -1:  return "путь не найден";
+        case -2:  return "уже существует";
+        case -3:  return "нет места (диск или каталог полон)";
+        case -4:  return "неверный путь";
+        case -5:  return "доступ запрещен";
+        case -6:  return "ошибка ввода-вывода";
+        case -7:  return "ФС повреждена";
+        case -8:  return "операция не поддерживается";
+        case -9:  return "неверный дескриптор";
+        case -11: return "таблица переполнена";
+        default:  return "см. коды FS_* в fileattrs.h";
+    }
+}
 
 int main(int argc, char *argv[])
 {
@@ -94,16 +144,19 @@ int main(int argc, char *argv[])
     if (r == -2) return 0;   //уже существует (VFS_STATUS_ALREADY_EXISTS)
     if (r != 0)
     {
-        //Как правило - нет права на запись в /home (не-su и /home 0755 root:root):
-        //домашнюю папку обычному пользователю должен завести superuser
-        printf("mkuserdir: mkdir %s: Ошибка %d (нет прав на /home?)\n", path, r);
+        //Как правило это не права: под su-пользователем проверка прав пропускается.
+        //Коды FS_* (fileattrs.h): -3 = нет места, -5 = доступ, -6 = ввод-вывод
+        char code_str[16];
+        err_code_str(r, code_str, sizeof(code_str));
+        printf("mkuserdir: mkdir %s: ошибка %s (%s)\n", path, code_str, fs_error_text(r));
+        printf("mkuserdir: Домашняя папка %s не создана\n", path);
         return 1;
     }
 
     //4) Права: rwxrwx--- и группа superuser
     if (u_chmod(path, HOME_DIR_MODE) != 0)
     {
-        printf("mkuserdir: chmod 0770 для %s не удался\n", path);
+        printf("mkuserdir: Установка атрибутов 0770 для %s не удалась\n", path);
     }
 
     cfg_file_t *cfg = cfg_open(GROUPS_CFG, FS_OPEN_READ, true);

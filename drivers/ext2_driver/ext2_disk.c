@@ -512,226 +512,318 @@ int ext2_write_inode(ext2_volume_t *vol, uint32_t inode_no, const ext2_inode_t *
 
 
 
+//ext2_alloc_block: Поиск свободного блока.
 int ext2_alloc_block(ext2_volume_t *vol, uint32_t group, uint32_t *out_block_no)
 {
     if (!vol || !out_block_no || group >= vol->groups_count) return FS_IO_ERROR;
 
-    uint8_t *bg_desc_bytes = vol->bg_desc_table + (group * 32);
-    uint32_t block_bitmap_no = *(uint32_t *)(bg_desc_bytes + 0);
+    uint32_t bpg_bits = vol->sb.s_blocks_per_group;
 
-    if (block_bitmap_no == 0) return FS_CORRUPTED;
-
-    uint8_t *bitmap_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
-    if (!bitmap_buf) return FS_IO_ERROR;
-
-    //Делаем до 3 попыток чтения, если контроллер диска заикается
-    int retry = 3;
-    while (retry--)
+    //Перебор групп: начиная с запрошенной, при заполнении - следующая по кругу
+    for (uint32_t try_g = 0; try_g < vol->groups_count; try_g++)
     {
-        int r = ext2_read_block(vol, block_bitmap_no, bitmap_buf);
-        if (r != FS_OK) continue;
+        uint32_t g = (group + try_g) % vol->groups_count;
+        uint8_t *bg_desc_bytes = vol->bg_desc_table + (g * 32);
+        uint32_t block_bitmap_no = *(uint32_t *)(bg_desc_bytes + 0);
 
-        //В группе 0 системные метаданные должны быть заняты.
-        //Первый и второй байты карты группы 0 физически не могут быть чисто нулевыми
-        if (group == 0 && bitmap_buf[0] == 0x00 && bitmap_buf[1] == 0x00)
+        if (block_bitmap_no == 0) continue;
+
+        uint8_t *bitmap_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
+        if (!bitmap_buf) return FS_IO_ERROR;
+
+        uint32_t found_bit = 0xFFFFFFFF;
+        bool garbage = false;
+
+        //До 3 попыток чтения:
+        //Контроллер диска может вернуть нули (буфер не успел заполниться)
+        //или 0xFF (прочитали порт данных без DRQ) - оба варианта
+        //выглядят как "карта полна"/"карта пуста"
+        for (int retry = 0; retry < 3; retry++)
         {
-            //Диск вернул нули (не успел заполнить буфер в PIO) — даем небольшую паузу
-            uint32_t delay = 10000;
-            while(delay--)
+            int r = ext2_read_block(vol, block_bitmap_no, bitmap_buf);
+            if (r != FS_OK)
             {
-                inb(0x1F7);
+                garbage = true;
+                continue;
             }
-            continue;
-        }
-        break; //Данные похожи на правду, выходим
-    }
-    //Если после всех попыток диск так и отдает нули, защищаем ФС от краша
-    if (group == 0 && bitmap_buf[0] == 0x00)
-    {
-        api_ptr->free_ptr(bitmap_buf);
-        return FS_IO_ERROR;
-    }
-    //Ищем первый свободный (нулевой) бит
-    uint32_t found_bit = 0xFFFFFFFF;
-    for (uint32_t i = 0; i < vol->block_size; i++)
-    {
-        if (bitmap_buf[i] != 0xFF)
-        {
-            for (int bit = 0; bit < 8; bit++)
+
+            //В группе 0 системные метаданные заняты:
+            //биты 0 и 1 (блоки 1 = SB, 2 = BGDT при block_size 1024) всегда 1.
+            //Чистый ноль в первых двух байтах - мусор, а не карта
+            if (g == 0 && bitmap_buf[0] == 0x00 && bitmap_buf[1] == 0x00)
             {
-                if (!(bitmap_buf[i] & (1 << bit)))
+                garbage = true;
+                //Небольшая пауза перед перечитыванием
+                uint32_t delay = 10000;
+                while (delay--)
                 {
-                    bitmap_buf[i] |= (1 << bit);
-                    found_bit = (i * 8) + bit;
-                    break;
+                    inb(0x1F7);
                 }
+                continue;
             }
+
+            //Ищем первый свободный (нулевой) бит внутри группы:
+            //биты за bpg - мусор хвоста блока карты, их не трогаем
+            found_bit = 0xFFFFFFFF;
+            for (uint32_t i = 0; i < vol->block_size && (i * 8) < bpg_bits; i++)
+            {
+                if (bitmap_buf[i] != 0xFF)
+                {
+                    for (int bit = 0; bit < 8; bit++)
+                    {
+                        uint32_t potential_bit = (i * 8) + bit;
+                        if (potential_bit >= bpg_bits) break;
+                        if (!(bitmap_buf[i] & (1 << bit)))
+                        {
+                            bitmap_buf[i] |= (1 << bit);
+                            found_bit = potential_bit;
+                            break;
+                        }
+                    }
+                }
+                if (found_bit != 0xFFFFFFFF) break;
+            }
+
+            if (found_bit != 0xFFFFFFFF)
+            {
+                garbage = false;
+                break;   //нашли - выходим из ретраев
+            }
+
+            //Свободных битов нет. Сверяемся с дескриптором группы:
+            //Обещаны свободные блоки, а карта полна - карта битая (мусор PIO)
+            uint16_t free_in_desc = *(uint16_t *)(bg_desc_bytes + 12);
+            if (free_in_desc > 0)
+            {
+                garbage = true;
+                continue;
+            }
+
+            garbage = false;   //карта честно полна - места в группе нет
+            break;
         }
-        if (found_bit != 0xFFFFFFFF) break;
-    }
 
-    if (found_bit == 0xFFFFFFFF)
-    {
+        if (found_bit != 0xFFFFFFFF)
+        {
+            //Абсолютный номер блока
+            uint32_t absolute_block_no = found_bit + vol->sb.s_first_data_block + (g * vol->sb.s_blocks_per_group);
+
+            //Запишем измененную битовую карту блоков обратно на диск
+            int r = ext2_write_block(vol, block_bitmap_no, bitmap_buf);
+
+            api_ptr->free_ptr(bitmap_buf);
+            if (r != FS_OK) return r;
+
+            // Модифицируем счетчики свободных блоков в дескрипторе группы
+            uint16_t *free_blocks_ptr = (uint16_t *)(bg_desc_bytes + 12);
+            if (*free_blocks_ptr > 0)
+            {
+                (*free_blocks_ptr)--;
+            }
+
+            //Сохраняем всю измененную таблицу дескрипторов групп обратно на диск
+            uint32_t bgdt_block = (vol->block_size == 1024) ? 2 : 1;
+            uint32_t bgdt_lba = vol->partition_start_lba + (bgdt_block * vol->sectors_per_block);
+            uint32_t bgdt_size_bytes = vol->groups_count * sizeof(ext2_bg_desc_t);
+            uint32_t bgdt_sectors = (bgdt_size_bytes + 512 - 1) / 512;
+
+            //r = ext2_disk_write_sectors(bgdt_lba, bgdt_sectors, vol->bg_desc_table);
+            r = ext2_disk_write_sectors_via(vol, bgdt_lba, bgdt_sectors, vol->bg_desc_table);
+            if (r != FS_OK) return r;
+
+            //Модифицируем общий счетчик свободных блоков в суперблоке (RAM)
+            if (vol->sb.s_free_blocks_count > 0)
+            {
+                vol->sb.s_free_blocks_count--;
+            }
+
+            //Сбрасываем обновленный суперблок обратно на диск (LBA раздела + 2 сектора)
+            uint32_t sb_lba = vol->partition_start_lba + 2;
+            uint8_t *sb_save_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
+            if (!sb_save_buf) return FS_IO_ERROR;
+
+            r = ext2_disk_read_sectors_via(vol, sb_lba, 2, sb_save_buf);
+            if (r != FS_OK)
+            {
+                api_ptr->free_ptr(sb_save_buf);
+                return r;
+            }
+
+            memcpy(sb_save_buf, &vol->sb, sizeof(ext2_superblock_t));
+
+            r = ext2_disk_write_sectors_via(vol, sb_lba, 2, sb_save_buf);
+            api_ptr->free_ptr(sb_save_buf);
+            if (r != FS_OK) return r;
+
+            *out_block_no = absolute_block_no;
+            return FS_OK;
+        }
+
         api_ptr->free_ptr(bitmap_buf);
-        return FS_NO_SPACE;
+
+        //После всех ретраев карта все равно битая - не притворяемся, что "нет места"
+        if (garbage) return FS_IO_ERROR;
+
+        //Группа честно полна - пробуем следующую
     }
 
-    //абсолютный номер блока
-    uint32_t absolute_block_no = found_bit + vol->sb.s_first_data_block + (group * vol->sb.s_blocks_per_group);
-
-    //Запишем измененную битовую карту блоков обратно на диск
-    int r = ext2_write_block(vol, block_bitmap_no, bitmap_buf);
-
-    api_ptr->free_ptr(bitmap_buf);
-    if (r != FS_OK) return r;
-
-    // Модифицируем счетчики свободных блоков в дескрипторе группы
-    uint16_t *free_blocks_ptr = (uint16_t *)(bg_desc_bytes + 12);
-    if (*free_blocks_ptr > 0)
-    {
-        (*free_blocks_ptr)--;
-    }
-
-    //Сохраняем всю измененную таблицу дескрипторов групп обратно на диск
-    uint32_t bgdt_block = (vol->block_size == 1024) ? 2 : 1;
-    uint32_t bgdt_lba = vol->partition_start_lba + (bgdt_block * vol->sectors_per_block);
-    uint32_t bgdt_size_bytes = vol->groups_count * sizeof(ext2_bg_desc_t);
-    uint32_t bgdt_sectors = (bgdt_size_bytes + 512 - 1) / 512;
-
-    //r = ext2_disk_write_sectors(bgdt_lba, bgdt_sectors, vol->bg_desc_table);
-    r = ext2_disk_write_sectors_via(vol, bgdt_lba, bgdt_sectors, vol->bg_desc_table);
-    if (r != FS_OK) return r;
-
-    //Модифицируем общий счетчик свободных блоков в суперблоке (RAM)
-    if (vol->sb.s_free_blocks_count > 0)
-    {
-        vol->sb.s_free_blocks_count--;
-    }
-
-    //Сбрасываем обновленный суперблок обратно на диск (LBA раздела + 2 сектора)
-    uint32_t sb_lba = vol->partition_start_lba + 2;
-    uint8_t *sb_save_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
-    if (!sb_save_buf) return FS_IO_ERROR;
-
-    r = ext2_disk_read_sectors_via(vol, sb_lba, 2, sb_save_buf);
-    if (r != FS_OK)
-    {
-        api_ptr->free_ptr(sb_save_buf);
-        return r;
-    }
-
-    memcpy(sb_save_buf, &vol->sb, sizeof(ext2_superblock_t));
-
-    r = ext2_disk_write_sectors_via(vol, sb_lba, 2, sb_save_buf);
-    api_ptr->free_ptr(sb_save_buf);
-    if (r != FS_OK) return r;
-
-    *out_block_no = absolute_block_no;
-    return FS_OK;
+    return FS_NO_SPACE;
 }
 
 
 
+//ext2_alloc_inode: Поиск свободного инода.
 int ext2_alloc_inode(ext2_volume_t *vol, uint32_t group, uint32_t *out_inode_no)
 {
     if (!vol || !out_inode_no || group >= vol->groups_count) return FS_IO_ERROR;
-    //Вычисляем адрес начала дескриптора нужной группы в кэше ядра
-    uint8_t *bg_desc_bytes = vol->bg_desc_table + (group * 32);
-    //Извлекаем адреса битовых карт (ручной сборщик полностью защищен от упаковки структур)
-    uint32_t inode_bitmap_no = *(uint32_t *)(bg_desc_bytes + 4); //смещение 4 байта
-    if (inode_bitmap_no == 0) return FS_CORRUPTED;
 
-    uint8_t *bitmap_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
-    if (!bitmap_buf) return FS_IO_ERROR;
-
-    int r = ext2_read_block(vol, inode_bitmap_no, bitmap_buf);
-    if (r != FS_OK)
-    {
-        api_ptr->free_ptr(bitmap_buf);
-        return r;
-    }
-
-    //Ищем первый свободный (нулевой) бит
-    uint32_t found_bit = 0xFFFFFFFF;
     uint32_t inodes_per_group = vol->sb.s_inodes_per_group;
     uint32_t bytes_to_check = (inodes_per_group + 7) / 8;
 
-    for (uint32_t i = 0; i < bytes_to_check; i++)
+    //Перебор групп: начиная с запрошенной, при заполнении - следующая по кругу
+    for (uint32_t try_g = 0; try_g < vol->groups_count; try_g++)
     {
-        if (bitmap_buf[i] != 0xFF)
+        uint32_t g = (group + try_g) % vol->groups_count;
+        //Адрес дескриптора нужной группы в кэше ядра
+        uint8_t *bg_desc_bytes = vol->bg_desc_table + (g * 32);
+        //Адрес карты инодов группы (смещение 4 байта)
+        uint32_t inode_bitmap_no = *(uint32_t *)(bg_desc_bytes + 4);
+        if (inode_bitmap_no == 0) continue;
+
+        uint8_t *bitmap_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
+        if (!bitmap_buf) return FS_IO_ERROR;
+
+        uint32_t found_bit = 0xFFFFFFFF;
+        bool garbage = false;
+
+        //До 3 попыток чтения: Мусорный сектор выглядит как "все иноды заняты"
+        for (int retry = 0; retry < 3; retry++)
         {
-            for (int bit = 0; bit < 8; bit++)
+            int r = ext2_read_block(vol, inode_bitmap_no, bitmap_buf);
+            if (r != FS_OK)
             {
-                if (!(bitmap_buf[i] & (1 << bit)))
+                garbage = true;
+                continue;
+            }
+
+            //Санити-чек группы 0: Иноды 1..8 зарезервированы (1..10 - метаданные),
+            //нулевой байт ее карты всегда 0xFF. Иной мусор - перечитываем.
+            //А полностью нулевая карта - тоже мусор (буфер не заполнился)
+            if (g == 0 && (bitmap_buf[0] != 0xFF || bitmap_buf[1] == 0x00))
+            {
+                garbage = true;
+                //Небольшая пауза перед перечитыванием
+                uint32_t delay = 10000;
+                while (delay--)
                 {
-                    uint32_t potential_bit = (i * 8) + bit;
-                    if (potential_bit < inodes_per_group)
+                    inb(0x1F7);
+                }
+                continue;
+            }
+
+            //Ищем первый свободный (нулевой) бит
+            found_bit = 0xFFFFFFFF;
+            for (uint32_t i = 0; i < bytes_to_check; i++)
+            {
+                if (bitmap_buf[i] != 0xFF)
+                {
+                    for (int bit = 0; bit < 8; bit++)
                     {
-                        bitmap_buf[i] |= (1 << bit);
-                        found_bit = potential_bit;
-                        break;
+                        if (!(bitmap_buf[i] & (1 << bit)))
+                        {
+                            uint32_t potential_bit = (i * 8) + bit;
+                            if (potential_bit < inodes_per_group)
+                            {
+                                bitmap_buf[i] |= (1 << bit);
+                                found_bit = potential_bit;
+                                break;
+                            }
+                        }
                     }
                 }
+                if (found_bit != 0xFFFFFFFF) break;
             }
+
+            if (found_bit != 0xFFFFFFFF)
+            {
+                garbage = false;
+                break;   //нашли - выходим из ретраев
+            }
+
+            //Свободных инодов нет. Сверяемся с дескриптором группы
+            uint16_t free_in_desc = *(uint16_t *)(bg_desc_bytes + 14);
+            if (free_in_desc > 0)
+            {
+                garbage = true;
+                continue;
+            }
+
+            garbage = false;   //карта честно полна - места в группе нет
+            break;
         }
-        if (found_bit != 0xFFFFFFFF) break;
-    }
 
-    if (found_bit == 0xFFFFFFFF)
-    {
+        if (found_bit != 0xFFFFFFFF)
+        {
+            //Абсолютный номер нового инода (индексация в EXT2 начинается строго с 1)
+            uint32_t absolute_inode_no = found_bit + 1 + (g * inodes_per_group);
+
+            //Записываем измененную битовую карту инодов обратно на диск
+            int r = ext2_write_block(vol, inode_bitmap_no, bitmap_buf);
+            api_ptr->free_ptr(bitmap_buf);
+            if (r != FS_OK) return r;
+
+            //Модифицируем счетчики свободных инодов в дескрипторе группы (смещение 14 байт)
+            uint16_t *free_inodes_ptr = (uint16_t *)(bg_desc_bytes + 14);
+            if (*free_inodes_ptr > 0)
+            {
+                (*free_inodes_ptr)--;
+            }
+
+            //Сохраняем всю обновленную таблицу дескрипторов групп на диск
+            uint32_t bgdt_block = (vol->block_size == 1024) ? 2 : 1;
+            uint32_t bgdt_lba = vol->partition_start_lba + (bgdt_block * vol->sectors_per_block);
+            uint32_t bgdt_size_bytes = vol->groups_count * sizeof(ext2_bg_desc_t);
+            uint32_t bgdt_sectors = (bgdt_size_bytes + 512 - 1) / 512;
+
+            r = ext2_disk_write_sectors_via(vol, bgdt_lba, bgdt_sectors, vol->bg_desc_table);
+            if (r != FS_OK) return r;
+
+            //Обновляем общий счетчик свободных инодов в суперблоке тома
+            if (vol->sb.s_free_inodes_count > 0)
+            {
+                vol->sb.s_free_inodes_count--;
+            }
+
+            uint32_t sb_lba = vol->partition_start_lba + 2;
+            uint8_t *sb_save_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
+            if (!sb_save_buf) return FS_IO_ERROR;
+
+            r = ext2_disk_read_sectors_via(vol, sb_lba, 2, sb_save_buf);
+            if (r != FS_OK)
+            {
+                api_ptr->free_ptr(sb_save_buf);
+                return r;
+            }
+
+            memcpy(sb_save_buf, &vol->sb, sizeof(ext2_superblock_t));
+
+            r = ext2_disk_write_sectors_via(vol, sb_lba, 2, sb_save_buf);
+            api_ptr->free_ptr(sb_save_buf);
+            if (r != FS_OK) return r;
+
+            *out_inode_no = absolute_inode_no;
+            return FS_OK;
+        }
+
         api_ptr->free_ptr(bitmap_buf);
-        return FS_NO_SPACE;
+
+        //После всех ретраев карта все равно битая - не притворяемся, что "нет места"
+        if (garbage) return FS_IO_ERROR;
+
+        //Группа честно полна - пробуем следующую
     }
 
-    //Абсолютный номер нового инода (индексация в EXT2 начинается строго с 1)
-    uint32_t absolute_inode_no = found_bit + 1 + (group * inodes_per_group);
-
-    //Записываем измененную битовую карту инодов обратно на диск
-    r = ext2_write_block(vol, inode_bitmap_no, bitmap_buf);
-    api_ptr->free_ptr(bitmap_buf);
-    if (r != FS_OK) return r;
-
-    //Модифицируем счетчики свободных инодов в дескрипторе группы (смещение 14 байт)
-    uint16_t *free_inodes_ptr = (uint16_t *)(bg_desc_bytes + 14);
-    if (*free_inodes_ptr > 0)
-    {
-        (*free_inodes_ptr)--;
-    }
-
-    //Сохраняем всю обновленную таблицу дескрипторов групп на диск
-    uint32_t bgdt_block = (vol->block_size == 1024) ? 2 : 1;
-    uint32_t bgdt_lba = vol->partition_start_lba + (bgdt_block * vol->sectors_per_block);
-    uint32_t bgdt_size_bytes = vol->groups_count * sizeof(ext2_bg_desc_t);
-    uint32_t bgdt_sectors = (bgdt_size_bytes + 512 - 1) / 512;
-
-    r = ext2_disk_write_sectors_via(vol, bgdt_lba, bgdt_sectors, vol->bg_desc_table);
-    if (r != FS_OK) return r;
-
-    //Обновляем общий счетчик свободных инодов в суперблоке тома
-    if (vol->sb.s_free_inodes_count > 0)
-    {
-        vol->sb.s_free_inodes_count--;
-    }
-
-    uint32_t sb_lba = vol->partition_start_lba + 2;
-    uint8_t *sb_save_buf = (uint8_t *)api_ptr->malloc_ptr(4096);
-    if (!sb_save_buf) return FS_IO_ERROR;
-
-    r = ext2_disk_read_sectors_via(vol, sb_lba, 2, sb_save_buf);
-    if (r != FS_OK)
-    {
-        api_ptr->free_ptr(sb_save_buf);
-        return r;
-    }
-
-    memcpy(sb_save_buf, &vol->sb, sizeof(ext2_superblock_t));
-
-    r = ext2_disk_write_sectors_via(vol, sb_lba, 2, sb_save_buf);
-    api_ptr->free_ptr(sb_save_buf);
-    if (r != FS_OK) return r;
-
-    *out_inode_no = absolute_inode_no;
-    return FS_OK;
+    return FS_NO_SPACE;
 }
 
 
