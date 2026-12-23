@@ -71,7 +71,7 @@ void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t 
     }
 
     const char *footer = "Работа Операционной системы остановлена.";
-    uint32_t footer_len = utf8_strlen(footer);   //глифы, не байты — иначе футер уедет влево
+    uint32_t footer_len = utf8_strlen(footer);   //глифы, не байты - иначе футер уедет влево
 
     uint32_t inner_chars = max_field_len;
     if (title_text_len > inner_chars) inner_chars = title_text_len;
@@ -158,10 +158,10 @@ void draw_shutdown_window(const char *title, const char *const *lines, uint32_t 
     const uint32_t pad_y    = 12;
     const uint32_t footer_h = 20;   //высота полосы финальной надписи
 
-    //Заголовок шапки (длина в глифах, не в байтах — кириллица в UTF-8 двухбайтная)
+    //Заголовок шапки (длина в глифах, не в байтах - кириллица в UTF-8 двухбайтная)
     uint32_t title_text_len = utf8_strlen(title);
 
-    //Ширина окна — по самой длинной строке статуса или футера
+    //Ширина окна - по самой длинной строке статуса или футера
     uint32_t footer_len = utf8_strlen(footer);
 
     uint32_t inner_chars = title_text_len;

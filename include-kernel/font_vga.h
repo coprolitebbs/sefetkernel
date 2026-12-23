@@ -26,6 +26,7 @@
 
 #define VGA_GLYPH_MAX 256
 
+
 void font_vga_init(void);
 
 void init_standard_locales(void);

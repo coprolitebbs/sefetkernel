@@ -42,7 +42,7 @@ static pci_dev_record_t g_pci_devs[PCI_REGISTRY_MAX];
 static int  g_pci_devs_count = 0;
 static int  g_pci_scanned    = 0;
 
-//Битовая карта уже просканированных шин — защита от петель мостов
+//Битовая карта уже просканированных шин - защита от петель мостов
 static uint8_t g_bus_scanned[32];
 
 
@@ -232,7 +232,7 @@ void find_and_prepare_s3_trio64(void)
     __asm__ volatile("movw $0x3D4, %%dx; movb $0x50, %%al; outb %%al, %%dx" ::: "eax", "edx");
     __asm__ volatile("movw $0x3D5, %%dx; movb %0, %%al; outb %%al, %%dx" : : "r"(cr50) : "eax", "edx");
 
-    //Настройка регистра CR58 (Linear Address Control) — критически для S3
+    //Настройка регистра CR58 (Linear Address Control) - критически для S3
     //Бит 4 = 1 (Включить линейную адресацию памяти через PCI)
     __asm__ volatile("movw $0x3D4, %%dx; movb $0x58, %%al; outb %%al, %%dx" ::: "eax", "edx");
     uint8_t cr58;
@@ -328,7 +328,7 @@ void acpi_poweroff(void)
     //Записываем SLP_TYPa | SLP_EN в PM1a_CNT
     outw((uint32_t)(uintptr_t)PM1a_CNT, SLP_TYPa | SLP_EN);
 
-    //Если есть PM1b_CNT — повторяем для него
+    //Если есть PM1b_CNT - повторяем для него
     if (PM1b_CNT != 0)
     {
         outw((uint32_t)(uintptr_t)PM1b_CNT, SLP_TYPb | SLP_EN);
@@ -400,7 +400,7 @@ static int pci_registry_add(const pci_dev_record_t *rec)
 }
 
 //Чтение конфиг-пространства устройства, уже присутствующего в реестре
-//Userspace не может читать произвольные (bus,dev,func) — только перечисленные
+//Userspace не может читать произвольные (bus,dev,func) - только перечисленные
 int pci_registry_read_cfg(uint32_t bdf, uint8_t offset, uint32_t *out_value)
 {
     if (!out_value) return -1;
@@ -449,7 +449,7 @@ static void pci_record_device(uint32_t bus, uint32_t dev, uint32_t func)
     rec.cmd    = pci_cfg_read_word(bus, dev, func, PCI_CFG_CMD);
     rec.status = pci_cfg_read_word(bus, dev, func, PCI_CFG_STATUS);
 
-    //BAR-ы: обычное устройство — 6, мост — 2
+    //BAR-ы: обычное устройство - 6, мост - 2
     int bars = (rec.header_type == PCI_HTYPE_BRIDGE) ? 2 : PCI_BARS_MAX;
     for (int b = 0; b < PCI_BARS_MAX; b++)
     {
@@ -613,7 +613,7 @@ void kernel_halt_all(void)
             kprintf("[ACPI] Target PM1_CNT register port: 0x%x\n", pm1_cnt_port);
             kprintf("[ACPI] Вызов командной последовательности PIIX4 Soft-Off...\n");
             //Настоящая аппаратная маска S5 выключения чипсета Intel PIIX4 в 86box:
-            //Бит 10 (0x0400) — это SLP_EN (Sleep Enable).
+            //Бит 10 (0x0400) - это SLP_EN (Sleep Enable).
             //Биты 11-13 кодируют тип сна SLP_TYP. Для Soft-Off (S5) на платах Award
             //значение этих битов равно 7 (маска 7 << 10 == 0x1C00).
             //Итоговая монолитная команда выключения: 0x0400 | 0x1C00 = 0x2000

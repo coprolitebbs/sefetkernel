@@ -169,6 +169,7 @@
 		<Unit filename="filesystem/root/config/img/sekhmet.tga" />
 		<Unit filename="filesystem/root/config/locales/en.cfg" />
 		<Unit filename="filesystem/root/config/locales/ru.cfg" />
+		<Unit filename="filesystem/root/config/network/global.cfg" />
 		<Unit filename="filesystem/root/config/sekhmet/config.cfg" />
 		<Unit filename="filesystem/root/config/sekhmet/sekhmet.hlp" />
 		<Unit filename="filesystem/root/config/wm/config.cfg" />
@@ -202,6 +203,7 @@
 		<Unit filename="include-kernel/elf32.h" />
 		<Unit filename="include-kernel/font.h" />
 		<Unit filename="include-kernel/font_data.h" />
+		<Unit filename="include-kernel/font_upper.h" />
 		<Unit filename="include-kernel/font_vga.h" />
 		<Unit filename="include-kernel/gdt.h" />
 		<Unit filename="include-kernel/graphic_layer.h" />
@@ -349,6 +351,7 @@
 		<Unit filename="userspace/include/udevices_struct.h" />
 		<Unit filename="userspace/include/udrv.h" />
 		<Unit filename="userspace/include/ugraph.h" />
+		<Unit filename="userspace/include/ugui.h" />
 		<Unit filename="userspace/include/uimage.h" />
 		<Unit filename="userspace/include/umemory.h" />
 		<Unit filename="userspace/include/uproc.h" />
@@ -371,6 +374,9 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/lib/ugraph.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/lib/ugui.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/lib/uimage.c">
@@ -435,6 +441,9 @@
 		<Unit filename="userspace/system procs/free/free.c">
 			<Option compilerVar="CC" />
 		</Unit>
+		<Unit filename="userspace/system procs/glogin/glogin.c">
+			<Option compilerVar="CC" />
+		</Unit>
 		<Unit filename="userspace/system procs/graphinfo/graphinfo.c">
 			<Option compilerVar="CC" />
 		</Unit>
@@ -454,6 +463,9 @@
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/mkdir/mkdir.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="userspace/system procs/mkuserdir/mkuserdir.c">
 			<Option compilerVar="CC" />
 		</Unit>
 		<Unit filename="userspace/system procs/modplay/Makefile" />

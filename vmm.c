@@ -61,7 +61,7 @@ void vmm_destroy_address_space(page_directory_t *dir)
         uint32_t pde = (*dir)[t];
         if (pde == 0) continue;
         if (!(pde & PAGE_PRESENT)) continue;
-        if (pde & 0x80) continue;                   //4MB page — PT нет
+        if (pde & 0x80) continue;                   //4MB page - PT нет
 
         //сравниваем физический адрес PT, а не весь PDE. PDE user-задачи может
         //отличаться от kernel-PDE флагами (например, апгрейд PAGE_USER в
@@ -82,7 +82,7 @@ void vmm_destroy_address_space(page_directory_t *dir)
 //Заполняет один PDE в user-PD из kernel_directory, если тот пуст и не запрещён политикой
 //(user-диапазон без critical).
 //Для critical PDE создаёт свежую PT, чтобы изолировать user-PD от kernel_directory
-//Если PDE уже непустой — ничего не делает
+//Если PDE уже непустой - ничего не делает
 void vmm_sync_pde_into_user_pd(page_directory_t *user_pd, uint32_t pd_index)
 {
     if (!user_pd || user_pd == kernel_directory) return;
@@ -96,7 +96,7 @@ void vmm_sync_pde_into_user_pd(page_directory_t *user_pd, uint32_t pd_index)
     //user-диапазон - без critical не трогаем
     if (pd_index >= 256 && pd_index <= 511 && !vmm_pde_is_critical(pd_index)) return;
 
-    //4MB page — не PT, копируем как есть
+    //4MB page - не PT, копируем как есть
     if (pde & 0x80)
     {
         (*user_pd)[pd_index] = pde & ~PAGE_USER;
@@ -167,7 +167,7 @@ void vmm_map_page(page_directory_t *dir, uint32_t virt, uint32_t phys, uint32_t 
         uint32_t pd_flags = PAGE_PRESENT | PAGE_WRITE;
         if (flags & PAGE_USER) pd_flags |= PAGE_USER;
         (*dir)[pd_index] = table_phys | pd_flags;
-        //kernel_directory только что получил новый PDE — зеркалим его во все user-PD,
+        //kernel_directory только что получил новый PDE - зеркалим его во все user-PD,
         //чтобы ядро могло обращаться к этому VA из user-контекста (CR3 = user-PD)
         if (dir == kernel_directory)
         {
@@ -204,14 +204,14 @@ void vmm_map_page(page_directory_t *dir, uint32_t virt, uint32_t phys, uint32_t 
 
     table[pt_index] = (phys & 0xFFFFF000) | flags;
 
-    //Если пишем kernel-страницу в critical user-PDE, надо добавить её и в свежие PT копии всех user-PD (там PT — не шаренная)
+    //Если пишем kernel-страницу в critical user-PDE, надо добавить её и в свежие PT копии всех user-PD (там PT - не шаренная)
     if (dir == kernel_directory && !(flags & PAGE_USER)
             && pd_index >= 256 && pd_index <= 511)
     {
         task_propagate_kernel_pte(pd_index, pt_index, table[pt_index]);
     }
 
-    //TLB invalidate — только если мапим в активный CR3
+    //TLB invalidate - только если мапим в активный CR3
     uint32_t active_cr3;
     __asm__ __volatile__("mov %%cr3, %0" : "=r"(active_cr3));
 
@@ -279,7 +279,7 @@ uint32_t vmm_get_phys_addr(page_directory_t *dir, uint32_t virt)
     uint32_t pt_index = (virt >> 12) & 0x3FF;
     uint32_t entry = (*dir)[pd_index];
     if (!(entry & PAGE_PRESENT)) return 0;
-    //< 1 MB или PCI hole — порча PDE
+    //< 1 MB или PCI hole - порча PDE
     uint32_t table_phys = entry & 0xFFFFF000;
     if (table_phys < 0x100000 || table_phys >= 0xC0000000) return 0;
     page_table_t *table = (page_table_t*)table_phys;
@@ -355,7 +355,7 @@ void vmm_map_pages(uint32_t vbe_phys, uint32_t vbe_size)
             uint32_t p_addr = vbe_phys + offset;
             uint32_t v_addr = vbe_phys + offset;
             //LFB/MMIO должен быть доступен ядру и из контекста user-задачи (CR3 = user-PD)
-            //Помечаем его PDE как critical — иначе vmm_create_address_space() выкинет
+            //Помечаем его PDE как critical - иначе vmm_create_address_space() выкинет
             //его из user-PD на машинах, где LFB попал в 256..511 (типично для Geode: 0x40000000..0x7FFFFFFF)
             vmm_mark_pde_critical(v_addr >> 22);
             vmm_map_page(kernel_directory, v_addr, p_addr, PAGE_PRESENT | PAGE_WRITE);

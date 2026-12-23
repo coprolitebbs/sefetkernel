@@ -15,8 +15,8 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//wm_user.c — функции Ring 3 оконной подсистемы.
-//Принцип работы: "ядро — механизм, WM — логика и композинг".
+//wm_user.c - функции Ring 3 оконной подсистемы.
+//Принцип работы: "ядро - механизм, WM - логика и композинг".
 
 
 #include "include-kernel/wm_user.h"

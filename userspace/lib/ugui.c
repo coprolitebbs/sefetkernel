@@ -17,19 +17,20 @@
 
 //ugui.c — библиотека отрисовки оконного интерфейса SefetOS (подобие gtk).
 //См. ugui.h: раскладка атласов, модель канваса, список виджетов.
-
+#include <stddef.h>
 #include "../include/ugui.h"
 #include "../include/uimage.h"
 #include "../include/umemory.h"
 #include "../include/ustd.h"
 #include "../../include-kernel/font.h"
 #include "../../include-kernel/font_data.h"   //font_data[256][8], общий с ядром массив глифов
+#include "../../include-kernel/font_upper.h"
+#include "../../include-kernel/lib.h"
 
 //Строковые функции из lib.c (линкуется в приложение как u_lib_elf.o)
-#include <stddef.h>
-void *memset(void *s, int c, size_t n);
-void *memcpy(void *dest, const void *src, size_t n);
-size_t strlen(const char *s);
+//void *memset(void *s, int c, size_t n);
+//void *memcpy(void *dest, const void *src, size_t n);
+//size_t strlen(const char *s);
 
 //================= Канвас =================
 
@@ -91,7 +92,6 @@ static inline void color_split(uint32_t color, uint8_t *b, uint8_t *g, uint8_t *
 
 //Записать пиксель B,G,R в канвас в его формате:
 //cpp==4 - B,G,R,A; cpp==3 - B,G,R; cpp==2 - uint16 LE RGB565
-//(та же упаковка, что у ядра: draw.c/fb_driver.c/uimage.c)
 static inline void px_store(const ugui_canvas_t *c, uint8_t *p,
                             uint8_t b, uint8_t g, uint8_t r)
 {
@@ -162,7 +162,7 @@ void ugui_fill_gradient_v(ugui_canvas_t *c, uint32_t color_top, uint32_t color_b
     uint32_t last = c->h - 1;
     for (uint32_t y = 0; y < c->h; y++)
     {
-        //Линейная интерполяция по строке;
+        //Линейная интерполяция по строке,
         //На последней строке точно color_bottom
         uint32_t k = (last > 0) ? y : 0;
         int32_t db = (int32_t)bb - (int32_t)tb;
@@ -359,7 +359,8 @@ void ugui_nine(ugui_canvas_t *c, const ugui_atlas_img_t *a,
 //================= Текст =================
 
 //Таблица CP866-байт -> Unicode (копия из font_vga.c, шрифт общий с ядром)
-static const uint16_t ugui_cp866_upper[128] =
+/*
+static const uint16_t cp866_upper[128] =
 {
     //0x80..0x8F: А Б В Г Д Е Ж З И Й К Л М Н О П
     0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
@@ -384,6 +385,7 @@ static const uint16_t ugui_cp866_upper[128] =
     0x0401, 0x0451, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248,
     0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x25A0, 0x00A0,
 };
+*/
 
 //Шрифт vga-8x8, собранный из общего с ядром font_data.c
 static font_glyph_t g_ugui_glyphs[256];
@@ -404,7 +406,7 @@ static void ugui_font_build(void)
     uint32_t n = 0;
     for (uint32_t b = 0; b < 256; b++)
     {
-        uint32_t cp = (b < 0x80) ? b : ugui_cp866_upper[b - 0x80];
+        uint32_t cp = (b < 0x80) ? b : cp866_upper[b - 0x80];
         g_ugui_glyphs[n].codepoint = cp;
         g_ugui_glyphs[n].width     = 8;
         g_ugui_glyphs[n].height    = 8;
@@ -885,8 +887,8 @@ void ugui_cursor_reset(void)
     g_cur_shown = 0;
 }
 
-//Стереть курсор (вернуть фон в канвас) - без блита на экран
-static void cursor_erase(ugui_canvas_t *c)
+//Стереть курсор (вернуть фон в канвас) - без блита на экран.
+void ugui_cursor_erase(ugui_canvas_t *c)
 {
     if (!g_cur_shown || !c || !c->pix) return;
     int32_t x = g_cur_x - cursor_hot[g_cur_id][0];
@@ -906,9 +908,9 @@ static void cursor_erase(ugui_canvas_t *c)
     g_cur_shown = 0;
 }
 
-//Запомнить фон и нарисовать курсор в новом месте - без блита
-static void cursor_paint(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
-                         uint32_t id, int32_t mx, int32_t my)
+//Запомнить фон и нарисовать курсор в новом месте - без блита.
+void ugui_cursor_paint(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
+                       uint32_t id, int32_t mx, int32_t my)
 {
     if (!c || !c->pix) return;
     int32_t x = mx - cursor_hot[id][0];
@@ -937,10 +939,10 @@ static void cursor_paint(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
     g_cur_shown = 1;
 }
 
-//Прямоугольник курсора на экране (для точечного блита)
-static void cursor_screen_rect(int32_t mx, int32_t my, uint32_t id,
-                               int32_t *rx, int32_t *ry, int32_t *rw, int32_t *rh,
-                               const ugui_canvas_t *c)
+//Прямоугольник курсора на экране (для точечного блита и проверки пересечений)
+void ugui_cursor_screen_rect(int32_t mx, int32_t my, uint32_t id,
+                             int32_t *rx, int32_t *ry, int32_t *rw, int32_t *rh,
+                             const ugui_canvas_t *c)
 {
     int32_t x = mx - cursor_hot[id][0];
     int32_t y = my - cursor_hot[id][1];
@@ -949,6 +951,16 @@ static void cursor_screen_rect(int32_t mx, int32_t my, uint32_t id,
     if (x + CUR_BAK_SIZE > (int32_t)c->w) x = (int32_t)c->w - CUR_BAK_SIZE;
     if (y + CUR_BAK_SIZE > (int32_t)c->h) y = (int32_t)c->h - CUR_BAK_SIZE;
     *rx = x; *ry = y; *rw = CUR_BAK_SIZE; *rh = CUR_BAK_SIZE;
+}
+
+//Прямоугольник нарисованного в канвасе курсора (для блит-планов приложений).
+//Возвращает 1 и заполняет прямоугольник, если курсор сейчас нарисован, 0 - нет
+int ugui_cursor_current_rect(const ugui_canvas_t *c,
+                             int32_t *rx, int32_t *ry, int32_t *rw, int32_t *rh)
+{
+    if (!c || !g_cur_shown) return 0;
+    ugui_cursor_screen_rect(g_cur_x, g_cur_y, g_cur_id, rx, ry, rw, rh, c);
+    return 1;
 }
 
 void ugui_cursor_update(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
@@ -964,23 +976,27 @@ void ugui_cursor_update(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
     {
         if (g_cur_id == id && g_cur_x == mx && g_cur_y == my) return;   //без изменений
 
-        //Стереть старый (вернуть фон + блит старого региона)
-        int32_t rx, ry, rw, rh;
-        cursor_screen_rect(g_cur_x, g_cur_y, g_cur_id, &rx, &ry, &rw, &rh, c);
-        cursor_erase(c);
-        ugui_blit_region(c, rx, ry, rw, rh);
+        //Один блит на объединение старого и нового прямоугольников курсора:
+        //пара отдельных блитов (стертый -> нарисованный) давала на экране
+        //видимый кадр без курсора - постоянное мерцание при каждом движении
+        int32_t ox, oy, ow, oh, nx, ny, nw, nh;
+        ugui_cursor_screen_rect(g_cur_x, g_cur_y, g_cur_id, &ox, &oy, &ow, &oh, c);
+        ugui_cursor_erase(c);
+        ugui_cursor_paint(c, cursors, id, mx, my);
+        ugui_cursor_screen_rect(mx, my, id, &nx, &ny, &nw, &nh, c);
 
-        //Нарисовать новый
-        cursor_paint(c, cursors, id, mx, my);
-        cursor_screen_rect(mx, my, id, &rx, &ry, &rw, &rh, c);
-        ugui_blit_region(c, rx, ry, rw, rh);
+        int32_t ux = (ox < nx) ? ox : nx;
+        int32_t uy = (oy < ny) ? oy : ny;
+        int32_t ur = (ox + ow > nx + nw) ? ox + ow : nx + nw;
+        int32_t ub = (oy + oh > ny + nh) ? oy + oh : ny + nh;
+        ugui_blit_region(c, ux, uy, ur - ux, ub - uy);
     }
     else
     {
         //После полной перерисовки просто нарисовать
-        cursor_paint(c, cursors, id, mx, my);
+        ugui_cursor_paint(c, cursors, id, mx, my);
         int32_t rx, ry, rw, rh;
-        cursor_screen_rect(mx, my, id, &rx, &ry, &rw, &rh, c);
+        ugui_cursor_screen_rect(mx, my, id, &rx, &ry, &rw, &rh, c);
         ugui_blit_region(c, rx, ry, rw, rh);
     }
 }

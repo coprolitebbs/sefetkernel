@@ -18,14 +18,16 @@
 #include "include-kernel/font_vga.h"
 #include "include-kernel/font.h"
 #include "include-kernel/locale.h"
+#include "include-kernel/font_upper.h"
 #include "include-kernel/font_data.h"
 #include "include-kernel/kconsole.h"
+
 
 //Мост "CP866-байт -> Unicode codepoint" для существующего шрифта ядра
 //ASCII-диапазон 0x00..0x7F мапится как есть, остальное — по таблице
 //0 означает "нет отображения, глиф пропустить"
-
-static const uint16_t cp866_upper[128] =
+/*
+const uint16_t cp866_upper[128] =
 {
     //0x80..0x8F: А Б В Г Д Е Ж З И Й К Л М Н О П
     0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
@@ -50,7 +52,7 @@ static const uint16_t cp866_upper[128] =
     0x0401, 0x0451, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248,
     0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x25A0, 0x00A0,
 };
-
+*/
 
 
 

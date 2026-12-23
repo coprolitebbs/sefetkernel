@@ -152,7 +152,9 @@ typedef struct
     char     msg[64];                         //строка под кнопкой (ошибка/приветствие)
     uint32_t msg_color;
     int      attempts_left;
-    bool     dirty;                           //канвас надо перерисовать целиком
+    bool     dirty;                           //полная перерисовка канваса (редко)
+    bool     dirty_ed[2];                     //частичная: перерисовать edit-поле (мигание/ввод/фокус)
+    bool     dirty_btn;                       //частичная: перерисовать кнопку "Войти"
     bool     have_mouse;                      //мышь уже отдавала координаты
 } glogin_ui_t;
 
@@ -187,7 +189,8 @@ static void glogin_set_msg(const char *text, uint32_t color)
     ui.dirty = 1;
 }
 
-//Полная перерисовка канваса (без курсора - его ведет ugui_cursor_update)
+//Полная перерисовка канваса (без курсора: в полном кадре курсор красит
+//в канвас вызывающий код - прямо перед блитом, см. главный цикл)
 static void glogin_render(void)
 {
     ugui_canvas_t *c = &ui.canvas;
@@ -222,7 +225,101 @@ static void glogin_render(void)
     }
 
     ui.dirty = 0;
+    ui.dirty_ed[0] = ui.dirty_ed[1] = 0;
+    ui.dirty_btn = 0;
     ugui_cursor_reset();   //Фон под курсором протух - при следующем кадре перерисуется
+}
+
+//Пересекается ли прямоугольник (x,y,w,h) с прямоугольником r
+static bool rect_hit(const ugui_rect_t *r, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    return (x < r->x + r->w && r->x < x + w &&
+            y < r->y + r->h && r->y < y + h);
+}
+
+//Форвард: тип курсора определяется ниже (определен после частичной перерисовки)
+static uint32_t glogin_cursor_for(int16_t mx, int16_t my);
+
+//Частичная перерисовка: Только изменившиеся виджеты.
+static void glogin_render_partial(int16_t mx, int16_t my)
+{
+    ugui_canvas_t *c = &ui.canvas;
+    const ugui_atlas_img_t *atlas = &ui.atlas;
+
+    //Прямоугольники блит-плана: Виджеты + старый и новый прямоугольники курсора
+    ugui_rect_t reg[5];
+    int nr = 0;
+
+    //Старый прямоугольник курсора (если он сейчас нарисован в канвасе)
+    int32_t orx = 0, ory = 0, orw = 0, orh = 0;
+    bool had_cursor = ugui_cursor_current_rect(c, &orx, &ory, &orw, &orh);
+
+    //Новый прямоугольник курсора (куда должен встать в этом кадре)
+    int32_t nrx = 0, nry = 0, nrw = 0, nrh = 0;
+    if (ui.have_mouse)
+    {
+        ugui_cursor_screen_rect(mx, my, glogin_cursor_for(mx, my),
+                                &nrx, &nry, &nrw, &nrh, c);
+    }
+
+    //Курсор надо перекрашивать, если он сдвинулся (в т.ч. сменился тип -
+    //у стрелки и I-beam разные горячие точки), либо его зона пересекается
+    //с перерисовываемыми виджетами (иначе он остался бы поверх старого текста)
+    bool repaint_cursor = had_cursor &&
+        ((nrx != orx || nry != ory || nrw != orw || nrh != orh) ||
+         (ui.dirty_ed[0] && rect_hit(&ui.ed_login, orx, ory, orw, orh)) ||
+         (ui.dirty_ed[1] && rect_hit(&ui.ed_pass, orx, ory, orw, orh)) ||
+         (ui.dirty_btn  && rect_hit(&ui.btn_ok,  orx, ory, orw, orh)));
+
+    if (ui.dirty_ed[0]) reg[nr++] = ui.ed_login;
+    if (ui.dirty_ed[1]) reg[nr++] = ui.ed_pass;
+    if (ui.dirty_btn)   reg[nr++] = ui.btn_ok;
+
+    //Стереть старый курсор из канваса (вернуть фон) - до перерисовки виджетов.
+    //Его прямоугольник тоже в блит-план: вне виджетов там теперь чистый фон
+    if (repaint_cursor)
+    {
+        ugui_cursor_erase(c);
+        reg[nr].x = orx; reg[nr].y = ory; reg[nr].w = orw; reg[nr].h = orh;
+        nr++;
+    }
+
+    //Перерисовать изменившиеся виджеты
+    if (ui.dirty_ed[0])
+    {
+        ugui_edit(c, atlas, ui.ed_login.x, ui.ed_login.y, ui.ed_login.w, ui.ed_login.h,
+                  ui.name, ui.caret_login, ui.focus == FOCUS_LOGIN, 0);
+        ui.dirty_ed[0] = 0;
+    }
+    if (ui.dirty_ed[1])
+    {
+        ugui_edit(c, atlas, ui.ed_pass.x, ui.ed_pass.y, ui.ed_pass.w, ui.ed_pass.h,
+                  ui.pass, ui.caret_pass, ui.focus == FOCUS_PASS, 1);
+        ui.dirty_ed[1] = 0;
+    }
+    if (ui.dirty_btn)
+    {
+        ugui_button(c, atlas, ui.btn_ok.x, ui.btn_ok.y, ui.btn_ok.w, ui.btn_ok.h,
+                    "Войти", ui.btn_state);
+        ui.dirty_btn = 0;
+    }
+
+    //Нарисовать курсор в новом месте (запомнит уже свежий фон)
+    if (repaint_cursor)
+    {
+        ugui_cursor_paint(c, &ui.cursors, glogin_cursor_for(mx, my), mx, my);
+        if (nrx != orx || nry != ory || nrw != orw || nrh != orh)
+        {
+            reg[nr].x = nrx; reg[nr].y = nry; reg[nr].w = nrw; reg[nr].h = nrh;
+            nr++;
+        }
+    }
+
+    //Выложить регионы (каждый - с уже вписанным курсором)
+    for (int i = 0; i < nr; i++)
+    {
+        ugui_blit_region(c, reg[i].x, reg[i].y, reg[i].w, reg[i].h);
+    }
 }
 
 //--- Геометрия-помощники ---
@@ -264,7 +361,7 @@ static void glogin_btn_state_update(int16_t mx, int16_t my, int left_pressed)
     if (st != ui.btn_state)
     {
         ui.btn_state = st;
-        ui.dirty = 1;
+        ui.dirty_btn = 1;
     }
 }
 
@@ -299,11 +396,11 @@ static int glogin_key(uint32_t sc, uint32_t type, locale_keymap_t *km)
     {
         if (ui.focus == FOCUS_LOGIN)
         {
-            if (ugui_edit_backspace(ui.name, &ui.caret_login) == 0) ui.dirty = 1;
+            if (ugui_edit_backspace(ui.name, &ui.caret_login) == 0) ui.dirty_ed[FOCUS_LOGIN] = 1;
         }
         else if (ui.focus == FOCUS_PASS)
         {
-            if (ugui_edit_backspace(ui.pass, &ui.caret_pass) == 0) ui.dirty = 1;
+            if (ugui_edit_backspace(ui.pass, &ui.caret_pass) == 0) ui.dirty_ed[FOCUS_PASS] = 1;
         }
         return ACT_NONE;
     }
@@ -317,7 +414,7 @@ static int glogin_key(uint32_t sc, uint32_t type, locale_keymap_t *km)
         if (ui.caret_login < MAX_GLYPHS &&
             ugui_edit_insert(ui.name, MAX_INPUT, &ui.caret_login, cp) == 0)
         {
-            ui.dirty = 1;
+            ui.dirty_ed[FOCUS_LOGIN] = 1;
         }
     }
     else if (ui.focus == FOCUS_PASS)
@@ -325,7 +422,7 @@ static int glogin_key(uint32_t sc, uint32_t type, locale_keymap_t *km)
         if (ui.caret_pass < MAX_GLYPHS &&
             ugui_edit_insert(ui.pass, MAX_INPUT, &ui.caret_pass, cp) == 0)
         {
-            ui.dirty = 1;
+            ui.dirty_ed[FOCUS_PASS] = 1;
         }
     }
     return ACT_NONE;
@@ -344,7 +441,7 @@ static void glogin_mouse_press(int16_t mx, int16_t my)
     if (new_focus != ui.focus)
     {
         ui.focus = new_focus;
-        ui.dirty = 1;
+        ui.dirty_ed[0] = ui.dirty_ed[1] = ui.dirty_btn = 1;
     }
 }
 
@@ -360,21 +457,22 @@ static bool glogin_mouse_release(int16_t mx, int16_t my)
 static void glogin_focus_next(void)
 {
     ui.focus = (ui.focus + 1) % 3;
-    ui.dirty = 1;
+    ui.dirty_ed[0] = ui.dirty_ed[1] = ui.dirty_btn = 1;
 }
 
 //--- Действие "Войти" ---
 
-//0 = вошли (SYS_LOGIN выполнен), 1 = неверный логин, 2 = SYS_LOGIN отказал
-static int glogin_submit(void)
+//0 = аутентификация пройдена (креды в out_*), 1 = логин/пароль неверен.
+//Сам SYS_LOGIN здесь не зовется: он переключает сессию терминала, и ядро
+//сразу спавнит shell - к моменту вызова экран уже должен быть чистым
+//(см. success-ветку главного цикла)
+static int glogin_check(const char *name, const char *pass,
+                        uint32_t *out_uid, uint32_t *out_gid)
 {
-    if (ui.name[0] == '\0') return 1;
+    if (name[0] == '\0') return 1;
 
-    uint32_t uid = 0, gid = 0;
-    if (check_user(ui.name, ui.pass, &uid, &gid))
+    if (check_user(name, pass, out_uid, out_gid))
     {
-        uint32_t su = is_superuser_member(ui.name) ? 1u : 0u;
-        if (u_login(uid, gid, su) != 0) return 2;   //Уже залогинены (как в login.c)
         return 0;
     }
     return 1;
@@ -388,7 +486,7 @@ static void glogin_reset_fields(void)
     ui.caret_login = 0;
     ui.caret_pass = 0;
     ui.focus = FOCUS_LOGIN;
-    ui.dirty = 1;
+    ui.dirty_ed[0] = ui.dirty_ed[1] = ui.dirty_btn = 1;
 }
 
 //--- main ---
@@ -531,11 +629,12 @@ int main(int argc, char *argv[])
             ui.msg[0] = '\0';
             ui.dirty = 1;
 
-            int r = glogin_submit();
+            uint32_t uid = 0, gid = 0;
+            int r = glogin_check(ui.name, ui.pass, &uid, &gid);
             if (r == 0)
             {
-                //Успех: приветствие, короткая пауза, выход.
-                //Ядро увидит сессию терминала и запустит shell + автозагрузку
+                //Аутентификация пройдена: приветствие, короткая пауза.
+                //SYS_LOGIN еще не звали - shell еще не стартовал, гонки нет
                 glogin_set_msg("", C_TEXT_BRIGHT);
                 int len = 0;
                 const char *hi = "Сэнэбти, ";
@@ -546,8 +645,28 @@ int main(int argc, char *argv[])
                 ui.dirty = 1;
 
                 glogin_render();
+                if (ui.have_mouse)
+                {
+                    //Курсор в канвас ДО блита - на экране нет кадра без курсора
+                    ugui_cursor_paint(&ui.canvas, &ui.cursors,
+                                      glogin_cursor_for(mouse_x, mouse_y), mouse_x, mouse_y);
+                }
                 ugui_blit_region(&ui.canvas, 0, 0, (int32_t)ui.scr_w, (int32_t)ui.scr_h);
                 for (volatile int spin = 0; spin < 8000000; spin++) { }
+
+                //Чистим экран ДО SYS_LOGIN: Матрица консоли сбрасывается, курсор
+                //в 0,0, фреймбуфер заливается фоном консоли - и только потом
+                //ядро увидит сессию и запустит shell на чистом экране.
+                //Чистка после SYS_LOGIN стирала бы уже напечатанный промпт shell
+                clear_screen();
+
+                //Вход: Ядро заметит сессию терминала и запустит shell + автозагрузку
+                uint32_t su = is_superuser_member(ui.name) ? 1u : 0u;
+                if (u_login(uid, gid, su) != 0)
+                {
+                    //Практически недостижимо (login-gate единственный на терминале)
+                    printf("glogin: SYS_LOGIN отклонен ядром\n");
+                }
 
                 ok = true;
                 done = true;
@@ -561,6 +680,8 @@ int main(int argc, char *argv[])
             }
             else
             {
+                //SYS_LOGIN больше не зовется до успешной аутентификации,
+                //эта ветка означала бы отказ ядра - на всякий случай
                 ui.attempts_left = 0;
                 glogin_set_msg("Вход отклонен системой.", C_ACCENT);
             }
@@ -570,6 +691,11 @@ int main(int argc, char *argv[])
                 //Попытки кончились - прощание и выход без входа
                 glogin_set_msg("Слишком много попыток.", C_ACCENT);
                 glogin_render();
+                if (ui.have_mouse)
+                {
+                    ugui_cursor_paint(&ui.canvas, &ui.cursors,
+                                      glogin_cursor_for(mouse_x, mouse_y), mouse_x, mouse_y);
+                }
                 ugui_blit_region(&ui.canvas, 0, 0, (int32_t)ui.scr_w, (int32_t)ui.scr_h);
                 for (volatile int spin = 0; spin < 6000000; spin++) { }
                 done = true;
@@ -577,22 +703,37 @@ int main(int argc, char *argv[])
             }
         }
 
-        //5) Мигание каретки: Раз в 20 тиков фаза меняется - перерисовать
+        //5) Мигание каретки: Раз в 20 тиков фаза меняется.
+        //Только перерисовка активного поля ввода (188x18 ~ 5 КБ), не всего экрана
         uint32_t blink = (get_ticks() / 20) & 1u;
         if (blink != last_blink)
         {
             last_blink = blink;
-            if (ui.focus != FOCUS_OKBTN) ui.dirty = 1;
+            if (ui.focus != FOCUS_OKBTN) ui.dirty_ed[ui.focus] = 1;
         }
 
-        //6) Отрисовка канваса (если что-то изменилось) и курсора поверх
+        //6) Отрисовка. Полный кадр - только по ui.dirty (старт/сообщения);
+        //мигание/ввод/кнопка - частичные регионы; остальное - только курсор
         if (ui.dirty)
         {
             glogin_render();
+            if (ui.have_mouse)
+            {
+                //Курсор в канвас ДО блита: полный кадр сразу с курсором,
+                //иначе каждое мигание/сообщение давало кадр без курсора - мерцание
+                ugui_cursor_paint(&ui.canvas, &ui.cursors,
+                                  glogin_cursor_for(mouse_x, mouse_y), mouse_x, mouse_y);
+            }
             ugui_blit_region(&ui.canvas, 0, 0, (int32_t)ui.scr_w, (int32_t)ui.scr_h);
         }
-        if (ui.have_mouse)
+        else if (ui.dirty_ed[0] || ui.dirty_ed[1] || ui.dirty_btn)
         {
+            glogin_render_partial(mouse_x, mouse_y);
+        }
+        else if (ui.have_mouse)
+        {
+            //Движение мыши без изменений интерфейса:
+            //Один блит объединения старого и нового прямоугольников курсора
             ugui_cursor_update(&ui.canvas, &ui.cursors,
                                glogin_cursor_for(mouse_x, mouse_y), mouse_x, mouse_y);
         }
@@ -608,5 +749,13 @@ int main(int argc, char *argv[])
     ugui_canvas_free(&ui.canvas);
     ugui_atlas_free(&ui.atlas);
     ugui_atlas_free(&ui.cursors);
+
+    //Выход без входа (попытки кончились):
+    //Чистим экран, чтобы консоль осталась на чистом фоне без остатков окна входа
+    if (!ok)
+    {
+        clear_screen();
+    }
+
     return ok ? 0 : 1;
 }

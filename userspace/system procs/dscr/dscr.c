@@ -16,12 +16,12 @@
  */
 
 /*
- * dscr.c — скринсейвер "Ядерная триада" для Sefet OS.
+ * dscr.c - скринсейвер "Ядерная триада" для Sefet OS.
  *
  * Из позиций в пределах РФ, США и Европы стартуют баллистические ракеты,
  * часть запусков сопровождается противоракетами с расчетной точкой встречи.
  * Когда первый обмен завершен, система «Периметр» выпускает багровый
- * ретранслятор: он идет через всю страну — из района Москвы на Камчатку,
+ * ретранслятор: он идет через всю страну - из района Москвы на Камчатку,
  * по мере его пролета из РФ уходит повторный удар, США отвечает
  * собственным залпом.
  */
@@ -244,7 +244,7 @@ static uint32_t pack_cached(uint32_t rgb)
 }
 
 // ============================================================
-// Примитивы графического слоя (клип — в поле консоли)
+// Примитивы графического слоя (клип - в поле консоли)
 // ============================================================
 static void gr_fill(int x, int y, int w, int h, uint32_t color)
 {
@@ -257,7 +257,7 @@ static void gr_fill(int x, int y, int w, int h, uint32_t color)
     u_gr_prim(GR_PRIM_FILL_RECT, p);
 }
 
-//адрес пикселя (x,y) в буфере фона, координаты — относительно карты
+//адрес пикселя (x,y) в буфере фона, координаты - относительно карты
 static uint8_t *bg_at(int x, int y)
 {
     return g_bg + ((uint32_t)y * (uint32_t)g_bg_w + (uint32_t)x) * (uint32_t)g_bpp_bytes;
@@ -287,7 +287,7 @@ static void bg_blit(int x, int y, int w, int h)
     u_gr_prim(GR_PRIM_BLIT, p);
 }
 
-//Прямая запись пикселя в фон (не трогает экран). Цвет — 0x00RRGGBB, пакуем тут.
+//Прямая запись пикселя в фон (не трогает экран). Цвет - 0x00RRGGBB, пакуем тут.
 //Координаты - относительно карты (row 0 = верх карты)
 static void bg_px(int x, int y, uint32_t c)
 {
@@ -296,7 +296,7 @@ static void bg_px(int x, int y, uint32_t c)
 }
 
 //Записать пиксель в фон И вывести на экран (выжигание следа/воронки).
-//Координаты — экранные (как у ракет/взрывов), внутри переводятся в карту.
+//Координаты - экранные (как у ракет/взрывов), внутри переводятся в карту.
 static void burn_px(int x, int y, uint32_t c)
 {
     int bx = x - g_mx, by = y - g_my;
@@ -468,7 +468,7 @@ typedef struct {
 
 typedef struct {
     int active;
-    char text[96];      // Самая длинная строка — 82 байта
+    char text[96];      // Самая длинная строка - 82 байта
     int x, y, w;
     int die;
 } msg_t;
@@ -631,7 +631,7 @@ static void rasterize_map(void)
 }
 
 // ============================================================
-// Воронка (выжигается в фон — до конца цикла). Координаты экранные.
+// Воронка (выжигается в фон - до конца цикла). Координаты экранные.
 // ============================================================
 static void burn_crater(int x, int y)
 {
@@ -651,7 +651,7 @@ static void burn_crater(int x, int y)
 }
 
 // ============================================================
-// Круговые кольца (отрезки по строкам — без дырок)
+// Круговые кольца (отрезки по строкам - без дырок)
 // ============================================================
 static void draw_ring(int cx, int cy, int r, uint32_t color)
 {
@@ -685,7 +685,7 @@ static void boom_start(int kind, int x, int y)
 static void boom_erase(boom_t *b)
 {
     int r = b->r_drawn + 3;
-    //b->x/b->y — экранные координаты; bg_blit ждет координаты карты
+    //b->x/b->y - экранные координаты; bg_blit ждет координаты карты
     bg_blit(b->x - r - g_mx, b->y - r - g_my, r * 2 + 1, r * 2 + 1);
     b->r_drawn = 0;
 }
@@ -724,7 +724,7 @@ static void msg_spawn(const char *text, int y, uint32_t color)
     if (y >= g_my + g_mh && !g_wave_running)
         x_min = (int)g_cell_w * 30 + 20;
     int x_max = g_sw - w - 8;
-    if (x_max < x_min) return;              // строка шире полосы — не рисуем вовсе
+    if (x_max < x_min) return;              // строка шире полосы - не рисуем вовсе
     for (int attempt = 0; attempt < 16; attempt++) {
         int x = rnd_range(x_min, x_max);
         if (msg_overlaps(y, x, w)) continue;  // ищем свободное место
@@ -742,7 +742,7 @@ static void msg_spawn(const char *text, int y, uint32_t color)
         }
         return;                               // свободных слотов нет
     }
-    //Все попытки попали на занятые места — надпись пропускаем
+    //Все попытки попали на занятые места - надпись пропускаем
 }
 
 
@@ -775,7 +775,7 @@ static void msg_random_flight(void)
     if ((rnd() % 100) < 45 && ok_top) y = y_top;
     else if (ok_bot)                  y = y_bot;
     else if (ok_top)                  y = y_top;
-    else return;                                    // рисовать некуда — пропускаем
+    else return;                                    // рисовать некуда - пропускаем
     msg_spawn(t, y, (rnd() % 100) < 60 ? COL_ALERT : COL_TEXT);
 }
 
@@ -786,7 +786,7 @@ static void led_draw(void)
 {
     //худшая строка (с "/// ПЕРИМЕТР") занимает 116 байт вместе с NUL;
     //buf[96] переполнялся ровно в момент пуска "Периметра" и затирал
-    //фрейм вызывающего кода — мусорный указатель и Page Fault в Ring 3
+    //фрейм вызывающего кода - мусорный указатель и Page Fault в Ring 3
     char buf[160];
     gr_fill(2, 2, g_sw - 4, (int)g_cell_h + 2, COL_BG);
     static const char *p1 = "ЦЕЛЕЙ:";
@@ -896,7 +896,7 @@ static void spawn_wave(void)
     rasterize_map();                            // фон заново (следы/воронки стерты)
     if (g_blit_ok) {
         int32_t p[6] = { g_mx, g_my, g_mw, g_mh, (int32_t)(uintptr_t)g_bg, 0 };
-        u_gr_prim(GR_PRIM_BLIT, p);             // карта целиком — один blit
+        u_gr_prim(GR_PRIM_BLIT, p);             // карта целиком - один blit
     } else {
         bg_blit(0, 0, g_mw, g_mh);              // bpp < 16: резервный построчный путь
     }
@@ -906,7 +906,7 @@ static void spawn_wave(void)
     uint32_t wave_start = g_now + 60;
     int id = 0;
     g_wave1_ru_total = 0;
-    //РФ: первый обмен, цели — США и Европа
+    //РФ: первый обмен, цели - США и Европа
     for (int i = 0; i < DSCR_MISSILES_RU && id < DSCR_MAX_MISSILES; i++, id++) {
         ms_t *m = &g_ms[id];
         m->state = MS_WAIT; m->side = 0; m->is_abm = 0; m->wave = WV_FIRST;
@@ -964,7 +964,7 @@ static void missile_launch(ms_t *m)
     if ((int)(rnd() % 100) < abm_p && g_ms_n < DSCR_MAX_MISSILES) {
         int meet_pct = rnd_range(50, 75);                       // доля пути цели
         int meet_tick = m->born + flight * meet_pct / 100;      // тик встречи
-        //точка встречи — по дуге цели
+        //точка встречи - по дуге цели
         int mx_, my_;
         missile_pos(m, TRAIL_TOTAL * meet_pct / 100, &mx_, &my_);
         //противоракета стартует с базы стороны-жертвы
@@ -1019,7 +1019,7 @@ static void perimeter_launch(void)
     m->tgt_side = TGT_RU;
     m->target = -1; m->cx = -1; m->abm_bx = -1; m->trail_i = 0;
 
-    //Старт — район Москвы, маршрут через всю РФ: Запад -> Камчатка
+    //Старт - район Москвы, маршрут через всю РФ: Запад -> Камчатка
     const int *bp = BASES_RU[0];               // подмосковная позиция
     m->sx = lon_to_x(bp[0] + rnd_range(-25, 25));
     m->sy = lat_to_y(bp[1] + rnd_range(-20, 20));
@@ -1071,7 +1071,7 @@ static void frame(int dt)
     for (int i = 0; i < g_ms_n; i++) {
         ms_t *m = &g_ms[i];
         if (m->cx >= 0) {
-            //cx/cy — экранные координаты; bg_blit ждет координаты карты
+            //cx/cy - экранные координаты; bg_blit ждет координаты карты
             //(9x9 накрывает и точку 3x3, и маркер «Периметра» 5x5)
             bg_blit(m->cx - 4 - g_mx, m->cy - 4 - g_my, 9, 9);
             m->cx = -1;
@@ -1337,7 +1337,7 @@ int main(int argc, char *argv[])
     g_bpp_bytes = (int)((g_mode.bpp + 7) / 8);   //15 -> 2 байта
     g_blit_ok = (g_mode.bpp >= 16);
 
-    //карта: центральные 72% высоты, верх/низ — полосы для надписей и табло
+    //карта: центральные 72% высоты, верх/низ - полосы для надписей и табло
     g_mx = 0;
     g_my = g_sh * 14 / 100;
     g_mw = g_sw;
@@ -1345,7 +1345,7 @@ int main(int argc, char *argv[])
     g_bg_w = g_mw;
     g_bg_h = g_mh;
 
-    //буфер фона (страницами кучи, подряд — bump-аллокатор ядра отдает
+    //буфер фона (страницами кучи, подряд - bump-аллокатор ядра отдает
     //последовательные VA; проверяем непрерывность, чтобы не рисовать вслепую)
     int need = (int)(((uint32_t)g_mw * (uint32_t)g_mh * (uint32_t)g_bpp_bytes + 4095) / 4096);
     char *first = (char *)u_alloc_page();
@@ -1355,7 +1355,7 @@ int main(int argc, char *argv[])
     }
     for (int i = 1; i < need; i++) {
         char *pg = (char *)u_alloc_page();
-        if (!pg || pg != first + (long)i * 4096) {   // разрыв — откат
+        if (!pg || pg != first + (long)i * 4096) {   // разрыв - откат
             dscr_exit();
             return 0;
         }
@@ -1381,7 +1381,7 @@ int main(int argc, char *argv[])
     g_rng = get_ticks() | 1;
     g_now = get_ticks();
 
-    //поле консоли: залить, карту — одним blit'ом
+    //поле консоли: залить, карту - одним blit'ом
     gr_fill(0, 0, g_sw, g_sh, COL_BG);
     spawn_wave();
     msg_spawn("Система предупреждения о ракетном нападении", g_my + g_mh + 6, COL_TEXT);
@@ -1396,7 +1396,7 @@ int main(int argc, char *argv[])
         g_now = t2;
         //yield при единственной задаче возвращается мгновенно (schedule видит
         //только себя и возвращается в нее же), поэтому между тиками (100 Гц)
-        //цикл крутится много раз с dt=0. Клампить 0 в 1 нельзя — ракеты
+        //цикл крутится много раз с dt=0. Клампить 0 в 1 нельзя - ракеты
         //ускоряются в сотни раз. Не прошел реальный тик - ждем.
         if (dt <= 0) { yield(); continue; }
         if (dt > 30) dt = 30;

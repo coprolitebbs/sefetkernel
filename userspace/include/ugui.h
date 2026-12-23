@@ -219,18 +219,30 @@ ugui_rect_t ugui_scrollbar(ugui_canvas_t *c, const ugui_atlas_img_t *atlas,
 #define UGUI_CURSOR_RESIZE_NESW 7
 #define UGUI_CURSOR_PROHIBIT 8
 
-//Нарисовать курсор с альфой в канвас. Горячая точка из фиксированной таблицы
-//u_mouse_get координаты и так указывают на горячую точку
+//Нарисовать курсор с альфой в канвас.
+//Горячая точка из фиксированной таблицы u_mouse_get координаты и так указывают на горячую точку
 void ugui_cursor_draw(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
                       uint32_t id, int32_t mx, int32_t my);
 
 //Курсорный оверлей с запоминанием фона:
-//Держит канвас чистым (без курсора).
-//ugui_cursor_update стирает курсор в старом месте (по сохраненному фону), рисует в новом.
 //Вызывать на каждом изменении позиции/типа курсора.
 //После полной перерисовки канваса вызывать ugui_cursor_reset (фон протух)
 void ugui_cursor_update(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
                         uint32_t id, int32_t mx, int32_t my);
 void ugui_cursor_reset(void);
+
+//Низкоуровневый курсор для приложений, собирающих блиты сами (glogin, chorus):
+//erase - вернуть фон в канвас, paint - запомнить новый фон и нарисовать курсор
+//в канвас (оба без блита на экран), screen_rect - прямоугольник курсора на экране.
+//Схема частичной перерисовки: erase -> перерисовать виджеты -> paint -> блит регионов
+void ugui_cursor_erase(ugui_canvas_t *c);
+void ugui_cursor_paint(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
+                       uint32_t id, int32_t mx, int32_t my);
+void ugui_cursor_screen_rect(int32_t mx, int32_t my, uint32_t id,
+                             int32_t *rx, int32_t *ry, int32_t *rw, int32_t *rh,
+                             const ugui_canvas_t *c);
+//Прямоугольник нарисованного в канвасе курсора. 1 = нарисован, 0 = нет
+int  ugui_cursor_current_rect(const ugui_canvas_t *c,
+                              int32_t *rx, int32_t *ry, int32_t *rw, int32_t *rh);
 
 #endif
