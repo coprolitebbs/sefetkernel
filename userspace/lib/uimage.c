@@ -219,7 +219,7 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
  *   - проверка CRC чанков и Adler32 каждого zlib-потока;
  *   - IDAT из нескольких склеенных zlib-потоков (Adam7 от libpng/PIL).
  *
- *  Внешний zlib не нужен, всё есть: inflate написан с нуля по RFC 1951.
+ *  Внешний zlib не нужен, всё есть - inflate написан с нуля по RFC 1951.
  *
  *  Формат результата: байты B,G,R,A на пиксель (как raw TGA32),
  *  строки сверху-вниз. Дальше load_png_to_buffer() конвертирует
@@ -431,7 +431,7 @@ static uint8_t       ui_png_lens[288 + 32];
 //Состояние бита-читателя в *brp (zlib-заголовок уже пропущен)
 //Пишет в out с позиции *outpos_io и обновляет её.
 //0 — поток дошёл до final-блока, <0 — ошибка.
-//Состояние brp сохраняется: после потока там лежит его Adler32
+//Состояние brp сохраняется, после потока там лежит его Adler32
 //(и, возможно, следующий поток — см. ui_png_inflate_multi)
 static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
                                  uint8_t *out, uint32_t outsize,
@@ -1698,6 +1698,63 @@ static int ui_file_is_png(const char *path)
     for (i = 0; i < 8; i++)
         if (head[i] != sig[i]) return 0;
     return 1;
+}
+
+//uimage_probe_size:
+//Узнать размеры изображения, не декодируя его целиком.
+//Нужно для загрузки атласов в нативном размере (ugui):
+//Сначала размеры, потом load_image_to_buffer с target_w/h = нативным размером (1:1, альфа сохраняется).
+//PNG: Длина и тип первого чанка проверяются, размеры лежат в IHDR
+//(байты 16..19 — ширина, 20..23 — высота, big-endian).
+//TGA: Ширина/высота — uint16 LE в смещениях 12 и 14 заголовка.
+//Возвращает 0 при успехе, -1 если файл не открылся, не читается или
+//это ни PNG, ни валидный TGA-заголовок.
+int uimage_probe_size(const char *path, uint32_t *out_w, uint32_t *out_h)
+{
+    uint8_t head[24];
+    int fd, r;
+
+    if (!path || !out_w || !out_h) return -1;
+
+    fd = open(path, FS_OPEN_READ);
+    if (fd < 0) return -1;
+    r = u_read(fd, head, sizeof(head));
+    close(fd);
+    if (r < (int)sizeof(head)) return -1;
+
+    //PNG-сигнатура?
+    if (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G' &&
+        head[4] == 0x0D && head[5] == 0x0A && head[6] == 0x1A && head[7] == 0x0A)
+    {
+        //Раскладка: 8..11 — длина первого чанка (13), 12..15 — тип "IHDR",
+        //16..19 — ширина, 20..23 — высота (всё big-endian)
+        if (head[8] != 0 || head[9] != 0 || head[10] != 0 || head[11] != 13) return -1;
+        if (head[12] != 'I' || head[13] != 'H' || head[14] != 'D' || head[15] != 'R') return -1;
+
+        *out_w  = ((uint32_t)head[16] << 24) | ((uint32_t)head[17] << 16) |
+                  ((uint32_t)head[18] << 8)  | (uint32_t)head[19];
+        *out_h  = ((uint32_t)head[20] << 24) | ((uint32_t)head[21] << 16) |
+                  ((uint32_t)head[22] << 8)  | (uint32_t)head[23];
+        if (*out_w == 0 || *out_h == 0) return -1;
+        return 0;
+    }
+
+    //TGA: image_type 2 (несжатый true-color), 24/32 bpp — как в load_tga_to_buffer
+    {
+        uint16_t w16 = (uint16_t)(head[12] | (head[13] << 8));
+        uint16_t h16 = (uint16_t)(head[14] | (head[15] << 8));
+        uint8_t  type = head[2];
+        uint8_t  bpp  = head[16];
+
+        if (type == 2 && (bpp == 24 || bpp == 32) && w16 != 0 && h16 != 0)
+        {
+            *out_w = w16;
+            *out_h = h16;
+            return 0;
+        }
+    }
+
+    return -1;
 }
 
 uint8_t* load_image_to_buffer(const char *path, uint32_t target_w, uint32_t target_h, uint32_t target_bpp, uint32_t target_pitch, uint32_t mode, img_loading_struct_t *loading_struct)

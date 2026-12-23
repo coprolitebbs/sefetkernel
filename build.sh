@@ -268,6 +268,11 @@ $CC $USER_CCFLAGS_ELF -c userspace/lib/mouse.c -o bin/u_mouse_elf.o
 $CC $USER_CCFLAGS_ELF -c userspace/lib/utty.c -o bin/u_utty_elf.o
 #Библиотека процессов (SYS_PROC, uproc.h)
 $CC $USER_CCFLAGS_ELF -c userspace/lib/uproc.c -o bin/u_uproc_elf.o
+#ugui - библиотека отрисовки оконного интерфейса (атласы, канвас, виджеты, курсор)
+$CC $USER_CCFLAGS_ELF -c userspace/lib/ugui.c -o bin/u_ugui_elf.o
+#Общий с ядром шрифт vga-8x8 (font_data.c компилируется и в userspace):
+#его использует ugui для текста в канвасе
+$CC $USER_CCFLAGS_ELF -c font_data.c -o bin/u_font_data_elf.o
 
 # Тестовые программы
 # hello.c
@@ -346,6 +351,8 @@ $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/mp_sefet.c" -o bi
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/modplay/sefet/main_sefet.c" -o bin/u_modplay_main.o
 #login - программа входа в систему (Ring 3): users.cfg/groups.cfg + SHA-256 (ksha256.c) + SYS_LOGIN
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/login/login.c" -o bin/u_login.o
+#glogin - графический вариант login: ugui + атласы из /config/wm/config.cfg + SYS_LOGIN
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/glogin/glogin.c" -o bin/u_glogin.o
 #mkuserdir - создание /home/<пользователь> по автозапуску boot.cfg после входа
 #(SYS_GETUSER + mkdir + chmod 0770 + chown в группу superuser из groups.cfg)
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/mkuserdir/mkuserdir.c" -o bin/u_mkuserdir.o
@@ -400,6 +407,8 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_sbconfig.o -o bin/s
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_udrv_elf.o bin/u_uaudio_elf.o bin/u_memory_elf.o bin/u_modplay.o bin/u_modplay_sefet.o bin/u_modplay_main.o -o bin/modplay.elf
 #login - вход в систему
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_ksha256_elf.o bin/u_login.o -o bin/login.elf
+#glogin - графический вход: ustd + память + строки + конфиг + изображения + мышь + ugui + шрифт + ksha256
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_mouse_elf.o bin/u_ugui_elf.o bin/u_font_data_elf.o bin/u_ksha256_elf.o bin/u_glogin.o -o bin/glogin.elf
 #mkuserdir
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_mkuserdir.o -o bin/mkuserdir.elf
 
@@ -508,8 +517,12 @@ create_fat_image() {
 
 }
 
-create_fat_image output/fat12_720.img 720 bin/boot_720.bin
-create_fat_image output/fat12_1440.img 1440 bin/boot_1440.bin
+#Дискеты могут быть переполнены (бинарники растут) - это не должно ронять сборку
+#всего проекта: hdd/usb-образы от дискет не зависят
+create_fat_image output/fat12_720.img 720 bin/boot_720.bin \
+    || echo -e "${GREEN}ПРЕДУПРЕЖДЕНИЕ: 720K-дискета переполнена, образ неполный${NC}"
+create_fat_image output/fat12_1440.img 1440 bin/boot_1440.bin \
+    || echo -e "${GREEN}ПРЕДУПРЕЖДЕНИЕ: 1440K-дискета переполнена, образ неполный${NC}"
 
 #rm -rf tmp_fat12
 
@@ -796,6 +809,7 @@ e2cp bin/mouse_driver.elf tmp_ext2.img:/adrv/mouse.drv
 e2cp bin/ac97.elf tmp_ext2.img:/adrv/ac97.drv
 e2cp bin/sb16.elf tmp_ext2.img:/adrv/sb16.drv
 e2cp bin/login.elf tmp_ext2.img:/bin/login.elf
+e2cp bin/glogin.elf tmp_ext2.img:/bin/glogin.elf
 e2cp bin/mkuserdir.elf tmp_ext2.img:/bin/mkuserdir.elf
 
 e2mkdir tmp_ext2.img:/usbin

@@ -71,8 +71,8 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
 //inflate реализован
 uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target_h, uint32_t target_bpp, uint32_t target_pitch, uint32_t mode, img_loading_struct_t *loading_struct);
 
-//Универсальный загрузчик: сам выбирает формат по расширению имени файла
-//(.png / .tga, регистр не важен).
+//Универсальный загрузчик:
+//Сам выбирает формат по расширению имени файла (.png / .tga, регистр не важен).
 //Если расширения нет или оно незнакомое, формат опознаётся по содержимому (PNG-сигнатура),
 //иначе файл читается как TGA.
 //Параметры, режимы и результат — те же, что у load_tga_to_buffer()
@@ -80,4 +80,11 @@ uint8_t* load_image_to_buffer(const char *path, uint32_t target_w, uint32_t targ
 
 //Текст последней ошибки PNG-декодера ("ok" после успешной загрузки)
 const char *uimage_png_last_error(void);
+
+//Узнать размеры изображения, не декодируя его целиком (PNG по IHDR, TGA по заголовку).
+//Нужно для загрузки атласов в нативном размере:
+//Сначала размеры, потом load_image_to_buffer() с target_w/h = нативному размеру
+//(1:1, альфа сохраняется в 32bpp).
+//Возвращает 0 при успехе, -1 при ошибке (файл не читается или это не PNG/TGA)
+int uimage_probe_size(const char *path, uint32_t *out_w, uint32_t *out_h);
 #endif
