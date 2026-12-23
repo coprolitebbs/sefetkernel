@@ -18,9 +18,9 @@
 //glogin — графический вариант login (Ring 3).
 //
 //Запускается ядром из boot.cfg ({main} login=/bin/glogin.elf) вместо
-//консольного login.elf, до shell и автозагрузки: пока SYS_LOGIN не вызван,
-//kernel_init_thread не стартует userspace. Поведение при успехе то же,
-//что у обычного login (см. userspace/system procs/login/login.c):
+//консольного login.elf, до shell и автозагрузки:
+//Пока SYS_LOGIN не вызван, kernel_init_thread не стартует userspace.
+//Поведение при успехе то же, что у обычного login
 //users.cfg + ksha256 + группа superuser + SYS_LOGIN + выход.
 
 //- 3 попытки, при исчерпании - выход как у login.
@@ -268,7 +268,7 @@ static void glogin_btn_state_update(int16_t mx, int16_t my, int left_pressed)
     }
 }
 
-//--- Ввод: клавиатура (raw сканкоды + keymap) ---
+//--- Ввод: Клавиатура (raw сканкоды + keymap) ---
 
 //Локальное состояние модификаторов (дублирует kbd_translate.c)
 static bool kbd_shift = false;
@@ -333,7 +333,7 @@ static int glogin_key(uint32_t sc, uint32_t type, locale_keymap_t *km)
 
 //--- Ввод: мышь ---
 
-//Нажатие левой кнопки: фокус по клику + захват кнопки «Войти»
+//Нажатие левой кнопки: Фокус по клику + захват кнопки «Войти»
 static void glogin_mouse_press(int16_t mx, int16_t my)
 {
     int new_focus = ui.focus;
@@ -399,9 +399,6 @@ int main(int argc, char *argv[])
     (void)argv;
 
     //Геометрия экрана.
-    //Канвас поддерживает 24bpp (стандартный режим загрузки)
-    //и 32bpp (VESA-режимы);
-    //формат пикселя B,G,R(,A) одинаков
     uint32_t pitch = 0, bpp = 0;
     get_fb_info(&pitch, &bpp, &ui.scr_w, &ui.scr_h);
     if (ui.scr_w == 0 || ui.scr_h == 0)
@@ -409,9 +406,9 @@ int main(int argc, char *argv[])
         ui.scr_w = 1024;
         ui.scr_h = 768;
     }
-    if (bpp != 24 && bpp != 32)
+    if (bpp != 16 && bpp != 24 && bpp != 32)
     {
-        printf("glogin: Нужен режим 24/32bpp (сейчас %u), графический вход недоступен\n",
+        printf("glogin: Нужен графический режим 16/24/32bpp (сейчас %u), вход недоступен\n",
                (unsigned)bpp);
         return 1;
     }
@@ -443,7 +440,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    //Канвас на весь экран (cpp = bpp/8)
+    //Канвас на весь экран (cpp = bpp/8: 2 для 16bpp, 3 для 24bpp, 4 для 32bpp)
     if (ugui_canvas_init(&ui.canvas, ui.scr_w, ui.scr_h, bpp / 8) != 0)
     {
         printf("glogin: Не хватило памяти под канвас %ux%u\n",

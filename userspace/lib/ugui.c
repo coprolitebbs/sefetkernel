@@ -35,7 +35,7 @@ size_t strlen(const char *s);
 
 int ugui_canvas_init(ugui_canvas_t *c, uint32_t w, uint32_t h, uint32_t cpp)
 {
-    if (!c || w == 0 || h == 0 || (cpp != 4 && cpp != 3)) return -1;
+    if (!c || w == 0 || h == 0 || (cpp != 4 && cpp != 3 && cpp != 2)) return -1;
     c->w = w;
     c->h = h;
     c->cpp = cpp;
@@ -89,13 +89,43 @@ static inline void color_split(uint32_t color, uint8_t *b, uint8_t *g, uint8_t *
     *b = (uint8_t)(color & 0xFF);
 }
 
+//Записать пиксель B,G,R в канвас в его формате:
+//cpp==4 - B,G,R,A; cpp==3 - B,G,R; cpp==2 - uint16 LE RGB565
+//(та же упаковка, что у ядра: draw.c/fb_driver.c/uimage.c)
+static inline void px_store(const ugui_canvas_t *c, uint8_t *p,
+                            uint8_t b, uint8_t g, uint8_t r)
+{
+    if (c->cpp == 2)
+    {
+        *(uint16_t *)p = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        return;
+    }
+    p[0] = b; p[1] = g; p[2] = r;
+    if (c->cpp == 4) p[3] = 255;
+}
+
+//Прочитать пиксель канваса как B,G,R (для 16bpp - распаковка 565 c дублированием
+//старших бит в младшие, чтобы 0x1F давал 0xFF)
+static inline void px_load(const ugui_canvas_t *c, const uint8_t *p,
+                           uint8_t *b, uint8_t *g, uint8_t *r)
+{
+    if (c->cpp == 2)
+    {
+        uint16_t v = (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+        *r = (uint8_t)((((v >> 11) & 0x1F) << 3) | ((v >> 13) & 0x07));
+        *g = (uint8_t)((((v >> 5)  & 0x3F) << 2) | ((v >>  9) & 0x03));
+        *b = (uint8_t)(((v        & 0x1F) << 3) | ((v >>  2) & 0x07));
+        return;
+    }
+    *b = p[0]; *g = p[1]; *r = p[2];
+}
+
 static inline void px_set(ugui_canvas_t *c, int32_t x, int32_t y,
                           uint8_t b, uint8_t g, uint8_t r)
 {
     if (x < g_clip_x0 || x >= g_clip_x1 || y < g_clip_y0 || y >= g_clip_y1) return;
     uint8_t *p = c->pix + ((size_t)y * c->w + x) * c->cpp;
-    p[0] = b; p[1] = g; p[2] = r;
-    if (c->cpp == 4) p[3] = 255;
+    px_store(c, p, b, g, r);
 }
 
 void ugui_fill_rect(ugui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color)
@@ -115,8 +145,7 @@ void ugui_fill_rect(ugui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h
         uint8_t *row = c->pix + ((size_t)yy * c->w + x) * cpp;
         for (int32_t xx = 0; xx < w; xx++)
         {
-            row[0] = b; row[1] = g; row[2] = r;
-            if (cpp == 4) row[3] = 255;
+            px_store(c, row, b, g, r);
             row += cpp;
         }
     }
@@ -146,8 +175,7 @@ void ugui_fill_gradient_v(ugui_canvas_t *c, uint32_t color_top, uint32_t color_b
         uint8_t *row = c->pix + ((size_t)y * c->w) * cpp;
         for (uint32_t x = 0; x < c->w; x++)
         {
-            row[0] = b; row[1] = g; row[2] = r;
-            if (cpp == 4) row[3] = 255;
+            px_store(c, row, b, g, r);
             row += cpp;
         }
     }
@@ -243,15 +271,17 @@ static inline void px_blend_atlas(ugui_canvas_t *c, int32_t x, int32_t y,
     if (a == 0) return;
     if (a == 255)
     {
-        dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2];
-        if (c->cpp == 4) dst[3] = 255;
+        px_store(c, dst, src[0], src[1], src[2]);
         return;
     }
+    //Фон канваса под пикселем (для 16bpp - распаковка 565)
+    uint8_t db, dg, dr;
+    px_load(c, dst, &db, &dg, &dr);
     uint32_t ia = 255u - a;
-    dst[0] = (uint8_t)((src[0] * a + dst[0] * ia) / 255u);
-    dst[1] = (uint8_t)((src[1] * a + dst[1] * ia) / 255u);
-    dst[2] = (uint8_t)((src[2] * a + dst[2] * ia) / 255u);
-    if (c->cpp == 4) dst[3] = 255;
+    db = (uint8_t)((src[0] * a + db * ia) / 255u);
+    dg = (uint8_t)((src[1] * a + dg * ia) / 255u);
+    dr = (uint8_t)((src[2] * a + dr * ia) / 255u);
+    px_store(c, dst, db, dg, dr);
 }
 
 void ugui_tile(ugui_canvas_t *c, const ugui_atlas_img_t *a,
@@ -766,7 +796,7 @@ ugui_rect_t ugui_scrollbar(ugui_canvas_t *c, const ugui_atlas_img_t *atlas,
         }
     }
 
-    //Бегунок BTN_PLAIN: длина = треть трека (минимум 12), позиция по value/maximum
+    //Бегунок BTN_PLAIN: Длина = треть трека (минимум 12), позиция по value/maximum
     int32_t track = (vertical ? h : w) - 2;
     int32_t tl = track / 3;
     if (tl < 12) tl = 12;
@@ -777,8 +807,8 @@ ugui_rect_t ugui_scrollbar(ugui_canvas_t *c, const ugui_atlas_img_t *atlas,
     {
         //value может быть больше maximum - кламп
         uint32_t v = (value > maximum) ? maximum : value;
-        //off = 1 + travel*v/maximum. Деление 64/32 без libgcc (__udivdi3 недоступен
-        //во freestanding): простое деление в столбик через сдвиги
+        //off = 1 + travel*v/maximum.
+        //Деление 64/32 без libgcc: Простое деление в столбик через сдвиги
         uint64_t num = (uint64_t)v * (uint32_t)travel;
         uint64_t quot = 0, rem = 0;
         for (int i = 63; i >= 0; i--)
