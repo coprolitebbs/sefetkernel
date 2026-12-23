@@ -290,9 +290,12 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
  *
  *  Внешний zlib не нужен, всё есть - inflate написан с нуля по RFC 1951.
  *
- *  Скорость: Декодирование Хаффмана табличное, как в zlib/stb_image —
- *  коды длиной <= UI_PNG_FAST_BITS бит распаковываются одним lookup,
- *  длинные — спуском по каноническому дереву по уже подгляженным битам.
+ *  Скорость: Декодирование Хаффмана двухуровневое, как в zlib —
+ *  коды длиной <= UI_PNG_ROOT_BITS бит распаковываются одним lookup,
+ *  длинные — вторым lookup из вторичной таблицы. Канонический спуск
+ *  на 15 итераций (основной тормоз на фотографиях с длинными кодами)
+ *  исключен полностью: любой символ — максимум два обращения к таблицам.
+ *  Входной поток догружается в битовый буфер словами по 2-4 байта.
  *
  *  Формат результата: байты B,G,R,A на пиксель (как raw TGA32),
  *  строки сверху-вниз. Дальше load_png_to_buffer() конвертирует
@@ -304,12 +307,15 @@ uint8_t* load_tga_to_buffer(const char *path, uint32_t target_w, uint32_t target
 #define UI_PNG_MAX_PIXELS    (16u * 1024u * 1024u)   //предел на w*h
 #define UI_PNG_MAX_FILE      (64u * 1024u * 1024u)   //предел на размер файла
 
-//Размер быстрой таблицы Хаффмана: 9 бит -> 512 записей по 2 байта (1 КБ на дерево).
-//Коды короче 9 бит декодируются одним lookup, длиннее — каноническим спуском
-//по подгляженным битам (как в puff, но без вызова функции на каждый бит).
-//Компромисс zlib/stb_image: больше таблица — больше попаданий, но и
-//больше кэша на i386 (у Geode GX1 L1 всего 16 КБ), поэтому 9 бит
-#define UI_PNG_FAST_BITS 9
+//Размер корневой таблицы Хаффмана: 10 бит -> 1024 записи по 2 байта (2 КБ на дерево).
+//Коды длиной до 10 бит декодируются одним lookup; длиннее — вторым lookup
+//из вторичной таблицы (см. ui_png_huff_t). Раньше длинные коды шли
+//каноническим спуском до 15 итераций — на фотографиях (обои) таких кодов
+//много, и именно это было главным тормозом распаковки.
+//Кэш: у Geode GX1 L1 16 КБ; горячий рабочий набор — корневые таблицы
+//litlen+dist (по 2 КБ, используются неплотно) + вход/выход — укладывается
+#define UI_PNG_ROOT_BITS 10
+#define UI_PNG_SEC_MAX   1024   //пул вторичных таблиц (с запасом от границы zlib ENOUGH ~340)
 
 //Последняя ошибка (для отладки через printf)
 static char ui_png_err[80] = "no error";
@@ -400,20 +406,31 @@ typedef struct
 
 //Догнать буфер до need бит или сообщить, что данные кончились.
 //Горячий путь (Хаффман) инлайнит эту логику сам, хелпер — для
-//обычных чтений (заголовки блоков, экстра-биты)
-static int ui_png_br_fill(ui_png_bitrd_t *br, int need)
+//обычных чтений (заголовки блоков, экстра-биты).
+//Загрузка словами: за раз в 32-битный bitbuf влезает k = (32-bitcnt)/8
+//байт, читаем столько одним куском вместо побайтового цикла.
+//Поток LSB-first, поэтому байты из data кладутся с младших позиций w
+static inline __attribute__((always_inline)) int ui_png_br_fill(ui_png_bitrd_t *br, int need)
 {
     while (br->bitcnt < need)
     {
-        if (br->pos >= br->size) return -1;
-        br->bitbuf |= (uint32_t)br->data[br->pos++] << br->bitcnt;
-        br->bitcnt += 8;
+        uint32_t avail = br->size - br->pos;
+        uint32_t k, w = 0;
+
+        if (avail == 0) return -1;
+        k = ((uint32_t)(32 - br->bitcnt)) >> 3;   //сколько байт влезает (>=2 при need<=16)
+        if (k > 4) k = 4;
+        if (k > avail) k = avail;                 //хвост потока — байтами
+        __builtin_memcpy(&w, br->data + br->pos, k);
+        br->bitbuf |= w << br->bitcnt;
+        br->pos    += k;
+        br->bitcnt += (int)(k << 3);
     }
     return 0;
 }
 
 //Возвращает беззнаковое значение need<=16 бит или -1 (данные кончились)
-static int ui_png_bits(ui_png_bitrd_t *br, int need)
+static inline __attribute__((always_inline)) int ui_png_bits(ui_png_bitrd_t *br, int need)
 {
     int val;
 
@@ -424,15 +441,23 @@ static int ui_png_bits(ui_png_bitrd_t *br, int need)
     return val;
 }
 
-//Каноническое дерево Хаффмана
+//Каноническое дерево Хаффмана, двухуровневое (как в zlib)
 typedef struct
 {
     uint16_t count[16];    //Число кодов каждой длины
     uint16_t symbol[288];  //Символы в порядке (длина, номер)
 
-    //Быстрый просмотр: UI_PNG_FAST_BITS младших бит потока (LSB-first)
-    //-> запись (длина<<12)|символ. 0 — кода такой длины нет (медленный путь)
-    uint16_t fast[1 << UI_PNG_FAST_BITS];
+    //Корневая таблица: UI_PNG_ROOT_BITS младших бит потока (LSB-first).
+    //  fast-запись = (len<<9)|sym, len 1..ROOT (len>=1 => 0 = кода нет)
+    //  указатель   = 0x2000|(off<<3)|elen — во вторичную таблицу:
+    //                off — база блока в sec[], elen = len-ROOT (1..5)
+    uint16_t fast[1 << UI_PNG_ROOT_BITS];
+
+    //Вторичные таблицы: запись = (elen<<9)|sym (elen 1..5, sym<288),
+    //0 = пусто (неполное дерево — при попадании ошибка декодирования).
+    //Для валидных деревьев суммарный размер вторичных таблиц < ~340
+    //(граница zlib ENOUGH), 1024 — с запасом, с контролем переполнения
+    uint16_t sec[UI_PNG_SEC_MAX];
 } ui_png_huff_t;
 
 //Реверс len младших бит v: Канонический код (MSB-first) -> индекс потока (LSB-first)
@@ -448,7 +473,7 @@ static uint32_t ui_png_bitrev(uint32_t v, int len)
     return r;
 }
 
-//0 - ок, 1 - пустое дерево (нет кодов), -1 - переполнение кодов
+//0 - ок, 1 - пустое дерево (нет кодов), -1 - переполнение кодов, -2 - пул sec исчерпан
 static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
 {
     int      i, left;
@@ -456,7 +481,8 @@ static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
 
     for (i = 0; i < 16; i++) h->count[i] = 0;
     for (i = 0; i < n;  i++) h->count[lengths[i]]++;
-    memset(h->fast, 0, sizeof(h->fast));   //сброс до ранних выходов
+    memset(h->fast, 0, sizeof(h->fast));   //0 = "кода нет" (ранние выходы)
+    memset(h->sec,  0, sizeof(h->sec));
     if (h->count[0] == (uint16_t)n) return 1;
 
     left = 1;
@@ -472,28 +498,85 @@ static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
     for (i = 0; i < n; i++)
         if (lengths[i]) h->symbol[offs[lengths[i]]++] = (uint16_t)i;
 
-    //Заполнение быстрой таблицы: канонические коды (MSB-first) реверсируются
-    //в LSB-first индекс, все индексы с совпадающими младшими len битами
-    //получают одну запись. Коды длиннее UI_PNG_FAST_BITS не попадают —
-    //для них остаётся канонический спуск
+    //Двухуровневое заполнение (аналог zlib-таблиц, под LSB-first поток).
+    //Канонический код MSB-first реверсируется: младшие UI_PNG_ROOT_BITS бит
+    //потока — индекс корневой таблицы, старшие — индекс внутри вторичного
+    //блока этого корневого индекса. Префиксность кодов гарантирует,
+    //что блоки не пересекаются.
     {
+        //макс. удлинение (len-ROOT) и база sec-блока для каждого корневого индекса
+        static uint8_t  maxe[1 << UI_PNG_ROOT_BITS];
+        static uint16_t secoff[1 << UI_PNG_ROOT_BITS];
         uint16_t code = 0;
-        int      idx  = 0, len;
+        int      idx = 0, len;
+        uint32_t sec_used = 0;
 
+        memset(maxe, 0, sizeof(maxe));
+
+        //проход 1: максимальное удлинение для каждого корневого индекса
+        for (len = 1; len <= 15; len++)
+        {
+            for (i = 0; i < (int)h->count[len]; i++, code++)
+            {
+                if (len > UI_PNG_ROOT_BITS)
+                {
+                    uint32_t S    = ui_png_bitrev(code, len);
+                    uint32_t ridx = S & ((1u << UI_PNG_ROOT_BITS) - 1u);
+                    int      el   = len - UI_PNG_ROOT_BITS;
+
+                    if ((uint32_t)el > maxe[ridx]) maxe[ridx] = (uint8_t)el;
+                }
+            }
+            code <<= 1;
+        }
+
+        //проход 2: базы sec-блоков (размер блока = 2^maxe) + контроль пула
+        for (i = 0; i < (1 << UI_PNG_ROOT_BITS); i++)
+        {
+            secoff[i] = (uint16_t)sec_used;
+            sec_used += (maxe[i] ? (1u << maxe[i]) : 0u);
+        }
+        if (sec_used > UI_PNG_SEC_MAX) return -2;   //недостижимо для валидных деревьев
+
+        //проход 3: заполнение корневой и вторичных таблиц
+        code = 0;
+        idx  = 0;
         for (len = 1; len <= 15; len++)
         {
             for (i = 0; i < (int)h->count[len]; i++, code++)
             {
                 uint16_t sym = h->symbol[idx++];
 
-                if (len <= UI_PNG_FAST_BITS)
+                if (len <= UI_PNG_ROOT_BITS)
                 {
+                    //короткий код: все индексы с совпадающими младшими len битами
                     uint32_t rev  = ui_png_bitrev(code, len);
-                    uint16_t ent  = (uint16_t)((len << 12) | sym);
+                    uint16_t ent  = (uint16_t)((len << 9) | sym);
                     uint32_t j, step = 1u << len;
 
-                    for (j = rev; j < (1u << UI_PNG_FAST_BITS); j += step)
+                    for (j = rev; j < (1u << UI_PNG_ROOT_BITS); j += step)
                         h->fast[j] = ent;
+                }
+                else
+                {
+                    //длинный код: вторичный блок корневого индекса.
+                    //Индекс внутри блока: младшие el бит = остаток кода в порядке
+                    //потока (v), старшие (maxe-el) бит реплицируются — как и в
+                    //корневой таблице, но внутри блока
+                    uint32_t S    = ui_png_bitrev(code, len);
+                    uint32_t ridx = S & ((1u << UI_PNG_ROOT_BITS) - 1u);
+                    uint32_t el   = (uint32_t)(len - UI_PNG_ROOT_BITS);
+                    uint32_t base = secoff[ridx];
+                    uint32_t blk  = 1u << maxe[ridx];
+                    uint32_t v    = S >> UI_PNG_ROOT_BITS;
+                    uint16_t ent  = (uint16_t)((el << 9) | sym);
+                    uint32_t j, step = 1u << el;
+
+                    for (j = base + v; j < base + blk; j += step)
+                        h->sec[j] = ent;
+                    //указатель в корне (для одного ridx значение одинаково,
+                    //повторная запись — та же величина)
+                    h->fast[ridx] = (uint16_t)(0x2000u | (base << 3) | maxe[ridx]);
                 }
             }
             code <<= 1;
@@ -503,70 +586,64 @@ static int ui_png_huff_build(ui_png_huff_t *h, const uint8_t *lengths, int n)
     return 0;
 }
 
-//Возвращает символ или -1/-2 (ошибка потока)
-static int ui_png_huff_decode(ui_png_bitrd_t *br, const ui_png_huff_t *h)
+//Возвращает символ или -1 (данные кончились) / -2 (код вне дерева)
+//always_inline: вызов на каждый символ inflate; без инлайна gcc -O2
+//оставляет вызов функции + перезагрузку br из памяти на каждый символ,
+//что на i386 стоит дороже самого декодирования
+static inline __attribute__((always_inline)) int ui_png_huff_decode(ui_png_bitrd_t *br, const ui_png_huff_t *h)
 {
-    //Быстрый путь: подглядеть UI_PNG_FAST_BITS бит одним куском и взять
-    //готовую запись. Покрывает все коды длиной <= UI_PNG_FAST_BITS.
-    //Логика догрузки продублирована из ui_png_br_fill, чтобы компилятор
-    //не прятал её за вызовом функции в самом горячем месте inflate
-    if (br->bitcnt < UI_PNG_FAST_BITS)
+    //Догнать до 15 бит (максимальная длина кода). Логика догрузки
+    //продублирована из ui_png_br_fill (словами по 2-4 байта), чтобы
+    //компилятор не прятал её за вызовом функции в самом горячем месте inflate
+    while (br->bitcnt < 15)
     {
-        while (br->bitcnt < UI_PNG_FAST_BITS)
-        {
-            if (br->pos >= br->size) break;   //кончились — медленный путь
-            br->bitbuf |= (uint32_t)br->data[br->pos++] << br->bitcnt;
-            br->bitcnt += 8;
-        }
+        uint32_t avail = br->size - br->pos;
+        uint32_t k, w = 0;
+
+        if (avail == 0) break;                    //данные кончились
+        k = ((uint32_t)(32 - br->bitcnt)) >> 3;
+        if (k > 4) k = 4;
+        if (k > avail) k = avail;
+        __builtin_memcpy(&w, br->data + br->pos, k);
+        br->bitbuf |= w << br->bitcnt;
+        br->pos    += k;
+        br->bitcnt += (int)(k << 3);
     }
-    if (br->bitcnt >= UI_PNG_FAST_BITS)
+
     {
-        uint16_t e = h->fast[br->bitbuf & ((1u << UI_PNG_FAST_BITS) - 1u)];
+        uint32_t peek = br->bitbuf;
+        uint16_t e    = h->fast[peek & ((1u << UI_PNG_ROOT_BITS) - 1u)];
 
-        if (e)
+        if (e & 0x2000u)
         {
-            int len = (int)(e >> 12);
+            //длинный код (11..15 бит): корневая запись — указатель на
+            //вторичный блок; биты потока за корнем дают индекс внутри него.
+            //Ширина индекса блока — maxe (макс. удлинение), но потребляем
+            //ровно длину НАЙДЕННОГО кода (10 + его elen из записи): в блоке
+            //лежат коды разных длин 11..15, и расход лишних бит ломает поток
+            uint32_t el   = (uint32_t)(e & 7u);
+            uint16_t e2   = h->sec[((e >> 3) & 0x3FFu) +
+                                   ((peek >> UI_PNG_ROOT_BITS) & ((1u << el) - 1u))];
+            uint32_t len2, need2;
 
+            if (e2 == 0) return -2;                       //дыра неполного дерева
+            len2  = (uint32_t)e2 >> 9;
+            need2 = UI_PNG_ROOT_BITS + len2;
+            if (br->bitcnt < (int)need2) return -1;       //данные кончились посреди кода
+            br->bitbuf >>= need2;
+            br->bitcnt  -= (int)need2;
+            return (int)(e2 & 0x1FFu);
+        }
+        if (e == 0) return -2;                        //кода нет (неполное дерево)
+        {
+            //короткий код (1..10 бит): длина и символ в самой записи
+            uint32_t len = (uint32_t)e >> 9;
+
+            if (br->bitcnt < (int)len) return -1;     //данные кончились посреди кода
             br->bitbuf >>= len;
-            br->bitcnt  -= len;
-            return (int)(e & 0x0FFFu);
+            br->bitcnt  -= (int)len;
+            return (int)(e & 0x1FFu);
         }
-    }
-
-    //Медленный путь: Канонический спуск по подгляженным битам сразу всем куском
-    //(без вызова ui_png_bits на каждый бит).
-    //Сначала добираем до 15 бит — коды бывают длиной до 15, и проверки "len > bitcnt"
-    //нельзя доверять, пока буфер не выкачан до конца данных
-    //Усечение кода проверяется при поглощении
-    {
-        while (br->bitcnt < 15)
-        {
-            if (br->pos >= br->size) break;   //данные кончились — работаем с тем, что есть
-            br->bitbuf |= (uint32_t)br->data[br->pos++] << br->bitcnt;
-            br->bitcnt += 8;
-        }
-
-        uint32_t peek = br->bitbuf & 0x7FFFu;
-        int code = 0, first = 0, index = 0, len, cnt;
-
-        for (len = 1; len <= 15; len++)
-        {
-            code |= (int)((peek >> (len - 1)) & 1u);
-
-            cnt = (int)h->count[len];
-            if (code - first < cnt)
-            {
-                if (len > br->bitcnt) return -1;   //данные кончились посреди кода
-                br->bitbuf >>= len;
-                br->bitcnt  -= len;
-                return (int)h->symbol[index + (code - first)];
-            }
-            index += cnt;
-            first += cnt;
-            first <<= 1;
-            code  <<= 1;
-        }
-        return -2;   //код вне дерева
     }
 }
 
@@ -689,6 +766,16 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
                 const uint8_t  *sp = br.data + br.pos;
                 int             n = lenv;
 
+                while (n >= 8)
+                {
+                    uint64_t tmp;
+
+                    __builtin_memcpy(&tmp, sp, 8);
+                    __builtin_memcpy(dp, &tmp, 8);
+                    dp += 8;
+                    sp += 8;
+                    n -= 8;
+                }
                 while (n >= 4)
                 {
                     uint32_t tmp;
@@ -923,7 +1010,7 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
                         break;
                     }
 
-                    //Копия совпадения. Без перекрытия (d >= lenv) — 32-битными блоками
+                    //Копия совпадения. Без перекрытия (d >= lenv) — 64/32-битными блоками
                     {
                         uint8_t        *dp = out + outpos;
                         const uint8_t  *sp = out + (outpos - d);
@@ -931,6 +1018,16 @@ static int ui_png_inflate_stream(ui_png_bitrd_t *brp,
 
                         if ((uint32_t)d >= (uint32_t)lenv)
                         {
+                            while (n >= 8)
+                            {
+                                uint64_t tmp;
+
+                                __builtin_memcpy(&tmp, sp, 8);
+                                __builtin_memcpy(dp, &tmp, 8);
+                                dp += 8;
+                                sp += 8;
+                                n -= 8;
+                            }
                             while (n >= 4)
                             {
                                 uint32_t tmp;
@@ -1119,6 +1216,71 @@ static uint32_t ui_png_bit_sample(const uint8_t *row, uint32_t x, uint32_t depth
 }
 
 static uint8_t ui_png_pal_r[256], ui_png_pal_g[256], ui_png_pal_b[256], ui_png_pal_a[256];
+static uint32_t ui_png_pal_u32[256];   //палитра одним словом на запись (B,G,R,A)
+
+//Построчные развёртки для ходовых конфигураций depth==8 без tRNS:
+//одна 32-битная запись на пиксель вместо четырёх байтовых.
+//Порядок байт цели — B,G,R,A (как raw TGA32)
+
+static void ui_png_exp_rgb8_row(const uint8_t *row, uint8_t *drow,
+                                uint32_t pw, uint32_t x0, uint32_t dx)
+{
+    uint32_t x;
+
+    for (x = 0; x < pw; x++)
+    {
+        const uint8_t *q = row + x * 3;
+        uint32_t px = 0xFF000000u | ((uint32_t)q[0] << 16) |
+                     ((uint32_t)q[1] << 8) | (uint32_t)q[2];
+
+        __builtin_memcpy(drow + (x0 + x * dx) * 4, &px, 4);
+    }
+}
+
+static void ui_png_exp_rgba8_row(const uint8_t *row, uint8_t *drow,
+                                 uint32_t pw, uint32_t x0, uint32_t dx)
+{
+    uint32_t x;
+
+    for (x = 0; x < pw; x++)
+    {
+        const uint8_t *q = row + x * 4;
+        uint32_t v;
+
+        __builtin_memcpy(&v, q, 4);
+        v = __builtin_bswap32(v);          //A,B,G,R
+        v = (v >> 8) | (v << 24);          //B,G,R,A (поворот байтов)
+        __builtin_memcpy(drow + (x0 + x * dx) * 4, &v, 4);
+    }
+}
+
+static void ui_png_exp_gray8_row(const uint8_t *row, uint8_t *drow,
+                                 uint32_t pw, uint32_t x0, uint32_t dx)
+{
+    uint32_t x;
+
+    for (x = 0; x < pw; x++)
+    {
+        uint32_t px = 0xFF000000u | (uint32_t)row[x] * 0x010101u;
+
+        __builtin_memcpy(drow + (x0 + x * dx) * 4, &px, 4);
+    }
+}
+
+static void ui_png_exp_pal8_row(const uint8_t *row, uint8_t *drow,
+                                uint32_t pw, uint32_t x0, uint32_t dx)
+{
+    uint32_t x;
+
+    for (x = 0; x < pw; x++)
+    {
+        uint32_t s = row[x];
+        uint32_t px = (s < 256u) ? ui_png_pal_u32[s] : 0xFF000000u;
+
+        __builtin_memcpy(drow + (x0 + x * dx) * 4, &px, 4);
+    }
+}
+
 
 
 //Декодирует PNG из памяти в буфер B,G,R,A (4 байта на пиксель, строки сверху-вниз).
@@ -1531,6 +1693,10 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
             ui_png_pal_g[i] = plte[i * 3 + 1];
             ui_png_pal_b[i] = plte[i * 3 + 2];
             ui_png_pal_a[i] = (has_trns && i < (uint32_t)trns_count) ? trns_a[i] : 255;
+            ui_png_pal_u32[i] = ((uint32_t)ui_png_pal_b[i]) |
+                                ((uint32_t)ui_png_pal_g[i] << 8) |
+                                ((uint32_t)ui_png_pal_r[i] << 16) |
+                                ((uint32_t)ui_png_pal_a[i] << 24);
         }
     }
 
@@ -1622,6 +1788,28 @@ static uint8_t *ui_png_decode(const uint8_t *data, uint32_t size,
                 const uint8_t *row = base + y * (rowb[p] + 1) + 1;
                 uint8_t *drow = canvas + (y0 + y * dy) * w * 4;
                 uint32_t x;
+
+                //быстрый путь: depth 8 без tRNS — слово на пиксель
+                if (depth == 8 && !has_trns)
+                {
+                    switch (ctype)
+                    {
+                    case 2:
+                        ui_png_exp_rgb8_row(row, drow, pw[p], x0, dx);
+                        continue;
+                    case 6:
+                        ui_png_exp_rgba8_row(row, drow, pw[p], x0, dx);
+                        continue;
+                    case 0:
+                        ui_png_exp_gray8_row(row, drow, pw[p], x0, dx);
+                        continue;
+                    case 3:
+                        ui_png_exp_pal8_row(row, drow, pw[p], x0, dx);
+                        continue;
+                    default:
+                        break;   //gray+alpha и прочее — общий путь
+                    }
+                }
 
                 for (x = 0; x < pw[p]; x++)
                 {
@@ -1824,8 +2012,7 @@ uint8_t* load_png_to_buffer(const char *path, uint32_t target_w, uint32_t target
 
     uint32_t target_bytes_pp = target_bpp / 8;
 
-    //Таблицы соответствия пикселей (см. ui_src_map_build): вместо делений
-    //на каждый пиксель — две выборки из таблицы
+    //Таблицы соответствия пикселей (см. ui_src_map_build)
     {
         uint32_t *xtab = (uint32_t *)malloc((target_w ? target_w : 1u) * sizeof(uint32_t));
         uint32_t *ytab = (uint32_t *)malloc((target_h ? target_h : 1u) * sizeof(uint32_t));

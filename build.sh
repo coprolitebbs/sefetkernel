@@ -253,8 +253,9 @@ $CC $USER_CCFLAGS_ELF -c ksha256.c -o bin/u_ksha256_elf.o
 $CC $USER_CCFLAGS -c userspace/lib/uconfig.c -o bin/u_uconfig.o
 $CC $USER_CCFLAGS_ELF -c userspace/lib/uconfig.c -o bin/u_uconfig_elf.o
 #Библиотечка работы с изображениями
-$CC $USER_CCFLAGS -c userspace/lib/uimage.c -o bin/u_uimage.o
-$CC $USER_CCFLAGS_ELF -c userspace/lib/uimage.c -o bin/u_uimage_elf.o
+#uimage собирается с -O2 вместо общего -Os, для усккорения
+$CC $USER_CCFLAGS -O2 -c userspace/lib/uimage.c -o bin/u_uimage.o
+$CC $USER_CCFLAGS_ELF -O2 -c userspace/lib/uimage.c -o bin/u_uimage_elf.o
 #Библиотечка работы с устройствами
 $CC $USER_CCFLAGS -c userspace/lib/udevices.c -o bin/u_udevices.o
 $CC $USER_CCFLAGS_ELF -c userspace/lib/udevices.c -o bin/u_udevices_elf.o
