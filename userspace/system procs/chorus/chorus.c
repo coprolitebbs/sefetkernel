@@ -420,7 +420,7 @@ static int win_by_slot(uint32_t slot)
 {
     if (slot == 0 || slot >= WM_MAX_WINDOWS + 1) return -1;
     int idx = (int)slot - 1;
-    return wins[idx].used ? idx : -1;
+    return wins[idx].used ? -1 : idx;
 }
 
 static int win_btn_at(const chorus_win_t *w, int32_t mx, int32_t my)
