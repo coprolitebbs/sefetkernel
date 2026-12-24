@@ -38,8 +38,8 @@
 #define MAX_CURSOR_TICK_COUNT 40
 #define DEFAULT_CURSOR_CODEPOINT  0x2588   //U+2588 FULL BLOCK
 
-//Размер пер-tty очереди событий клавиатуры (упакованные события
-//scancode | type<<8, формат ринга драйвера клавиатуры)
+//Размер пер-tty очереди событий клавиатуры
+//(упакованные события scancode | type<<8, формат ринга драйвера клавиатуры)
 #define TTY_KBD_BUF_SIZE 128
 
 extern uint32_t text_cursor_x;
@@ -99,8 +99,6 @@ typedef struct tty
     uint32_t input_start_y;
 
     //Редактор строки Ring-3 (Сехмет и другие raw-шеллы).
-    //В отличие от input_start_x/y эти поля не трогаются выводом текста:
-    //Их задает сам редактор через SYS_TTY_LINE_EDIT, ядро только использует их для мигания курсора
     //(kconsole_update_cursor)
     volatile bool line_edit_active;             //Курсор строки управляется из Ring-3
     uint32_t line_anchor_x;                     //Привязка: колонка начала строки (в ячейках)
@@ -160,7 +158,7 @@ typedef struct tty
     //=== Оконный фундамент ===
 
     //Пер-tty очередь событий клавиатуры.
-    //Заполняется перекачкой из единого ринга драйвера клавиатуры (kconsole_kbd_pump) в tty,
+    //Заполняется перекачкой из единого кольца драйвера клавиатуры (kconsole_kbd_pump) в tty,
     //находящийся в фокусе ввода (kbd_focus_tty).
     //Читатели (cooked/raw SYS_READ, SYS_KBD_HIT) потребляют только свой tty
     uint32_t kbd_buf[TTY_KBD_BUF_SIZE];
@@ -216,7 +214,7 @@ void kconsole_set_delegated(bool on);
 bool kconsole_is_delegated(void);
 
 //Перекачка событий клавиатуры:
-//Ринг драйвера -> очередь tty фокуса.
+//Кольцо драйвера -> очередь tty фокуса.
 //Вызывается перед любым чтением ввода, перекачивать может любая задача,
 //события всегда попадают в tty фокуса, а не в tty читателя
 void kconsole_kbd_pump(void);
@@ -237,9 +235,14 @@ void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col);
 void tty_mark_dirty_all(tty_t *t);
 
 //=== Слоты окон (SYS_WM_IOCTL, реализация в wm_user.c) ===
-//Открыть слот как терминал окна:
+//Открыть слот как терминал окна на всю сетку (CONSOLE_COLS x CONSOLE_ROWS):
 //Сетка/состояние/ринг клавиатуры сбрасываются. Слот 0 не открывается - он системная консоль
 bool tty_wm_open_slot(uint32_t id);
+//Открыть слот с консолью заданного размера в знакоместах:
+//cols/rows 0 или больше сетки клампятся к CONSOLE_*. Геометрия видна приложению окна
+//через SYS_GET_CONSOLE_GEOMETRY, весь вывод/скролл ядра идут в этих границах.
+//Сетка матрицы выделяется целиком (CONSOLE_*), консоль - заданное окно внутри нее
+bool tty_wm_open_slot_sized(uint32_t id, uint32_t cols, uint32_t rows);
 //Закрыть слот:
 //Сетка освобождается, редакторы гаснут, фокус уходит в 0.
 //Вызову предшествует убийство процессов терминала (WM_ERR_BUSY защищает от чужих)

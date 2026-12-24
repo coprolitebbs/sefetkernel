@@ -27,6 +27,9 @@
 #define WM_OP_TTY_OPEN      3    //Открыть терминал окна:
                                  //uarg = wm_tty_arg_t. tty_id = WM_TTY_AUTO -
                                  //выбрать нижний свободный слот 1..N-1, иначе конкретный слот.
+                                 //cols/rows - размер консоли окна в знакоместах (0 = вся сетка
+                                 //CONSOLE_COLS x CONSOLE_ROWS): приложения окна видят эту геометрию
+                                 //через SYS_GET_CONSOLE_GEOMETRY, вывод/скролл ядра идут в этих границах.
                                  //Сетка выделяется лениво, состояние сбрасывается. -> eax = tty_id
 #define WM_OP_TTY_CLOSE     4    //Закрыть слот окна:
                                  //uarg = wm_tty_arg_t. Ядро отказывает (WM_ERR_BUSY), пока на
@@ -71,6 +74,10 @@ typedef struct
 typedef struct
 {
     uint32_t tty_id;
+    //WM_OP_TTY_OPEN: Размер консоли окна в знакоместах (0 = вся сетка).
+    //Остальные операции поля не читают
+    uint32_t cols;
+    uint32_t rows;
 } wm_tty_arg_t;
 
 typedef struct

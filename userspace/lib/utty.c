@@ -43,10 +43,16 @@ int utty_unregister(void)
 
 int utty_tty_open(uint32_t tty_id)
 {
+    return utty_tty_open_sized(tty_id, 0, 0);
+}
+
+int utty_tty_open_sized(uint32_t tty_id, uint32_t cols, uint32_t rows)
+{
     wm_tty_arg_t arg;
     arg.tty_id = tty_id;
-    int ret = utty_ioctl(WM_OP_TTY_OPEN, &arg, sizeof(arg));
-    return ret;
+    arg.cols   = cols;
+    arg.rows   = rows;
+    return utty_ioctl(WM_OP_TTY_OPEN, &arg, sizeof(arg));
 }
 
 int utty_tty_close(uint32_t tty_id)

@@ -50,7 +50,7 @@ typedef struct
 static wm_registry_t wm_reg;
 
 //Таблица глобальных хоткеев: packed-события (scancode | type<<8).
-//Совпавшее событие ядро кладет в ринг tty WM, остальные - в tty фокуса
+//Совпавшее событие ядро кладет в кольцо tty WM, остальные - в tty фокуса
 static uint32_t wm_hotkeys[WM_HOTKEY_MAX];
 static uint32_t wm_hotkey_count = 0;
 
@@ -293,7 +293,7 @@ void systemcall_wm_ioctl(struct regs *r)
             r->eax = (uint32_t)WM_ERR_STATE;
             return;
         }
-        if (!tty_wm_open_slot(slot))
+        if (!tty_wm_open_slot_sized(slot, a->cols, a->rows))
         {
             r->eax = (uint32_t)WM_ERR_NOMEM;
             return;

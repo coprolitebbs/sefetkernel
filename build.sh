@@ -304,8 +304,10 @@ $CC $USER_CCFLAGS_ELF -c userspace/examples/sine/sine.c -o bin/u_sine_elf.o
 #Командный процессор sekhmet
 #$CC $USER_CCFLAGS -c "userspace/system procs/sekhmet/sekhmet.c" -o bin/u_sekhmet.o
 $CC $USER_CCFLAGS_ELF -c "userspace/system procs/sekhmet/sekhmet.c" -o bin/u_sekhmet.o
-#horus
-$CC $USER_CCFLAGS -c "userspace/system procs/chorus/chorus.c" -o bin/u_chorus.o
+#horus -> chorus - оконный менеджер: плавающие окна на ugui
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/chorus/chorus.c" -o bin/u_chorus.o
+#skelapp - скелет chorus-приложения: окно + виджеты + коллбеки
+$CC $USER_CCFLAGS_ELF -c "userspace/system procs/skelapp/skelapp.c" -o bin/u_skelapp.o
 #halt
 $CC $USER_CCFLAGS -c "userspace/system procs/halt/halt.c" -o bin/u_halt.o
 #cat
@@ -378,7 +380,10 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_mouse_elf.o bin/u
 #$LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 \
 #-e _start bin/u_std.o bin/u_memory.o bin/u_lib.o bin/u_uconfig.o bin/u_sekhmet.o \
 #bin/u_uimage.o -o bin/sekhmet.bin
-$LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_chorus.o -o bin/chorus.bin
+#chorus - оконный менеджер: ustd + память + строки + конфиг + изображения + мышь + ugui + шрифт + utty/uproc
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_mouse_elf.o bin/u_ugui_elf.o bin/u_font_data_elf.o bin/u_utty_elf.o bin/u_uproc_elf.o bin/u_chorus.o -o bin/chorus.elf
+#skelapp - скелет chorus-приложения: ustd + память + строки + конфиг + изображения + мышь + ugui + шрифт
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_mouse_elf.o bin/u_ugui_elf.o bin/u_font_data_elf.o bin/u_skelapp.o -o bin/skelapp.elf
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_halt.o -o bin/halt.bin
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_cat.o bin/u_lib.o -o bin/cat.bin
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_ls.o bin/u_lib.o -o bin/ls.bin
@@ -478,7 +483,6 @@ create_fat_image() {
         #mcopy -i "$IMG" bin/sbconfig.bin ::/BIN/SBCONFIG.BIN
     #fi
     #mcopy -i "$IMG" bin/hello.bin ::/BIN/
-    mcopy -i "$IMG" bin/chorus.bin ::/BIN/
     mcopy -i "$IMG" bin/cat.bin ::/BIN/
     mcopy -i "$IMG" bin/ls.bin ::/BIN/
     mcopy -i "$IMG" bin/free.bin ::/BIN/
@@ -833,7 +837,8 @@ e2cp bin/sine.elf tmp_ext2.img:/usbin/sine.elf
 e2cp bin/sekhmet.elf tmp_ext2.img:/bin/sekhmet.elf
 e2cp bin/halt.bin tmp_ext2.img:/bin/halt.bin
 e2cp bin/hello.bin tmp_ext2.img:/bin/hello.bin
-e2cp bin/chorus.bin tmp_ext2.img:/bin/chorus.bin
+e2cp bin/chorus.elf tmp_ext2.img:/bin/chorus.elf
+e2cp bin/skelapp.elf tmp_ext2.img:/bin/skelapp.elf
 e2cp bin/cat.bin tmp_ext2.img:/bin/cat.bin
 e2cp bin/ls.bin tmp_ext2.img:/bin/ls.bin
 e2cp bin/free.bin tmp_ext2.img:/bin/free.bin

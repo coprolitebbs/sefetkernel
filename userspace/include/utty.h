@@ -38,6 +38,12 @@ int utty_unregister(void);
 //>= 0 = номер слота, < 0 = WM_ERR_*
 int utty_tty_open(uint32_t tty_id);
 
+//Открыть терминал окна с консолью заданного размера в знакоместах
+//(cols/rows 0 = вся сетка CONSOLE_COLS x CONSOLE_ROWS):
+//приложения окна видят эту геометрию через SYS_GET_CONSOLE_GEOMETRY.
+//>= 0 = номер слота, < 0 = WM_ERR_*
+int utty_tty_open_sized(uint32_t tty_id, uint32_t cols, uint32_t rows);
+
 //Закрыть слот окна. Откажет (WM_ERR_BUSY), пока на терминале живы процессы
 int utty_tty_close(uint32_t tty_id);
 

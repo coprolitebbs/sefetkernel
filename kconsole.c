@@ -175,8 +175,8 @@ void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col)
     t->dirty_generation++;
 }
 
-//Вся сетка изменена (clear/scroll/открытие слота): Одной итерацией,
-//чтобы всплеск изменений не накручивал счетчик лишний раз
+//Вся сетка изменена (clear/scroll/открытие слота):
+//Одной итерацией, чтобы всплеск изменений не накручивал счетчик лишний раз
 void tty_mark_dirty_all(tty_t *t)
 {
     if (!t) return;
@@ -195,15 +195,31 @@ void tty_mark_dirty_all(tty_t *t)
 //вся сетка помечается изменённой - WM заберет содержимое и нарисует окно
 bool tty_wm_open_slot(uint32_t id)
 {
+    return tty_wm_open_slot_sized(id, CONSOLE_COLS, CONSOLE_ROWS);
+}
+
+//Открыть слот с консолью заданного размера (WM_OP_TTY_OPEN, cols/rows из wm_tty_arg_t):
+//Приложения окна видят геометрию cols x rows через SYS_GET_CONSOLE_GEOMETRY,
+//вывод/скролл/редакторы ядра ограничены ею, матрица выделяется целиком (CONSOLE_*),
+//чтобы resize окна в будущем не требовал перераспределения сетки
+bool tty_wm_open_slot_sized(uint32_t id, uint32_t cols, uint32_t rows)
+{
     if (id == 0 || id >= TTY_TERMINALS_COUNT) return false;
     tty_t *t = &tty_terminals[id];
     if (t->wm_open) return false;
     if (!tty_ensure_matrix(t)) return false;   //Не хватило kernel heap
 
-    //Чистая сетка: Пробелы в стартовой палитре терминала, прозрачный фон
-    for (uint32_t r = 0; r < CONSOLE_ROWS; r++)
+    //Геометрия консоли окна (0/перебор -> вся сетка)
+    if (cols == 0 || cols > CONSOLE_COLS) cols = CONSOLE_COLS;
+    if (rows == 0 || rows > CONSOLE_ROWS) rows = CONSOLE_ROWS;
+    t->console_cols = cols;
+    t->console_rows = rows;
+
+    //Чистая сетка, пробелы в стартовой палитре терминала, прозрачный фон.
+    //Чистится используемая область консоли (хвост матрицы уже чист после ensure_matrix)
+    for (uint32_t r = 0; r < t->console_rows; r++)
     {
-        for (uint32_t c = 0; c < CONSOLE_COLS; c++)
+        for (uint32_t c = 0; c < t->console_cols; c++)
         {
             t->matrix[r][c].codepoint = ' ';
             t->matrix[r][c].color = t->fgcolor;
@@ -316,7 +332,7 @@ void kconsole_blit_cells_to_fb(tty_t *t, uint32_t row, uint32_t col,
 
 //=== Клавиатура: Перекачка в tty фокуса и пер-tty очереди ===
 
-//Перекачка событий из единого ринга драйвера клавиатуры в очередь tty,
+//Перекачка событий из единого кольца драйвера клавиатуры в очередь tty,
 //находящегося в фокусе ввода.
 //Вызывается перед любым чтением ввода
 //Пока фокус один (0), поведение эквивалентно прежнему единому рингу.
@@ -333,7 +349,7 @@ void kconsole_kbd_pump(void)
     while (guard-- > 0 && kbd_driver_api->has_chars())
     {
         uint32_t packed = kbd_driver_api->get_char_blocked();
-        //Глобальные хоткеи оконного менеджера: событие уходит в ринг tty самого WM,
+        //Глобальные хоткеи оконного менеджера: Cобытие уходит в кольцо tty самого WM,
         //а не в tty фокуса (смысл комбинаций ядро не знает, только сравнивает)
         if (wm_user_hotkey_route(packed)) continue;
         uint32_t efl;
@@ -577,7 +593,7 @@ static void parse_and_execute_ansi(tty_t *t, char cmd)
             if (row < t->console_rows)
             {
                 t->matrix[row][c].codepoint = ' ';
-                t->matrix[row][c].bg        = cell_bg;      // ←
+                t->matrix[row][c].bg        = cell_bg;
                 tty_mark_dirty(t, row, c);
             }
             if (console_delegated) continue;   //рисование - на оконном менеджере
@@ -795,15 +811,13 @@ void kconsole_update_cursor(void)
     extern volatile uint32_t tick_count;
     if (!current_tty) return;
     //Делегированный режим:
-    //Мигание курсора выполняет оконный менеджер
-    //(позиция/фаза терминалов доступны через SYS_WM_IOCTL)
+    //Мигание курсора выполняет оконный менеджер (позиция/фаза терминалов доступны через SYS_WM_IOCTL)
     if (console_delegated) return;
 
     if (current_tty->kernel_line_active)
     {
         //Курсор канонического редактора ядра (cooked STDIN)
-        //Позиция уже лежит в kernel_cursor_row/col (пересчитана редактором от конца строки,
-        //переживает переносы и скролл)
+        //Позиция уже лежит в kernel_cursor_row/col
         if (tick_count - current_tty->last_blink_tick >= current_tty->cursor_tick_count)
         {
             current_tty->last_blink_tick = tick_count;
@@ -1472,7 +1486,7 @@ void kconsole_init(void)
 
 //Состояние сессии терминала (Unix DAC):
 //true, если на терминале id выполнен вход.
-//SYS_LOGIN заполняет session_uid/gid/su; kernel_init_thread опрашивает это,
+//SYS_LOGIN заполняет session_uid/gid/su, kernel_init_thread опрашивает это,
 //чтобы продолжить загрузку userspace (shell/autostart) уже под юзером
 bool kconsole_tty_logged_in(uint32_t id, uint32_t *out_uid, uint32_t *out_gid, uint32_t *out_su)
 {
@@ -1601,7 +1615,7 @@ void kconsole_mode_changed(void)
 
     for (int t = 0; t < TTY_TERMINALS_COUNT; t++)
     {
-        //размер ячейки берется из шрифта активной локали, проставленный при инициализации/переконфигурации
+        //Размер ячейки берется из шрифта активной локали, проставленный при инициализации/переконфигурации
         uint32_t cw = (tty_terminals[t].cell_w != 0) ? tty_terminals[t].cell_w : 8;
         uint32_t ch = (tty_terminals[t].cell_h != 0) ? tty_terminals[t].cell_h : LINE_HEIGHT;
         uint32_t cols = w / cw;
