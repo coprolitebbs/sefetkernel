@@ -81,6 +81,15 @@
                                  //Только WM; при переполнении кольца лишние отбрасываются
 #define WM_OP_WIN_GET_EVENTS 18  //Чтение событий окна из кольца: uarg = wm_win_ev_arg_t.
                                  //Только владелец. -> eax = сколько событий прочитано
+#define WM_OP_WIN_RESIZE     19  //Изменить размер контента GUI-слота: uarg = wm_win_resize_arg_t.
+                                 //Только WM (live-ресайз курсором). Ядро перевыделяет буфер,
+                                 //копирует пересечение (верх-лево), поколение++, bbox = весь контент;
+                                 //клиент узнает новый размер через WIN_QUERY
+#define WM_OP_TTY_RESIZE     20  //Изменить размер консоли терминала окна: uarg = wm_tty_arg_t
+                                 //(tty_id, cols, rows). Только WM. Матрица всегда
+                                 //CONSOLE_COLS x CONSOLE_ROWS - меняется только видимый размер:
+                                 //курсор/cooked-состояние клампятся, вся сетка помечается грязной.
+                                 //Приложения видят новую геометрию через SYS_GET_CONSOLE_GEOMETRY
 
 //коды возврата SYS_WM_IOCTL / SYS_PROC
 #define WM_OK            0
@@ -198,6 +207,12 @@ typedef struct
     uint32_t pitch;                        //pitch буфера Ring 3 в байтах (строки региона)
     void *pix;                             //PUT: источник, GET: приемник
 } wm_win_pix_arg_t;
+
+typedef struct
+{
+    uint32_t win_id;
+    uint32_t w, h;                         //новый размер контента в пикселях
+} wm_win_resize_arg_t;
 
 typedef struct
 {

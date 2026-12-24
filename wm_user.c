@@ -155,7 +155,7 @@ static uint32_t wm_gui_ev_push(wm_gui_win_t *g, const uint32_t *events, uint32_t
     for (uint32_t i = 0; i < count; i++)
     {
         uint32_t next = (g->ev_head + 1) % WM_GUI_EV_RING;
-        if (next == g->ev_tail) break;   //кольцо полно - лишнее отбрасывается
+        if (next == g->ev_tail) break;   //Кольцо полное - лишнее отбрасывается
         g->ev[g->ev_head] = events[i];
         g->ev_head = next;
         pushed++;
@@ -431,7 +431,7 @@ void systemcall_wm_ioctl(struct regs *r)
             }
             wm_win_open_arg_t *a = (wm_win_open_arg_t *)uarg;
 
-            //Композировать некому: прямые fb-сисколлы и так свободны
+            //Композировать некому: Прямые fb-сисколлы и так свободны
             if (!wm_reg.registered)
             {
                 r->eax = (uint32_t)WM_ERR_STATE;
@@ -459,7 +459,7 @@ void systemcall_wm_ioctl(struct regs *r)
             }
             if (slot < 0)
             {
-                r->eax = (uint32_t)WM_ERR_STATE;   //свободных слотов нет
+                r->eax = (uint32_t)WM_ERR_STATE;   //Свободных слотов нет
                 return;
             }
             uint8_t *buf = (uint8_t *)kmalloc(a->w * a->h * cpp);
@@ -484,7 +484,7 @@ void systemcall_wm_ioctl(struct regs *r)
             g->bbox_x1 = a->w - 1;
             g->bbox_y1 = a->h - 1;
             g->dirty_any = true;
-            //Заголовок титлбара: от клиента, иначе имя процесса
+            //Заголовок титлбара от клиента, иначе имя процесса
             if (a->title && wm_copy_user_str(a->title, g->title, sizeof(g->title)) != WM_OK)
             {
                 g->title[0] = '\0';
@@ -521,7 +521,7 @@ void systemcall_wm_ioctl(struct regs *r)
             wm_gui_win_t *g = wm_gui_by_id(a->win_id);
             if (!g)
             {
-                //Мягкий ответ: слота нет (не открыт или уже закрыт)
+                //Мягкий ответ - слота нет (не открыт или уже закрыт)
                 a->state = 0;
                 r->eax = WM_OK;
                 return;
@@ -578,8 +578,8 @@ void systemcall_wm_ioctl(struct regs *r)
                 r->eax = (uint32_t)WM_ERR_BADARG;
                 return;
             }
-            //Построчная копия из Ring 3: каждая строка региона обязана быть
-            //замаплена у клиента (page fault в ядре недопустим)
+            //Построчная копия из Ring 3:
+            //Каждая строка региона обязана быть замаплена у клиента (page fault в ядре недопустим)
             uint32_t rowbytes = a->w * g->cpp;
             uint32_t sx = a->x * g->cpp;
             for (uint32_t rr = 0; rr < a->h; rr++)
@@ -1016,8 +1016,8 @@ void systemcall_wm_ioctl(struct regs *r)
             r->eax = (uint32_t)WM_ERR_BADARG;
             return;
         }
-        //Построчная копия в буфер WM: Каждая строка приемника обязана быть
-        //замаплена у WM (page fault в ядре недопустим)
+        //Построчная копия в буфер WM:
+        //Каждая строка приемника обязана быть замаплена у WM (page fault в ядре недопустим)
         uint32_t rowbytes = a->w * g->cpp;
         uint32_t sx = a->x * g->cpp;
         for (uint32_t rr = 0; rr < a->h; rr++)
@@ -1062,6 +1062,123 @@ void systemcall_wm_ioctl(struct regs *r)
             return;
         }
         r->eax = wm_gui_ev_push(g, a->events, a->count);
+        return;
+    }
+
+    case WM_OP_WIN_RESIZE:
+    {
+        if (!uarg || size < sizeof(wm_win_resize_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_resize_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_win_resize_arg_t *a = (wm_win_resize_arg_t *)uarg;
+        wm_gui_win_t *g = wm_gui_by_id(a->win_id);
+        if (!g)
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;
+            return;
+        }
+        //Формат экрана не должен был смениться с момента открытия слота
+        gr_mode_info_t m;
+        uint32_t cpp = wm_gui_fb_mode(&m);
+        if (cpp == 0 || cpp != g->cpp)
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;
+            return;
+        }
+        //Те же лимиты, что при WIN_OPEN
+        if (a->w == 0 || a->h == 0 ||
+                (uint64_t)a->w * (uint64_t)a->h > WM_GUI_MAX_PIX ||
+                a->w > m.xres || a->h > m.yres)
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        if (a->w == g->w && a->h == g->h)
+        {
+            r->eax = WM_OK;   //размер не меняется
+            return;
+        }
+        uint8_t *nb = (uint8_t *)kmalloc(a->w * a->h * cpp);
+        if (!nb)
+        {
+            r->eax = (uint32_t)WM_ERR_NOMEM;
+            return;
+        }
+        //Пересечение старого и нового контента (верх-лево) сохраняется
+        uint32_t cw = (a->w < g->w) ? a->w : g->w;
+        uint32_t ch = (a->h < g->h) ? a->h : g->h;
+        for (uint32_t rr = 0; rr < ch; rr++)
+        {
+            memcpy(nb + (size_t)rr * a->w * cpp,
+                   g->pix + (size_t)rr * g->w * cpp,
+                   (size_t)cw * cpp);
+        }
+        kfree(g->pix);
+        g->pix = nb;
+        g->w   = a->w;
+        g->h   = a->h;
+        g->dirty_generation++;
+        g->dirty_any = true;
+        g->bbox_x0 = 0;
+        g->bbox_y0 = 0;
+        g->bbox_x1 = a->w - 1;
+        g->bbox_y1 = a->h - 1;
+        r->eax = WM_OK;
+        return;
+    }
+
+    case WM_OP_TTY_RESIZE:
+    {
+        if (!uarg || size < sizeof(wm_tty_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_tty_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_tty_arg_t *a = (wm_tty_arg_t *)uarg;
+        uint32_t slot = a->tty_id;
+        if (slot >= TTY_TERMINALS_COUNT)
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;
+            return;
+        }
+        tty_t *t = &tty_terminals[slot];
+        if (!t->matrix || (slot != 0 && !t->wm_open))
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;
+            return;
+        }
+        //Матрица всегда CONSOLE_COLS x CONSOLE_ROWS - меняется только видимый
+        //размер консоли (память не перевыделяется)
+        uint32_t cols = a->cols ? a->cols : CONSOLE_COLS;
+        uint32_t rows = a->rows ? a->rows : CONSOLE_ROWS;
+        if (cols > CONSOLE_COLS) cols = CONSOLE_COLS;
+        if (rows > CONSOLE_ROWS) rows = CONSOLE_ROWS;
+        if (cols == 0 || rows == 0)
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        if (t->console_cols == cols && t->console_rows == rows)
+        {
+            r->eax = WM_OK;   //размер не меняется
+            return;
+        }
+        t->console_cols = cols;
+        t->console_rows = rows;
+        //Курсор и cooked-состояние клампятся в новые границы
+        if (t->cursor_x >= cols * t->cell_w)   t->cursor_x = (cols - 1) * t->cell_w;
+        if (t->cursor_y >= rows * t->cell_h)   t->cursor_y = (rows - 1) * t->cell_h;
+        t->pending_wrap = false;
+        if (t->kernel_end_row >= (int32_t)rows)      t->kernel_end_row = (int32_t)rows - 1;
+        if (t->kernel_end_col >= (int32_t)cols)      t->kernel_end_col = (int32_t)cols - 1;
+        if (t->kernel_cursor_row >= (int32_t)rows)   t->kernel_cursor_row = (int32_t)rows - 1;
+        if (t->kernel_cursor_col >= (int32_t)cols)   t->kernel_cursor_col = (int32_t)cols - 1;
+        tty_mark_dirty_all(t);
+        r->eax = WM_OK;
         return;
     }
 

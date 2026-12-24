@@ -110,6 +110,15 @@ int utty_win_push_events(uint32_t win_id, const uint32_t *events, uint32_t count
 //Прочитать события окна. >= 0 = сколько прочитано
 int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max);
 
+//Изменить размер контента GUI-слота (использует WM; клиент узнает размер
+//через utty_win_query). 0 = успех
+int utty_win_resize(uint32_t win_id, uint32_t w, uint32_t h);
+
+//Изменить размер консоли терминала окна в знакоместах (использует WM;
+//матрица всегда CONSOLE_COLS x CONSOLE_ROWS - меняется видимый размер).
+//0 = успех
+int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows);
+
 //Упаковка/распаковка событий окна (см. wm_ioctl_op.h)
 static inline uint32_t utty_win_ev_mouse(int32_t x, int32_t y, uint32_t buttons)
 {

@@ -218,3 +218,21 @@ int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max)
     arg.events = events;
     return utty_ioctl(WM_OP_WIN_GET_EVENTS, &arg, sizeof(arg));
 }
+
+int utty_win_resize(uint32_t win_id, uint32_t w, uint32_t h)
+{
+    wm_win_resize_arg_t arg;
+    arg.win_id = win_id;
+    arg.w = w;
+    arg.h = h;
+    return utty_ioctl(WM_OP_WIN_RESIZE, &arg, sizeof(arg));
+}
+
+int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows)
+{
+    wm_tty_arg_t arg;
+    arg.tty_id = tty_id;
+    arg.cols   = cols;
+    arg.rows   = rows;
+    return utty_ioctl(WM_OP_TTY_RESIZE, &arg, sizeof(arg));
+}

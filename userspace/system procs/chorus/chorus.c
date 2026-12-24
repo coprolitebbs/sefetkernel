@@ -34,8 +34,8 @@
 
 //GUI-окна (канал клиент -> WM, WM_OP_WIN_*):
 //- клиент (skelapp и т.п.) рисует лицо окна в собственный канвас и выкладывает его
-//  в ядерный буфер GUI-слота (WIN_PUT); chorus находит слоты (WIN_QUERY), забирает
-//  пиксели (WIN_GET) и композирует вокруг них стандартный декор (титлбар/кнопки);
+//  в ядерный буфер GUI-слота (WIN_PUT), chorus находит слоты (WIN_QUERY),
+//  забирает пиксели (WIN_GET) и композирует вокруг них стандартный декор (титлбар/кнопки).
 //- события мыши (координаты контента) и фокуса chorus кладет в кольцо слота
 //  (WIN_PUSH_EVENTS), клавиатура идет в tty клиента (фокус -> owner_tty);
 //- смерть клиента закрывает слот в ядре - chorus закрывает окно
@@ -85,6 +85,12 @@
 #define CH_BODY_BOTTOM     4
 #define CH_BODY_LEFT       4
 #define CH_BODY_RIGHT      4
+//Минимальный размер контента GUI-окна (виджеты skelapp рассчитаны на него)
+#define CH_GUI_MIN_W       96
+#define CH_GUI_MIN_H       64
+//Пределы видимой сетки консоли (как CONSOLE_COLS/ROWS в kconsole.h)
+#define CH_CONSOLE_COLS    128
+#define CH_CONSOLE_ROWS    96
 
 //Ярлыки на рабочем столе
 #define SC_STEP_Y          80
@@ -193,6 +199,13 @@ static int               press_btn = -1;
 //продолжается, пока курсор вне окна; сбрасывается при отпускании)
 static int               gui_grab = -1;
 
+//Ресайз окна за грип (правый нижний угол):
+static int               rsz_win = -1;
+static int32_t           rsz_dx, rsz_dy;       //смещение курсора от правого/нижнего края
+
+//Текущая форма курсора (стрелка/перемещение/ресайз)
+static uint32_t          cur_cursor = UGUI_CURSOR_ARROW;
+
 //Двойной клик по ярлыкам
 static int               last_press_sc = -1;
 static uint32_t          last_press_ticks = 0;
@@ -292,8 +305,8 @@ static void ch_ld_stop(void)
 {
 }
 
-//Коллбеки прогресса uimage: Экран консольный только до регистрации,
-//обои грузим молча, прогресс не рисуем
+//Коллбеки прогресса uimage:
+//Экран консольный только до регистрации, обои грузим молча, прогресс не рисуем
 static img_loading_struct_t ch_loading =
 {
     ch_ld_start,
@@ -403,7 +416,7 @@ static void draw_shortcuts(void)
         }
         else
         {
-            //Заглушка: серая плашка с рамкой
+            //Заглушка: Серая плашка с рамкой
             ugui_fill_rect(&cnv, sc->x, sc->y, sc->iw, sc->ih, 0x00303840);
             ugui_fill_rect(&cnv, sc->x, sc->y, sc->iw, 1, 0x00586068);
             ugui_fill_rect(&cnv, sc->x, sc->y + sc->ih - 1, sc->iw, 1, 0x00182028);
@@ -452,6 +465,13 @@ static int win_btn_at(const chorus_win_t *w, int32_t mx, int32_t my)
     if (pt_in(&w->btn_close, mx, my)) return 0;
     if (pt_in(&w->btn_max, mx, my)) return 1;
     return -1;
+}
+
+//Зона ресайза: правый нижний угол окна (грип 11x11 внутри рамки)
+static bool win_rsz_at(const chorus_win_t *w, int32_t mx, int32_t my)
+{
+    return (mx >= w->x + w->w - 13 && mx < w->x + w->w - 1 &&
+            my >= w->y + w->h - 13 && my < w->y + w->h - 1);
 }
 
 //--- GUI-окна (канал клиент -> WM) ---
@@ -771,6 +791,7 @@ static void close_window(int idx)
         cur_shown = 0;
     }
     if (drag_win == idx) drag_win = -1;
+    if (rsz_win == idx) rsz_win = -1;
     if (gui_grab == idx) gui_grab = -1;
     if (press_win == idx)
     {
@@ -848,7 +869,6 @@ static void toggle_max(int idx)
 
 //Скан GUI-слотов клиентов (канал клиент -> WM):
 //новые слоты открываются окнами, исчезнувшие (клиент умер) закрываются.
-//Заодно забираем свежее поколение контента для gui_window_fetch
 static void gui_scan(void)
 {
     for (uint32_t id = 1; id <= WM_GUI_MAX; id++)
@@ -864,7 +884,35 @@ static void gui_scan(void)
         }
         if (idx >= 0)
         {
-            wins[idx].gui_gen_src = wi.dirty_generation;
+            chorus_win_t *gw = &wins[idx];
+
+            //Размер/формат контента изменился (WIN_RESIZE): Перезалить буфер
+            if (gw->gui_w != wi.w || gw->gui_h != wi.h ||
+                    (wi.cpp && gw->gui_cpp != wi.cpp))
+            {
+                gw->gui_w = wi.w;
+                gw->gui_h = wi.h;
+                if (wi.cpp) gw->gui_cpp = wi.cpp;
+                if (gw->gui_buf)
+                {
+                    free(gw->gui_buf);
+                    gw->gui_buf = NULL;
+                }
+                if (gw->gui_w && gw->gui_h)
+                {
+                    gw->gui_buf = (uint8_t *)malloc(gw->gui_w * gw->gui_h * gw->gui_cpp);
+                }
+                gw->gui_have = 0;
+                gw->gui_gen_copied = 0;
+                dmg_rect(gw->x, gw->y, gw->w, gw->h);
+            }
+
+            //Новый контент (поколение выросло при WIN_PUT/WIN_RESIZE клиента)
+            if (gw->gui_gen_src != wi.dirty_generation)
+            {
+                gw->gui_gen_src = wi.dirty_generation;
+                dmg_rect(gw->x, gw->y, gw->w, gw->h);
+            }
             continue;
         }
         open_gui_window(&wi);
@@ -880,6 +928,32 @@ static void draw_winbtn(chorus_win_t *w, int which, int state)
     int ax = (which == 0) ? 0 : 28;   //close/max в атласе
     if (r->w <= 0) return;
     ugui_tile(&cnv, &atlas, ax, 38 + 14 * state, CH_WBTN_SIZE, CH_WBTN_SIZE, r->x, r->y);
+}
+
+//Грип ресайза: Диагональные штрихи в правом нижнем углу тела окна
+//(перпендикулярны диагонали угла, как в классических WM).
+//Для терминалов перекрывает угол последней ячейки - рамка WM важнее
+static void draw_grip(const chorus_win_t *w, int hover)
+{
+    if (w->maximized) return;   //развернутому окну грип не нужен
+    int32_t x0 = w->x + w->w - 12;   //зона грипа 10x10 внутри рамки
+    int32_t y0 = w->y + w->h - 12;
+    uint32_t c_dark  = hover ? 0x00245878 : 0x002A2E34;   //тень штриха
+    uint32_t c_light = hover ? 0x006898B8 : 0x00ECECEC;   //светлая грань
+    for (int32_t yy = 0; yy < 10; yy++)
+    {
+        for (int32_t xx = 0; xx < 10; xx++)
+        {
+            //штрихи "/": d = (x-x0) + (y0+9-y) постоянно вдоль штриха
+            int32_t d = xx + (9 - yy);
+            if (d < 3 || d > 11 || (d % 3) != 0) continue;
+            ugui_fill_rect(&cnv, x0 + xx, y0 + yy, 1, 1, c_dark);
+            if (yy > 0)
+            {
+                ugui_fill_rect(&cnv, x0 + xx, y0 + yy - 1, 1, 1, c_light);
+            }
+        }
+    }
 }
 
 static void draw_window(chorus_win_t *w, int is_top)
@@ -901,13 +975,15 @@ static void draw_window(chorus_win_t *w, int is_top)
         }
     }
 
-    //GUI-окно: декор рисует chorus, лицо - клиент (канал клиент -> WM).
+    //GUI-окно: Декор рисует chorus, лицо - клиент (канал клиент -> WM).
     //Контент забирается из слота при росте поколения, в канвас - при каждой
     //перерисовке окна (полоса перерисовки перезаливает обои под всем окном)
     if (w->gui)
     {
         gui_window_fetch(w);
         gui_window_blit(w);
+        draw_grip(w, (rsz_win == (int)(w - wins)) ||
+                      (is_top && win_rsz_at(w, mouse_x, mouse_y)));
         return;
     }
 
@@ -991,6 +1067,9 @@ static void draw_window(chorus_win_t *w, int is_top)
         cur_rw = (int32_t)w->cell_w;
         cur_rh = (int32_t)w->cell_h;
     }
+
+    draw_grip(w, (rsz_win == (int)(w - wins)) ||
+                  (is_top && win_rsz_at(w, mouse_x, mouse_y)));
 }
 
 //--- Композитинг ---
@@ -1007,7 +1086,7 @@ static void composite_band(int32_t y0, int32_t y1)
     if (have_mouse)
     {
         int32_t rx, ry, rw, rh;
-        ugui_cursor_screen_rect(mouse_x, mouse_y, UGUI_CURSOR_ARROW,
+        ugui_cursor_screen_rect(mouse_x, mouse_y, cur_cursor,
                                 &rx, &ry, &rw, &rh, &cnv);
         if (ry < y0) y0 = ry;
         if (ry + rh - 1 > y1) y1 = ry + rh - 1;
@@ -1030,7 +1109,7 @@ static void composite_band(int32_t y0, int32_t y1)
 
     if (have_mouse)
     {
-        ugui_cursor_paint(&cnv, &cursors, UGUI_CURSOR_ARROW, mouse_x, mouse_y);
+        ugui_cursor_paint(&cnv, &cursors, cur_cursor, mouse_x, mouse_y);
     }
 
     ugui_blit_region(&cnv, 0, y0, (int32_t)scr_w, y1 - y0 + 1);
@@ -1049,7 +1128,16 @@ static void handle_press(int16_t mx, int16_t my)
         {
             if (zi != z_count - 1) raise_window(idx);
 
-            //Нажатие в GUI-окне: захват доставки событий мыши
+            //Грип ресайза (правый нижний угол): захват перетаскивания размера
+            if (!w->maximized && win_rsz_at(w, mx, my))
+            {
+                rsz_win = idx;
+                rsz_dx = (int32_t)mx - (w->x + w->w);   //смещение курсора от края
+                rsz_dy = (int32_t)my - (w->y + w->h);
+                return;
+            }
+
+            //Нажатие в GUI-окне: Захват доставки событий мыши
             //(клиент получает координаты контента, пока кнопка удерживается)
             if (w->gui) gui_grab = idx;
 
@@ -1117,7 +1205,7 @@ static void handle_press(int16_t mx, int16_t my)
     }
 }
 
-//Удержание кнопки: визуальное нажатие кнопки титлбара только внутри нее
+//Удержание кнопки: Визуальное нажатие кнопки титлбара только внутри нее
 static void handle_hold(int16_t mx, int16_t my)
 {
     if (press_win < 0) return;
@@ -1169,7 +1257,7 @@ static void handle_release(int16_t mx, int16_t my)
 //Hover кнопок верхнего окна (без удержания)
 static void update_btn_hover(void)
 {
-    if (drag_win >= 0 || z_count == 0) return;
+    if (drag_win >= 0 || rsz_win >= 0 || z_count == 0) return;
     int idx = z_order[z_count - 1];
     chorus_win_t *w = &wins[idx];
     int bn = win_btn_at(w, mouse_x, mouse_y);
@@ -1189,9 +1277,9 @@ static void update_btn_hover(void)
     }
 }
 
-//Доставка событий мыши GUI-окнам: координаты контента + кнопки.
-//Цель - окно захвата (там началось удержание кнопки; события идут, пока
-//курсор вне окна), иначе верхнее GUI-окно под курсором.
+//Доставка событий мыши GUI-окнам: Координаты контента + кнопки.
+//Цель - окно захвата (там началось удержание кнопки, события идут, пока курсор вне окна),
+//иначе верхнее GUI-окно под курсором.
 //Событие пушится только при изменении координат/кнопок
 static void gui_push_mouse_events(void)
 {
@@ -1205,7 +1293,7 @@ static void gui_push_mouse_events(void)
         else
         {
             idx = gui_grab;
-            if (last_buttons == 0) gui_grab = -1;   //отпускание - последнее событие захвата
+            if (last_buttons == 0) gui_grab = -1;   //Отпускание - последнее событие захвата
         }
     }
     if (idx < 0)
@@ -1241,6 +1329,35 @@ static void gui_push_mouse_events(void)
     utty_win_push_events(w->win_id, &ev, 1);
 }
 
+//Смена формы курсора (стрелка/перемещение/ресайз) при изменении контекста.
+//Прямоугольники старого и нового курсора - в зону перерисовки
+static void update_cursor_shape(void)
+{
+    uint32_t want = UGUI_CURSOR_ARROW;
+    if (rsz_win >= 0)
+    {
+        want = UGUI_CURSOR_RESIZE_NWSE;
+    }
+    else if (drag_win >= 0)
+    {
+        want = UGUI_CURSOR_MOVE;
+    }
+    else if (z_count > 0)
+    {
+        //Грип верхнего окна под курсором - курсор ресайза
+        chorus_win_t *tw = &wins[z_order[z_count - 1]];
+        if (win_rsz_at(tw, mouse_x, mouse_y)) want = UGUI_CURSOR_RESIZE_NWSE;
+    }
+    if (want == cur_cursor) return;
+
+    int32_t rx, ry, rw, rh;
+    ugui_cursor_screen_rect(mouse_x, mouse_y, cur_cursor, &rx, &ry, &rw, &rh, &cnv);
+    dmg_rect(rx, ry, rw, rh);
+    ugui_cursor_screen_rect(mouse_x, mouse_y, want, &rx, &ry, &rw, &rh, &cnv);
+    dmg_rect(rx, ry, rw, rh);
+    cur_cursor = want;
+}
+
 static void handle_mouse(void)
 {
     u_mouse_state_t ms;
@@ -1254,13 +1371,91 @@ static void handle_mouse(void)
     {
         //Старый и новый прямоугольники курсора - в зону перерисовки
         int32_t rx, ry, rw, rh;
-        ugui_cursor_screen_rect(mouse_x, mouse_y, UGUI_CURSOR_ARROW,
+        ugui_cursor_screen_rect(mouse_x, mouse_y, cur_cursor,
                                 &rx, &ry, &rw, &rh, &cnv);
         dmg_rect(rx, ry, rw, rh);
-        ugui_cursor_screen_rect(nx, ny, UGUI_CURSOR_ARROW, &rx, &ry, &rw, &rh, &cnv);
+        ugui_cursor_screen_rect(nx, ny, cur_cursor, &rx, &ry, &rw, &rh, &cnv);
         dmg_rect(rx, ry, rw, rh);
         mouse_x = nx;
         mouse_y = ny;
+    }
+
+    if (rsz_win >= 0)
+    {
+        chorus_win_t *w = &wins[rsz_win];
+        if (!(btn & U_MOUSE_BTN_LEFT) || !w->used)
+        {
+            rsz_win = -1;
+        }
+        else
+        {
+            //Новый размер: Правый/нижний край следует за курсором
+            int32_t nw = (int32_t)mouse_x - rsz_dx - w->x;
+            int32_t nh = (int32_t)mouse_y - rsz_dy - w->y;
+
+            if (w->gui)
+            {
+                //GUI-окно: Контент = рамка минус декор,
+                //реальный размер изменяет WM_OP_WIN_RESIZE, клиент перерисовывает канвас
+                int32_t cw = nw - CH_BODY_LEFT - CH_BODY_RIGHT;
+                int32_t chh = nh - CH_BODY_TOP - CH_BODY_BOTTOM;
+                if (cw < CH_GUI_MIN_W) cw = CH_GUI_MIN_W;
+                if (chh < CH_GUI_MIN_H) chh = CH_GUI_MIN_H;
+                if (cw > (int32_t)scr_w - CH_BODY_LEFT - CH_BODY_RIGHT)
+                    cw = (int32_t)scr_w - CH_BODY_LEFT - CH_BODY_RIGHT;
+                if (chh > (int32_t)scr_h - CH_BODY_TOP - CH_BODY_BOTTOM)
+                    chh = (int32_t)scr_h - CH_BODY_TOP - CH_BODY_BOTTOM;
+                if ((int64_t)cw * (int64_t)chh > WM_GUI_MAX_PIX)
+                {
+                    //Лимит пикселей слота: Ужмем высоту пропорционально
+                    chh = (int32_t)(WM_GUI_MAX_PIX / (uint32_t)cw);
+                    if (chh < CH_GUI_MIN_H) chh = CH_GUI_MIN_H;
+                }
+                if (cw != (int32_t)w->gui_w || chh != (int32_t)w->gui_h)
+                {
+                    if (utty_win_resize(w->win_id, (uint32_t)cw, (uint32_t)chh) == WM_OK)
+                    {
+                        //Размер окна подгоняется под контент точно.
+                        //gui_w/gui_h/gui_buf обновит gui_scan (новая итерация)
+                        dmg_rect(w->x, w->y, w->w, w->h);
+                        w->w = cw + CH_BODY_LEFT + CH_BODY_RIGHT;
+                        w->h = chh + CH_BODY_TOP + CH_BODY_BOTTOM;
+                        dmg_rect(w->x, w->y, w->w, w->h);
+                    }
+                }
+            }
+            else
+            {
+                //Терминал: Размер окна привязывается к целым знакоместам,
+                //консоль изменяет WM_OP_TTY_RESIZE (видимый размер сетки)
+                uint32_t cw = (uint32_t)w->cell_w ? w->cell_w : 8;
+                uint32_t chh = (uint32_t)w->cell_h ? w->cell_h : 8;
+                int32_t cols = (nw - CH_BODY_LEFT - CH_BODY_RIGHT) / (int32_t)cw;
+                int32_t rows = (nh - CH_BODY_TOP - CH_BODY_BOTTOM) / (int32_t)chh;
+                if (cols < 4)  cols = 4;
+                if (rows < 2)  rows = 2;
+                if (cols > (int32_t)CH_CONSOLE_COLS) cols = (int32_t)CH_CONSOLE_COLS;
+                if (rows > (int32_t)CH_CONSOLE_ROWS) rows = (int32_t)CH_CONSOLE_ROWS;
+                if (cols * (int32_t)cw + CH_BODY_LEFT + CH_BODY_RIGHT > (int32_t)scr_w)
+                    cols = ((int32_t)scr_w - CH_BODY_LEFT - CH_BODY_RIGHT) / (int32_t)cw;
+                if (rows * (int32_t)chh + CH_BODY_TOP + CH_BODY_BOTTOM > (int32_t)scr_h)
+                    rows = ((int32_t)scr_h - CH_BODY_TOP - CH_BODY_BOTTOM) / (int32_t)chh;
+                if (cols != (int32_t)w->view_cols || rows != (int32_t)w->view_rows)
+                {
+                    if (utty_tty_resize(w->tty_id, (uint32_t)cols, (uint32_t)rows) == WM_OK)
+                    {
+                        dmg_rect(w->x, w->y, w->w, w->h);
+                        w->w = (int32_t)(cols * cw) + CH_BODY_LEFT + CH_BODY_RIGHT;
+                        w->h = (int32_t)(rows * chh) + CH_BODY_TOP + CH_BODY_BOTTOM;
+                        //view_cols/rows/cells обновит главный цикл (TTY_QUERY)
+                        dmg_rect(w->x, w->y, w->w, w->h);
+                    }
+                }
+            }
+        }
+        last_buttons = btn;
+        update_cursor_shape();
+        return;
     }
 
     if (drag_win >= 0)
@@ -1288,6 +1483,7 @@ static void handle_mouse(void)
         }
         last_buttons = btn;
         gui_push_mouse_events();   //перетаскивание: клиент видит движения
+        update_cursor_shape();
         return;
     }
 
@@ -1304,6 +1500,7 @@ static void handle_mouse(void)
 
     update_btn_hover();
     gui_push_mouse_events();
+    update_cursor_shape();
 }
 
 //--- Ввод: Клавиатура (только глобальные хоткеи из ринга tty WM) ---
@@ -1363,7 +1560,7 @@ static void update_cursor_state(chorus_win_t *w, const wm_tty_info_t *info)
     cur_color = info->fgcolor ? info->fgcolor : 0x00FFFFFF;
     cur_shown = on;
 
-    //Новый прямоугольник: по последней известной геометрии сетки окна
+    //Новый прямоугольник: По последней известной геометрии сетки окна
     if (cur_shown)
     {
         cur_rx = w->grid_x + (int32_t)(col * w->cell_w);
@@ -1445,14 +1642,14 @@ int main(int argc, char *argv[])
     load_shortcuts();
     wp_load();
 
-    //Регистрация: экран отныне принадлежит chorus
+    //Регистрация: Экран отныне принадлежит chorus
     if (utty_register() != WM_OK)
     {
         printf("chorus: Регистрация не удалась (уже запущен другой WM? вход не выполнен?)\n");
         return 1;
     }
 
-    //stdin WM - в raw: глобальные хоткеи читаем сами
+    //stdin WM - в raw: Глобальные хоткеи читаем сами
     u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
 
     uint32_t hotkeys[3] =
@@ -1482,7 +1679,7 @@ int main(int argc, char *argv[])
         //3) Мышь (фокус/перетаскивание/кнопки/ярлыки + события GUI-окнам)
         handle_mouse();
 
-        //4) Умершие дети: приложение завершилось - окно закрывается
+        //4) Умершие дети: Приложение завершилось - окно закрывается
         for (int i = 0; i < WM_MAX_WINDOWS; i++)
         {
             if (wins[i].used && uproc_wait_poll(wins[i].pid) == 0)
@@ -1491,7 +1688,7 @@ int main(int argc, char *argv[])
             }
         }
 
-        //5) Состояние терминалов: изменения сетки + курсор верхнего окна
+        //5) Состояние терминалов: Изменения сетки + курсор верхнего окна
         for (int zi = 0; zi < z_count; zi++)
         {
             int idx = z_order[zi];

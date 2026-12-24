@@ -26,14 +26,15 @@
 //- фокус по клику и TAB, ввод текста (raw-сканкоды + SYS_LOCALE_GET_KEYMAP),
 //- частичная перерисовка (полный кадр - при старте и по dirty-флагам).
 
-//Модель работы с экраном: два режима, все обращения к экрану сосредоточены в
+//Модель работы с экраном: Два режима, все обращения к экрану сосредоточены в
 //skel_render()/skel_render_partial()/skel_blit() - логика (виджеты/коллбеки) общая.
-//- Под оконным менеджером (chorus): канал канвасов "клиент -> WM" (WM_OP_WIN_*).
-//  Приложение открывает GUI-слот (utty_win_open), рисует ЛИЦО окна (декор -
-//  титлбар/рамка/кнопки - рисует chorus) в канвас контента 272x146 и выкладывает
-//  его в слот (utty_win_put). Мышь/фокус приходят событиями из кольца слота
-//  (utty_win_get_events), клавиатура - из tty (фокус окна chorus доставляет в tty
-//  клиента). Смерть процесса закрывает слот - chorus закрывает окно.
+//- Под оконным менеджером (chorus): Канал канвасов "клиент -> WM" (WM_OP_WIN_*).
+//  Приложение открывает GUI-слот (utty_win_open), рисует лицо окна
+//  (декор - титлбар/рамка/кнопки - рисует chorus) в канвас контента 272x146 и выкладывает
+//  его в слот (utty_win_put).
+//  Мышь/фокус приходят событиями из кольца слота (utty_win_get_events),
+//  клавиатура - из tty (фокус окна chorus доставляет в tty клиента).
+//  Смерть процесса закрывает слот - chorus закрывает окно.
 //- Без WM (консоль): Канвас на весь экран, выкладка через SYS_FB_BLIT, как glogin,
 //  декор окна рисует сам клиент (ugui_window), мышь через u_mouse_poll.
 
@@ -120,14 +121,14 @@ typedef struct
 
 static skel_ui_t ui;
 
-//=== Помощники ===
+//=== Хелперы ===
 
 static bool pt_in(const ugui_rect_t *r, int16_t x, int16_t y)
 {
     return (x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h);
 }
 
-//Левый верх лица окна в координатах канваса (GUI-режим: канвас и есть лицо)
+//Левый верх лица окна в координатах канваса (В GUI-режиме Канвас и есть лицо)
 static int32_t skel_bx(void)
 {
     return ui.gui ? 0 : (ui.win_x + SK_FACE_DX);
@@ -139,14 +140,15 @@ static int32_t skel_by(void)
 }
 
 //Ширина лица окна в координатах канваса
+//(в GUI-режиме равна ширине канваса, WM может изменить размер контента во время работы - ресайз курсором)
 static int32_t skel_face_w(void)
 {
-    return ui.gui ? (int32_t)SK_GUI_W : (ui.win_w - 2 * SK_FACE_DX);
+    return ui.gui ? (int32_t)ui.canvas.w : (ui.win_w - 2 * SK_FACE_DX);
 }
 
-//Кнопка close титлбара (единственная, UGUI_BTN_CLOSE): геометрия как в ugui
-//(отступ 2px от рамки, справа, 14x14). Только прямой режим - под WM декор
-//рисует chorus и его кнопки
+//Кнопка close титлбара (единственная, UGUI_BTN_CLOSE):
+//Геометрия как в ugui (отступ 2px от рамки, справа, 14x14).
+//Только прямой режим - под WM декор рисует chorus и его кнопки
 static bool pt_in_closebtn(int16_t x, int16_t y)
 {
     if (ui.gui) return false;
@@ -206,8 +208,8 @@ static void on_check_toggle(void)
     ui.dirty_check = 1;
 }
 
-//Кнопка close титлбара: Приложение завершается
-//(в окружении WM ядро увидит смерть процесса и закроет окно).
+//Кнопка close титлбара:
+//Приложение завершается (в окружении WM ядро увидит смерть процесса и закроет окно).
 //Запрос закрытия - через ui.tb_closed, главное цикл это увидит
 static void on_close(void)
 {
@@ -217,15 +219,19 @@ static void on_close(void)
 //=== Геометрия ===
 
 //Виджеты в координатах лица окна (в GUI-режиме лицо = канвас контента,
-//в прямом - окно 280x172 со смещением лица SK_FACE_DX/DY)
+//в прямом - окно 280x172 со смещением лица SK_FACE_DX/DY).
+//edit-поле тянется к правому краю, "Очистить" прижимается к нему -
+//при ресайзе окна раскладка перестраивается под новый размер
 static void skel_layout(void)
 {
     int32_t bx = skel_bx();
     int32_t by = skel_by();
+    int32_t fw = skel_face_w();
 
     ui.ed_name.x = bx + 84;
     ui.ed_name.y = by + 8;
-    ui.ed_name.w = 160;
+    ui.ed_name.w = fw - 84 - 12;
+    if (ui.ed_name.w < 32) ui.ed_name.w = 32;
     ui.ed_name.h = 18;
 
     ui.cb_greet.x = bx + 16;
@@ -238,7 +244,11 @@ static void skel_layout(void)
     ui.btn_greet.w = 122;
     ui.btn_greet.h = 22;
 
-    ui.btn_clear.x = bx + 150;
+    ui.btn_clear.x = bx + fw - 16 - 96;
+    if (ui.btn_clear.x < ui.btn_greet.x + ui.btn_greet.w + 8)
+    {
+        ui.btn_clear.x = ui.btn_greet.x + ui.btn_greet.w + 8;
+    }
     ui.btn_clear.y = by + 66;
     ui.btn_clear.w = 96;
     ui.btn_clear.h = 22;
@@ -308,7 +318,7 @@ static void skel_render(void)
     char cnt[48];
     strcpy(cnt, "Нажатий: ");
     uitoa((unsigned int)ui.click_count, cnt + strlen(cnt), 10);
-    //на сером лице PANEL темный, на темном градиенте прямой режим - светлый
+    //на сером лице PANEL темныя, на темном градиенте в прямом режиме светлая
     ugui_label(c, bx + 16, my + 14, cnt,
                ui.gui ? 0x002A3038 : 0x00C8D4E4);
 
@@ -573,7 +583,7 @@ static void skel_btn_states(int16_t mx, int16_t my, int left_pressed)
 //=== События окна (GUI-режим) ===
 
 //Разобрать события окна из кольца GUI-слота (кладет их WM):
-//мышь в координатах контента + фокус
+//Мышь в координатах контента + фокус
 static void skel_pump_events(void)
 {
     uint32_t evs[32];
@@ -743,6 +753,32 @@ int main(int argc, char *argv[])
 
     while (!done)
     {
+        //0) GUI-режим: Синхронизация с размером слота и состояние слота (закрылся - выход)
+        if (ui.gui)
+        {
+            wm_win_info_arg_t wi;
+            if (utty_win_query(ui.win_id, 0, &wi) != WM_OK || !wi.state)
+            {
+                done = true;   //Слот закрылся (WM умер/убрал окно)
+            }
+            else if (wi.w != ui.canvas.w || wi.h != ui.canvas.h)
+            {
+                //Новый размер: Канвас перевыделяется, раскладка и полный кадр заново
+                ugui_canvas_t nc;
+                if (ugui_canvas_init(&nc, wi.w, wi.h, ui.canvas.cpp) == 0)
+                {
+                    ugui_canvas_free(&ui.canvas);
+                    ui.canvas = nc;
+                    skel_layout();
+                    ui.dirty = 1;
+                }
+                else
+                {
+                    ugui_canvas_free(&nc);   //Не хватило памяти - оставляем как было
+                }
+            }
+        }
+
         //1) Клавиатура
         while (u_kbhit())
         {
@@ -798,7 +834,7 @@ int main(int argc, char *argv[])
             if (ui.focus == FOCUS_EDIT) ui.dirty_ed = 1;
         }
 
-        //6) Отрисовка: полный кадр по dirty, иначе частичные регионы
+        //6) Отрисовка: Полный кадр по dirty, иначе частичные регионы
         if (ui.dirty)
         {
             skel_render();
