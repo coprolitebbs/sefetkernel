@@ -62,6 +62,19 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+
+//Цвета схемы (совпадают с атласом)
+#define UGUI_C_OUTLINE   0x002A2E34   //A (42,46,52) - рамки
+#define UGUI_C_TEXT      0x00242830   //H (36,40,48) - глифы кнопок
+#define UGUI_C_TITLE     0x00FFFFFF   //заголовок окна
+#define UGUI_C_TITLE_DIM 0x00C8CCD4   //заголовок неактивного окна
+#define UGUI_C_TITLE_SHAD 0x001C2838  //тень заголовка (kload_screen.h C_TITLE_SHAD)
+
+//Размеры декора окна
+#define UGUI_TITLE_H     18           //полоса титлбара (строки 1..18 тайла)
+#define UGUI_WBTN_SIZE   14           //кнопки окна 14x14
+
+
 //================= Канвас =================
 
 //Канвас 32bpp, 24bpp или 16bpp (cpp = 4, 3 или 2 байта на пиксель),

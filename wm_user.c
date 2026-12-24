@@ -145,6 +145,39 @@ static void wm_gui_mark(wm_gui_win_t *g, uint32_t x, uint32_t y, uint32_t w, uin
     g->dirty_generation++;
 }
 
+//Залить буфер слота цветом лица PANEL (0xC6C6C6, как у ugui-окон) в native формате экрана.
+//Клиент выкладывает контент не мгновенно после открытия/ресайза
+//слота, а WM композитит сразу - вместо мусора клиент видит ровное серое лицо
+static void wm_gui_fill_face(uint8_t *buf, uint32_t w, uint32_t h, uint32_t cpp)
+{
+    uint8_t pat[4];
+    if (cpp == 2)
+    {
+        //RGB565 LE
+        uint16_t v = (uint16_t)(((0xC6u >> 3) << 11) | ((0xC6u >> 2) << 5) |
+                                (0xC6u >> 3));
+        pat[0] = (uint8_t)(v & 0xFF);
+        pat[1] = (uint8_t)(v >> 8);
+    }
+    else
+    {
+        //B,G,R[,A]
+        pat[0] = 0xC6;
+        pat[1] = 0xC6;
+        pat[2] = 0xC6;
+        pat[3] = 0xFF;
+    }
+    //Первая строка по пикселям, остальные - репликацией строки
+    for (uint32_t x = 0; x < w; x++)
+    {
+        memcpy(buf + (size_t)x * cpp, pat, cpp);
+    }
+    for (uint32_t rr = 1; rr < h; rr++)
+    {
+        memcpy(buf + (size_t)rr * w * cpp, buf, (size_t)w * cpp);
+    }
+}
+
 //Кольцо событий: Та же дисциплина cli, что у wm_push_event
 //(PUT кладет WM из syscall-контекста, GET читает клиент)
 static uint32_t wm_gui_ev_push(wm_gui_win_t *g, const uint32_t *events, uint32_t count)
@@ -407,10 +440,12 @@ void systemcall_wm_ioctl(struct regs *r)
         return;
     }
 
-    //=== GUI-слоты (оп-коды 12..18) ===
-    //Операции клиентов (OPEN/QUERY/PUT/CLOSE/GET_EVENTS) и WM (GET/PUSH_EVENTS)
-    //с индивидуальными правами, поэтому до общего фильтра "только WM"
-    if (op >= WM_OP_WIN_OPEN && op <= WM_OP_WIN_GET_EVENTS)
+    //=== GUI-слоты: клиентские операции ===
+    //WIN_OPEN/CLOSE/PUT/QUERY/GET_EVENTS - любому залогиненному клиенту;
+    //WIN_GET (15) и WIN_PUSH_EVENTS (17) лежат внутри диапазона 12..18, но
+    //предназначены только WM
+    if (op >= WM_OP_WIN_OPEN && op <= WM_OP_WIN_GET_EVENTS &&
+            op != WM_OP_WIN_GET && op != WM_OP_WIN_PUSH_EVENTS)
     {
         //Общие проверки: uarg и залогиненность (UID_NOBODY окон не открывает)
         if (current_task->uid == UID_NOBODY)
@@ -468,6 +503,7 @@ void systemcall_wm_ioctl(struct regs *r)
                 r->eax = (uint32_t)WM_ERR_NOMEM;
                 return;
             }
+            wm_gui_fill_face(buf, a->w, a->h, cpp);
             wm_gui_win_t *g = &wm_gui_wins[slot];
             memset(g, 0, sizeof(*g));
             g->used      = true;
@@ -579,13 +615,15 @@ void systemcall_wm_ioctl(struct regs *r)
                 return;
             }
             //Построчная копия из Ring 3:
-            //Каждая строка региона обязана быть замаплена у клиента (page fault в ядре недопустим)
+            //Каждая строка региона обязана быть замаплена у клиента (page fault в ядре недопустим).
+            //В источнике учитывается y региона: клиент отдает весь канвас с pitch,
+            //строка региона rr лежит в строке канваса (a->y + rr)
             uint32_t rowbytes = a->w * g->cpp;
             uint32_t sx = a->x * g->cpp;
             for (uint32_t rr = 0; rr < a->h; rr++)
             {
                 const uint8_t *srow = (const uint8_t *)a->pix
-                                      + (size_t)rr * a->pitch + sx;
+                                      + (size_t)(a->y + rr) * a->pitch + sx;
                 if (!drv_user_check_ptr((uint32_t)srow, rowbytes))
                 {
                     r->eax = (uint32_t)WM_ERR_BADARG;
@@ -1017,13 +1055,15 @@ void systemcall_wm_ioctl(struct regs *r)
             return;
         }
         //Построчная копия в буфер WM:
-        //Каждая строка приемника обязана быть замаплена у WM (page fault в ядре недопустим)
+        //Каждая строка приемника обязана быть замаплена у WM (page fault в ядре недопустим).
+        //В приемнике учитывается y региона: Cтрока региона rr лежит
+        //в строке буфера WM (a->y + rr)
         uint32_t rowbytes = a->w * g->cpp;
         uint32_t sx = a->x * g->cpp;
         for (uint32_t rr = 0; rr < a->h; rr++)
         {
             const uint8_t *srow = g->pix + ((size_t)(a->y + rr) * g->w + a->x) * g->cpp;
-            uint8_t *drow = (uint8_t *)a->pix + (size_t)rr * a->pitch + sx;
+            uint8_t *drow = (uint8_t *)a->pix + (size_t)(a->y + rr) * a->pitch + sx;
             if (!drv_user_check_ptr((uint32_t)drow, rowbytes))
             {
                 r->eax = (uint32_t)WM_ERR_BADARG;
@@ -1107,6 +1147,7 @@ void systemcall_wm_ioctl(struct regs *r)
             r->eax = (uint32_t)WM_ERR_NOMEM;
             return;
         }
+        wm_gui_fill_face(nb, a->w, a->h, cpp);
         //Пересечение старого и нового контента (верх-лево) сохраняется
         uint32_t cw = (a->w < g->w) ? a->w : g->w;
         uint32_t ch = (a->h < g->h) ? a->h : g->h;

@@ -27,11 +27,6 @@
 #include "../../include-kernel/font_upper.h"
 #include "../../include-kernel/lib.h"
 
-//Строковые функции из lib.c (линкуется в приложение как u_lib_elf.o)
-//void *memset(void *s, int c, size_t n);
-//void *memcpy(void *dest, const void *src, size_t n);
-//size_t strlen(const char *s);
-
 //================= Канвас =================
 
 int ugui_canvas_init(ugui_canvas_t *c, uint32_t w, uint32_t h, uint32_t cpp)
@@ -290,12 +285,24 @@ void ugui_tile(ugui_canvas_t *c, const ugui_atlas_img_t *a,
 {
     if (!c || !c->pix || !a || !a->img) return;
     if (sw <= 0 || sh <= 0) return;
-    for (int32_t yy = 0; yy < sh; yy++)
+    //Цикл сразу ограничен клипом:
+    //Частичная перерисовка большого окна (полоса/прямоугольник повреждения)
+    //не гоняет холостые итерации
+    int32_t yy0 = 0, yy1 = sh, xx0 = 0, xx1 = sw;
+    if (dy < g_clip_y0)          yy0 = g_clip_y0 - dy;
+    if (dy + sh > g_clip_y1)     yy1 = g_clip_y1 - dy;
+    if (dx < g_clip_x0)          xx0 = g_clip_x0 - dx;
+    if (dx + sw > g_clip_x1)     xx1 = g_clip_x1 - dx;
+    if (yy0 < 0) yy0 = 0;
+    if (xx0 < 0) xx0 = 0;
+    if (yy1 > sh) yy1 = sh;
+    if (xx1 > sw) xx1 = sw;
+    for (int32_t yy = yy0; yy < yy1; yy++)
     {
         int32_t syy = sy + yy;
         if (syy < 0 || syy >= (int32_t)a->h) continue;
         const uint8_t *srow = a->img + ((size_t)syy * a->w + sx) * 4;
-        for (int32_t xx = 0; xx < sw; xx++)
+        for (int32_t xx = xx0; xx < xx1; xx++)
         {
             int32_t sxx = sx + xx;
             if (sxx < 0 || sxx >= (int32_t)a->w) continue;
@@ -309,12 +316,24 @@ void ugui_tile_fill(ugui_canvas_t *c, const ugui_atlas_img_t *a,
                     int32_t dx, int32_t dy, int32_t dw, int32_t dh)
 {
     if (!c || !a || !a->img || sw <= 0 || sh <= 0) return;
-    for (int32_t yy = 0; yy < dh; yy++)
+    //Цикл сразу ограничен клипом (см. ugui_tile)
+    int32_t yy0 = 0, yy1 = dh, xx0 = 0, xx1 = dw;
+    if (dy < g_clip_y0)          yy0 = g_clip_y0 - dy;
+    if (dy + dh > g_clip_y1)     yy1 = g_clip_y1 - dy;
+    if (dx < g_clip_x0)          xx0 = g_clip_x0 - dx;
+    if (dx + dw > g_clip_x1)     xx1 = g_clip_x1 - dx;
+    if (yy0 < 0) yy0 = 0;
+    if (xx0 < 0) xx0 = 0;
+    if (yy1 > dh) yy1 = dh;
+    if (xx1 > dw) xx1 = dw;
+    for (int32_t yy = yy0; yy < yy1; yy++)
     {
         int32_t syy = sy + (yy % sh);
-        //Строка источника: База + syy*w (x-смещение добавляет sxx, без двойного учета sx)
+        //Строка источника: База + syy*w (x-смещение добавляет sxx, без двойного учета sx).
+        //Фаза узора считается от начала прямоугольника назначения (yy/xx),
+        //а не от канваса - клип ограничивает цикл, не сдвигая узор
         const uint8_t *srow = a->img + ((size_t)syy * a->w + sx) * 4;
-        for (int32_t xx = 0; xx < dw; xx++)
+        for (int32_t xx = xx0; xx < xx1; xx++)
         {
             int32_t sxx = xx % sw;
             px_blend_atlas(c, dx + xx, dy + yy, srow + (size_t)sxx * 4);
@@ -352,40 +371,11 @@ void ugui_nine(ugui_canvas_t *c, const ugui_atlas_img_t *a,
     if (midw > 0 && midh > 0)
     {
         ugui_tile_fill(c, a, sx + B, sy + B, sw - 2 * B, sh - 2 * B,
-                       dx + B, dy + B, midw, midh);                                          //центр
+                       dx + B, dy + B, midw, midh);  //центр
     }
 }
 
 //================= Текст =================
-
-//Таблица CP866-байт -> Unicode (копия из font_vga.c, шрифт общий с ядром)
-/*
-static const uint16_t cp866_upper[128] =
-{
-    //0x80..0x8F: А Б В Г Д Е Ж З И Й К Л М Н О П
-    0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
-    0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
-    //0x90..0x9F: Р С Т У Ф Х Ц Ч Ш Щ Ъ Ы Ь Э Ю Я
-    0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427,
-    0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
-    //0xA0..0xAF: а б в г д е ж з и й к л м н о п
-    0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437,
-    0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
-    //0xB0..0xDF: псевдографика
-    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556,
-    0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510,
-    0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F,
-    0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567,
-    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B,
-    0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580,
-    //0xE0..0xEF: р с т у ф х ц ч ш щ ъ ы ь э ю я
-    0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
-    0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
-    //0xF0..0xFF: Ё ё ≥ ≤ ⌠ ⌡ ÷ ≈ ° ∙ · √ ⁿ ² ■ NBSP
-    0x0401, 0x0451, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248,
-    0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x25A0, 0x00A0,
-};
-*/
 
 //Шрифт vga-8x8, собранный из общего с ядром font_data.c
 static font_glyph_t g_ugui_glyphs[256];
@@ -606,16 +596,6 @@ int ugui_edit_backspace(char *buf, uint32_t *caret_glyph)
 
 //================= Виджеты =================
 
-//Цвета схемы (совпадают с атласом)
-#define UGUI_C_OUTLINE   0x002A2E34   //A (42,46,52) - рамки
-#define UGUI_C_TEXT      0x00242830   //H (36,40,48) - глифы кнопок
-#define UGUI_C_TITLE     0x00FFFFFF   //заголовок окна
-#define UGUI_C_TITLE_DIM 0x00C8CCD4   //заголовок неактивного окна
-#define UGUI_C_TITLE_SHAD 0x001C2838  //тень заголовка (kload_screen.h C_TITLE_SHAD)
-
-//Размеры декора окна
-#define UGUI_TITLE_H     18           //полоса титлбара (строки 1..18 тайла)
-#define UGUI_WBTN_SIZE   14           //кнопки окна 14x14
 
 void ugui_window(ugui_canvas_t *c, const ugui_atlas_img_t *atlas,
                  int32_t x, int32_t y, int32_t w, int32_t h,
@@ -976,9 +956,7 @@ void ugui_cursor_update(ugui_canvas_t *c, const ugui_atlas_img_t *cursors,
     {
         if (g_cur_id == id && g_cur_x == mx && g_cur_y == my) return;   //без изменений
 
-        //Один блит на объединение старого и нового прямоугольников курсора:
-        //пара отдельных блитов (стертый -> нарисованный) давала на экране
-        //видимый кадр без курсора - постоянное мерцание при каждом движении
+        //Один блит на объединение старого и нового прямоугольников курсора
         int32_t ox, oy, ow, oh, nx, ny, nw, nh;
         ugui_cursor_screen_rect(g_cur_x, g_cur_y, g_cur_id, &ox, &oy, &ow, &oh, c);
         ugui_cursor_erase(c);
