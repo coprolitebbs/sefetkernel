@@ -45,6 +45,7 @@
 #include "../../include/uimage.h"      //get_fb_info
 #include "../../include/ugui.h"
 #include "../../include/mouse.h"
+#include "../../include/utty.h"        //utty_wm_active: экран занят WM?
 #include "../../include/syscall.h"     //TTY_KBD_RAW
 #include "../../../include-kernel/lib.h"
 
@@ -241,13 +242,13 @@ static void skel_render(void)
     ugui_cursor_reset();   //фон под курсором протух
 }
 
-//Частичная перерисовка: только изменившиеся виджеты (+ курсор)
+//Частичная перерисовка: Только изменившиеся виджеты (+ курсор)
 static void skel_render_partial(int16_t mx, int16_t my)
 {
     ugui_canvas_t *c = &ui.canvas;
     const ugui_atlas_img_t *atlas = &ui.atlas;
 
-    //Блит-план: виджеты + старый/новый прямоугольники курсора
+    //Блит-план: Виджеты + старый/новый прямоугольники курсора
     ugui_rect_t reg[6];
     int nr = 0;
 
@@ -292,7 +293,7 @@ static void skel_render_partial(int16_t mx, int16_t my)
     //Перерисовать изменившиеся виджеты
     if (ui.dirty_ed)
     {
-        //Фон зоны edit - градиент: подложка перезаливкой чуть шире поля
+        //Фон зоны edit - градиент: Подложка перезаливкой чуть шире поля
         ugui_fill_rect(c, ui.ed_name.x - 2, ui.ed_name.y - 2,
                        ui.ed_name.w + 4, ui.ed_name.h + 4, 0x00002940);
         ugui_edit(c, atlas, ui.ed_name.x, ui.ed_name.y, ui.ed_name.w, ui.ed_name.h,
@@ -498,6 +499,20 @@ int main(int argc, char *argv[])
 {
     (void)argc;
     (void)argv;
+
+    //Экран захвачен оконным менеджером? Под WM ядро запрещает прямой вывод
+    //в framebuffer (экран принадлежит chorus) - рисовать некуда. skelapp
+    //объясняет это в своем окне-терминале и ждет клавишу, экран не трогает
+    if (utty_wm_active())
+    {
+        u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
+        printf("skelapp: Экран занят оконным менеджером (chorus).\n"
+               "\n"
+               "Нажмите любую клавишу, чтобы закрыть это окно...");
+        while (!u_kbhit()) yield();
+        while (u_kbhit() && u_read_scancode() != 0) {}
+        return 0;
+    }
 
     uint32_t pitch = 0, bpp = 0;
     get_fb_info(&pitch, &bpp, &ui.scr_w, &ui.scr_h);

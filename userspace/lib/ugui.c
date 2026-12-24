@@ -848,7 +848,7 @@ ugui_rect_t ugui_scrollbar(ugui_canvas_t *c, const ugui_atlas_img_t *atlas,
 //Горячие точки курсоров (внутри ячейки 24x24)
 static const int32_t cursor_hot[9][2] =
 {
-    { 0, 11 },    //ARROW: острие в левом верхнем углу ячейки
+    { 0, 0 },     //ARROW: острие глифа в пикселе (0,0) ячейки (см. wmcursors.png)
     { 11, 11 },   //IBEAM
     { 11, 11 },   //WATCH
     { 11, 11 },   //MOVE

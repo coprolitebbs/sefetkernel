@@ -60,6 +60,15 @@ void wm_user_init(void)
     wm_hotkey_count = 0;
 }
 
+//Делегированный режим: Экран принадлежит процессу-WM.
+//Пока WM не зарегистрирован, экран свободен (glogin, setbg, dscr, skelapp и т.д.);
+//после регистрации рисовать может только процесс-WM
+bool wm_fb_locked(void)
+{
+    return wm_reg.registered &&
+           (!current_task || wm_reg.owner_pid != current_task->pid);
+}
+
 //=== Смерть WM: Запрос фоллбека ===
 
 void wm_user_on_task_death(uint32_t pid)
@@ -74,7 +83,7 @@ void wm_user_on_task_death(uint32_t pid)
     com_puts("[WM] window manager died, console fallback requested\n");
 }
 
-//=== Хоткеи: маршрутизация событий клавиатуры ===
+//=== Хоткеи: Маршрутизация событий клавиатуры ===
 
 //Положить событие в ринг tty WM (та же дисциплина cli, что в kconsole_kbd_pump)
 static void wm_push_event(uint32_t packed)
@@ -204,6 +213,14 @@ void systemcall_wm_ioctl(struct regs *r)
         return;
     }
 
+    //QUERY - состояние подсистемы, доступно всем процессам (и до регистрации):
+    //eax = 1 - WM зарегистрирован, экран в делегированном режиме, 0 - экран свободен
+    if (op == WM_OP_QUERY)
+    {
+        r->eax = wm_reg.registered ? 1u : 0u;
+        return;
+    }
+
     //REGISTER - единственная операция до регистрации (и запускает её)
     if (op == WM_OP_REGISTER)
     {
@@ -226,7 +243,7 @@ void systemcall_wm_ioctl(struct regs *r)
         wm_reg.owner_su   = current_task->su;
         wm_hotkey_count   = 0;
         //Делегированный режим:
-        //Экран отныне рисует WM.
+        //Экран рисует WM.
         //Все слоты помечаем изменёнными - WM заберет сетки при первом проходе
         for (int i = 0; i < TTY_TERMINALS_COUNT; i++)
         {

@@ -89,6 +89,12 @@ uint32_t tty_get_copied_bytes(void)
 
 void systemcall_fill_screen(struct regs *r)
 {
+    //Делегированный режим: Экран рисует только процесс-WM (wm_fb_locked)
+    if (wm_fb_locked())
+    {
+        r->eax = -1;
+        return;
+    }
     kernel_fill_screen(r->ebx);
 }
 
@@ -112,6 +118,12 @@ void systemcall_draw_string(struct regs *r)
     uint32_t y = r->ecx;
     const char *user_str = (const char *)r->edx;
     uint32_t color = r->esi;
+    //Делегированный режим: Экран рисует только процесс-WM (wm_fb_locked)
+    if (wm_fb_locked())
+    {
+        r->eax = -1;
+        return;
+    }
     if (!user_str) return;
     //Проверяем валидность указателя в пространстве пользователя.
     //Строка должна лежать в границах Userspace кучи/стека (выше 0x40000000)
@@ -150,6 +162,12 @@ static void gr_sys_screen_dims(uint32_t *w, uint32_t *h)
 
 void systemcall_draw_char(struct regs *r)
 {
+    //Делегированный режим: Экран рисует только процесс-WM (wm_fb_locked)
+    if (wm_fb_locked())
+    {
+        r->eax = -1;
+        return;
+    }
     uint32_t scr_w = 0, scr_h = 0;
     gr_sys_screen_dims(&scr_w, &scr_h);
     if(r->ebx >= scr_w || r->ecx >= scr_h) return;
@@ -1440,6 +1458,12 @@ void systemcall_set_framebuffer_wallpaper(struct regs *r)
 {
     const void *user_buf = (const void *)r->ebx;
     uint32_t size = r->ecx;
+    //Делегированный режим: Обои - часть композитинга WM (config.cfg), setbg не хозяин экрана
+    if (wm_fb_locked())
+    {
+        r->eax = -1;
+        return;
+    }
     if (!user_buf || size == 0)
     {
         r->eax = -1;
@@ -1651,6 +1675,12 @@ void systemcall_kbd_hit(struct regs *r)
 
 void systemcall_framebuffer_clear_tile(struct regs *r)
 {
+    //Делегированный режим: Экран рисует только процесс-WM (wm_fb_locked)
+    if (wm_fb_locked())
+    {
+        r->eax = -1;
+        return;
+    }
     uint32_t x = r->ebx;
     uint32_t y = r->ecx;
     uint32_t color = r->edx;
@@ -2263,6 +2293,12 @@ void systemcall_get_console_geometry(struct regs *r)
 //ANSI-последовательность или через прямой вызов set_bg до начала работы)
 void systemcall_scroll_rect(struct regs *r)
 {
+    //Делегированный режим: Экран рисует только процесс-WM (wm_fb_locked)
+    if (wm_fb_locked())
+    {
+        r->eax = -1;
+        return;
+    }
     if (!fb || !fb->scroll_rect || !fb->get_bg)
     {
         r->eax = -1;
@@ -2311,6 +2347,13 @@ void systemcall_scroll_rect(struct regs *r)
 //   edi = const void *src  (буфер в пространстве пользователя, пиксели в формате текущего bpp, row-pitch = w * bytes_pp)
 void systemcall_fb_blit(struct regs *r)
 {
+    //Делегированный режим: Экран рисует только процесс-WM (wm_fb_locked).
+    //Возврат -2: экран занят WM, отличает его от общих ошибок аргументов (-1)
+    if (wm_fb_locked())
+    {
+        r->eax = -2;
+        return;
+    }
     if (!fb || !fb->blit)
     {
         r->eax = -1;

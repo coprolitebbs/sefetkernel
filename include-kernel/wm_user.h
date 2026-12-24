@@ -37,6 +37,11 @@ typedef struct task task_t;
 //Инициализация реестра (сброс; вызывается из drivers_init() рядом с drv_user_init)
 void wm_user_init(void);
 
+//Делегированный режим: Экран принадлежит процессу-WM.
+//true = вызывающему запрещен прямой вывод в framebuffer (SYS_FB_BLIT, SYS_FILL_SCREEN,
+//SYS_DRAW_STRING, SYS_DRAW_CHAR, SYS_SCROLL_RECT, SYS_SET_WALLPAPER, SYS_CLEAR_TILE):
+bool wm_fb_locked(void);
+
 //Обработчики системных вызовов (регистрируются в syscalls_table_init)
 void systemcall_wm_ioctl(struct regs *r);
 void systemcall_proc(struct regs *r);

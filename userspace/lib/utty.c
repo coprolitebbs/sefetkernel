@@ -36,6 +36,12 @@ int utty_register(void)
     return utty_ioctl(WM_OP_REGISTER, NULL, 0);
 }
 
+int utty_wm_active(void)
+{
+    //QUERY доступен всем и ошибок не возвращает: eax = 1 (WM активен) / 0 (нет)
+    return (utty_ioctl(WM_OP_QUERY, NULL, 0) == 1) ? 1 : 0;
+}
+
 int utty_unregister(void)
 {
     return utty_ioctl(WM_OP_UNREGISTER, NULL, 0);

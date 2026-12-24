@@ -382,8 +382,8 @@ $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_mouse_elf.o bin/u
 #bin/u_uimage.o -o bin/sekhmet.bin
 #chorus - оконный менеджер: ustd + память + строки + конфиг + изображения + мышь + ugui + шрифт + utty/uproc
 $LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_mouse_elf.o bin/u_ugui_elf.o bin/u_font_data_elf.o bin/u_utty_elf.o bin/u_uproc_elf.o bin/u_chorus.o -o bin/chorus.elf
-#skelapp - скелет chorus-приложения: ustd + память + строки + конфиг + изображения + мышь + ugui + шрифт
-$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_mouse_elf.o bin/u_ugui_elf.o bin/u_font_data_elf.o bin/u_skelapp.o -o bin/skelapp.elf
+#skelapp - скелет chorus-приложения: ustd + память + строки + конфиг + изображения + мышь + ugui + шрифт + utty (utty_wm_active)
+$LD $USER_LDFLAGS_ELF bin/u_std_elf.o bin/u_memory_elf.o bin/u_lib_elf.o bin/u_uconfig_elf.o bin/u_uimage_elf.o bin/u_mouse_elf.o bin/u_ugui_elf.o bin/u_font_data_elf.o bin/u_utty_elf.o bin/u_skelapp.o -o bin/skelapp.elf
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_halt.o -o bin/halt.bin
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_cat.o bin/u_lib.o -o bin/cat.bin
 $LD -m elf_i386 --oformat binary -N -T ./userspace/lib/userspace.ld -Ttext 0x48000000 -e _start bin/u_std.o bin/u_ls.o bin/u_lib.o -o bin/ls.bin
