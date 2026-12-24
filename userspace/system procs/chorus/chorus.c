@@ -32,6 +32,14 @@
 //- chorus забирает ячейки сетки (WM_OP_TTY_GET_CELLS) и растеризует их в канвас шрифтом
 //  vga-8x8 (тот же модуль font_data, что у ядра)
 
+//GUI-окна (канал клиент -> WM, WM_OP_WIN_*):
+//- клиент (skelapp и т.п.) рисует лицо окна в собственный канвас и выкладывает его
+//  в ядерный буфер GUI-слота (WIN_PUT); chorus находит слоты (WIN_QUERY), забирает
+//  пиксели (WIN_GET) и композирует вокруг них стандартный декор (титлбар/кнопки);
+//- события мыши (координаты контента) и фокуса chorus кладет в кольцо слота
+//  (WIN_PUSH_EVENTS), клавиатура идет в tty клиента (фокус -> owner_tty);
+//- смерть клиента закрывает слот в ядре - chorus закрывает окно
+
 //Мышь: Клик в окно - поднять наверх и фокус (TTY_SET_FOCUS), перетаскивание за титлбар,
 //кнопки close/max в титлбаре, двойной клик по ярлыку - запуск.
 //Клавиатура WM - в raw:
@@ -118,6 +126,18 @@ typedef struct
     wm_cell_t *cells;              //буфер сетки Ring 3 (view_cols*view_rows ячеек)
     uint32_t cells_cap;
     int32_t  grid_x, grid_y;       //левый верх сетки в канвасе (после последней отрисовки)
+    //GUI-окно (канал клиент -> WM): gui != 0, tty_id = tty клиента (фокус клавиатуры)
+    int      gui;
+    uint32_t win_id;               //GUI-слот (1..WM_GUI_MAX)
+    uint32_t gui_w, gui_h;         //размер контента
+    uint32_t gui_cpp;
+    uint8_t *gui_buf;              //Ring 3 копия контента (gui_w*gui_h*gui_cpp)
+    uint32_t gui_gen_src;          //поколение из последнего WIN_QUERY (скан)
+    uint32_t gui_gen_copied;       //поколение, скопированное в gui_buf (0 = никогда)
+    int      gui_have;             //контент уже копировался
+    int32_t  ev_mx, ev_my;         //последнее запушенное событие мыши (не дублировать)
+    uint32_t ev_btn;
+    int      ev_focus;             //последнее запушенное состояние фокуса (-1 неизвестно)
     //Кнопки титлбара (после отрисовки декора)
     ugui_rect_t btn_close, btn_max;
     int      btn_hover;            //-1 нет, 0 close, 1 max
@@ -168,6 +188,10 @@ static int32_t           drag_ox, drag_oy;
 //Клип кнопок титлбара
 static int               press_win = -1;
 static int               press_btn = -1;
+
+//GUI-окно, в котором началось удержание кнопки мыши (доставка событий
+//продолжается, пока курсор вне окна; сбрасывается при отпускании)
+static int               gui_grab = -1;
 
 //Двойной клик по ярлыкам
 static int               last_press_sc = -1;
@@ -430,6 +454,178 @@ static int win_btn_at(const chorus_win_t *w, int32_t mx, int32_t my)
     return -1;
 }
 
+//--- GUI-окна (канал клиент -> WM) ---
+
+//Левый верх контента GUI-окна в канвасе (лицо PANEL, контент центрируется)
+static void gui_face_origin(const chorus_win_t *w, int32_t *gx, int32_t *gy)
+{
+    int32_t fx = w->x + CH_BODY_LEFT;
+    int32_t fy = w->y + CH_BODY_TOP;
+    int32_t fw = w->w - CH_BODY_LEFT - CH_BODY_RIGHT;
+    int32_t fh = w->h - CH_BODY_TOP - CH_BODY_BOTTOM;
+    int32_t gw = (int32_t)w->gui_w;
+    int32_t gh = (int32_t)w->gui_h;
+    if (gw > fw) gw = fw;
+    if (gh > fh) gh = fh;
+    int32_t ox = fx + (fw - gw) / 2;
+    int32_t oy = fy + (fh - gh) / 2;
+    if (ox < fx) ox = fx;
+    if (oy < fy) oy = fy;
+    *gx = ox;
+    *gy = oy;
+}
+
+//Событие фокуса GUI-окну (если слот жив)
+static void gui_push_focus(chorus_win_t *w, int focused)
+{
+    if (!w->gui || w->win_id == 0) return;
+    uint32_t ev = utty_win_ev_focus(focused);
+    if (utty_win_push_events(w->win_id, &ev, 1) >= 0)
+    {
+        w->ev_focus = focused;
+    }
+}
+
+//Фокус клавиатуры и события FOCUS по текущему z-порядку.
+//Клавиатура GUI-окна идет в tty его клиента (owner_tty - терминал, из которого
+//клиент запущен; шелл этого терминала в этот момент ждет ребенка и кольцо не читает)
+static void gui_focus_sync(void)
+{
+    if (z_count > 0)
+    {
+        utty_tty_set_focus(wins[z_order[z_count - 1]].tty_id);
+    }
+    else
+    {
+        utty_tty_set_focus(0);
+    }
+    for (int zi = 0; zi < z_count; zi++)
+    {
+        chorus_win_t *w = &wins[z_order[zi]];
+        if (!w->gui) continue;
+        int focused = (zi == z_count - 1) ? 1 : 0;
+        if (w->ev_focus != focused) gui_push_focus(w, focused);
+    }
+}
+
+//Забрать свежий контент GUI-окна из слота в Ring 3 буфер (если поколение росло)
+static void gui_window_fetch(chorus_win_t *w)
+{
+    if (!w->gui_buf || w->gui_w == 0 || w->gui_h == 0) return;
+    if (w->gui_have && w->gui_gen_src == w->gui_gen_copied) return;
+    if (utty_win_get(w->win_id, 0, 0, w->gui_w, w->gui_h,
+                     w->gui_w * w->gui_cpp, w->gui_buf) == WM_OK)
+    {
+        w->gui_gen_copied = w->gui_gen_src;
+        w->gui_have = 1;
+    }
+}
+
+//Контент GUI-окна в канвас: построчная копия из Ring 3 буфера (native формат
+//экрана у слота и канваса совпадает - перекодировки нет)
+static void gui_window_blit(chorus_win_t *w)
+{
+    if (!w->gui_buf || w->gui_w == 0 || w->gui_h == 0) return;
+
+    int32_t fx = w->x + CH_BODY_LEFT;
+    int32_t fy = w->y + CH_BODY_TOP;
+    int32_t fw = w->w - CH_BODY_LEFT - CH_BODY_RIGHT;
+    int32_t fh = w->h - CH_BODY_TOP - CH_BODY_BOTTOM;
+    if (fw <= 0 || fh <= 0) return;
+
+    int32_t gw = (int32_t)w->gui_w;
+    int32_t gh = (int32_t)w->gui_h;
+    if (gw > fw) gw = fw;
+    if (gh > fh) gh = fh;
+
+    int32_t gx, gy;
+    gui_face_origin(w, &gx, &gy);
+
+    uint32_t src_pitch = w->gui_w * w->gui_cpp;
+    size_t rowbytes = (size_t)gw * w->gui_cpp;
+    for (int32_t yy = 0; yy < gh; yy++)
+    {
+        const uint8_t *s = w->gui_buf + (size_t)yy * src_pitch;
+        uint8_t *d = cnv.pix + ((size_t)(gy + yy) * cnv.w + gx) * cnv.cpp;
+        memcpy(d, s, rowbytes);
+    }
+}
+
+//Индекс chorus-окна по GUI-слоту (или -1)
+static int win_by_gui_id(uint32_t win_id)
+{
+    for (int i = 0; i < WM_MAX_WINDOWS; i++)
+    {
+        if (wins[i].used && wins[i].gui && wins[i].win_id == win_id) return i;
+    }
+    return -1;
+}
+
+//Открыть окно по GUI-слоту клиента (найден в gui_scan).
+//Геометрия = контент + декор; титлбар/рамка/кнопки рисует chorus, клиент - лицо
+static int open_gui_window(const wm_win_info_arg_t *wi)
+{
+    int idx = -1;
+    for (int i = 0; i < WM_MAX_WINDOWS; i++)
+    {
+        if (!wins[i].used) { idx = i; break; }
+    }
+    if (idx < 0) return -1;   //нет места: слот продолжит жить без окна
+
+    chorus_win_t *w = &wins[idx];
+    memset(w, 0, sizeof(*w));
+    w->used   = 1;
+    w->gui    = 1;
+    w->win_id = wi->win_id;
+    w->pid    = wi->owner_pid;
+    w->tty_id = wi->owner_tty;          //фокус клавиатуры -> tty клиента
+
+    for (int i = 0; wi->title[i] != '\0' && i < 31; i++) w->name[i] = wi->title[i];
+    w->name[31] = '\0';
+
+    w->gui_w = wi->w;
+    w->gui_h = wi->h;
+    w->gui_cpp = wi->cpp ? wi->cpp : 2;
+    w->gui_buf = (uint8_t *)malloc(w->gui_w * w->gui_h * w->gui_cpp);
+    w->gui_gen_src = wi->dirty_generation;
+    w->gui_gen_copied = 0;
+    w->gui_have = 0;
+    w->ev_mx = 0;
+    w->ev_my = 0;
+    w->ev_btn = 0xFFFFFFFFu;
+    w->ev_focus = -1;
+
+    //Размер окна: контент + декор. Экран клампит (контент может обрезаться)
+    int32_t ww = (int32_t)w->gui_w + CH_BODY_LEFT + CH_BODY_RIGHT;
+    int32_t wh = (int32_t)w->gui_h + CH_BODY_TOP + CH_BODY_BOTTOM;
+    if (ww > (int32_t)scr_w) ww = (int32_t)scr_w;
+    if (wh > (int32_t)scr_h) wh = (int32_t)scr_h;
+
+    //Каскад позиций
+    int used = 0;
+    for (int k = 0; k < WM_MAX_WINDOWS; k++)
+    {
+        if (wins[k].used) used++;
+    }
+    int32_t nx = 40 + (used % 6) * 28;
+    int32_t ny = 28 + (used % 6) * 24;
+    if (nx + ww > (int32_t)scr_w) nx = (int32_t)scr_w - ww;
+    if (ny + wh > (int32_t)scr_h) ny = (int32_t)scr_h - wh;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+
+    w->x = nx;
+    w->y = ny;
+    w->w = ww;
+    w->h = wh;
+    w->maximized = 0;
+
+    z_order[z_count++] = idx;
+    gui_focus_sync();
+    dmg_all();
+    return idx;
+}
+
 //Открыть окно: Слот tty (консоль cols x rows), спавн программы, геометрия.
 //sc = NULL - терминал по умолчанию (cfg_shell, вся сетка)
 static int open_window(chorus_shortcut_t *sc)
@@ -521,7 +717,7 @@ static int open_window(chorus_shortcut_t *sc)
     w->btn_press = -1;
 
     z_order[z_count++] = idx;
-    utty_tty_set_focus(w->tty_id);
+    gui_focus_sync();
     dmg_all();
     return idx;
 }
@@ -533,9 +729,23 @@ static void close_window(int idx)
 
     dmg_all();   //Дырка от окна: Под ним чужие пиксели
 
-    uproc_killtree(w->pid);
-    utty_tty_close(w->tty_id);
+    if (w->gui)
+    {
+        //Клиент GUI-окна: убиваем только его дерево. Терминальный слот не наш
+        //(принадлежит окну терминала, из которого клиент запущен) - не трогаем
+        uproc_killtree(w->pid);
+    }
+    else
+    {
+        uproc_killtree(w->pid);
+        utty_tty_close(w->tty_id);
+    }
 
+    if (w->gui_buf)
+    {
+        free(w->gui_buf);
+        w->gui_buf = NULL;
+    }
     if (w->cells)
     {
         free(w->cells);
@@ -561,15 +771,15 @@ static void close_window(int idx)
         cur_shown = 0;
     }
     if (drag_win == idx) drag_win = -1;
+    if (gui_grab == idx) gui_grab = -1;
     if (press_win == idx)
     {
         press_win = -1;
         press_btn = -1;
     }
 
-    //Фокус новому верхнему окну (или системной консоли)
-    if (z_count > 0) utty_tty_set_focus(wins[z_order[z_count - 1]].tty_id);
-    else             utty_tty_set_focus(0);
+    //Фокус новому верхнему окну (или системной консоли) + события FOCUS
+    gui_focus_sync();
 }
 
 //Поднять окно наверх и отдать ему фокус
@@ -584,7 +794,7 @@ static void raise_window(int idx)
 
     if (zi == z_count - 1)
     {
-        utty_tty_set_focus(wins[idx].tty_id);
+        gui_focus_sync();
         return;
     }
 
@@ -596,7 +806,7 @@ static void raise_window(int idx)
     z_order[z_count - 1] = idx;
 
     dmg_rect(wins[idx].x, wins[idx].y, wins[idx].w, wins[idx].h);
-    utty_tty_set_focus(wins[idx].tty_id);
+    gui_focus_sync();
 }
 
 //Фокус по кругу: Нижнее окно наверх
@@ -606,7 +816,7 @@ static void cycle_focus(void)
     int bottom = z_order[0];
     for (int k = 0; k < z_count - 1; k++) z_order[k] = z_order[k + 1];
     z_order[z_count - 1] = bottom;
-    utty_tty_set_focus(wins[bottom].tty_id);
+    gui_focus_sync();
     dmg_all();
 }
 
@@ -634,6 +844,31 @@ static void toggle_max(int idx)
         w->maximized = 0;
     }
     dmg_all();
+}
+
+//Скан GUI-слотов клиентов (канал клиент -> WM):
+//новые слоты открываются окнами, исчезнувшие (клиент умер) закрываются.
+//Заодно забираем свежее поколение контента для gui_window_fetch
+static void gui_scan(void)
+{
+    for (uint32_t id = 1; id <= WM_GUI_MAX; id++)
+    {
+        wm_win_info_arg_t wi;
+        if (utty_win_query(id, 0, &wi) != WM_OK) continue;
+
+        int idx = win_by_gui_id(id);
+        if (!wi.state)
+        {
+            if (idx >= 0) close_window(idx);   //клиент умер - окно закрывается
+            continue;
+        }
+        if (idx >= 0)
+        {
+            wins[idx].gui_gen_src = wi.dirty_generation;
+            continue;
+        }
+        open_gui_window(&wi);
+    }
 }
 
 //--- Отрисовка окна ---
@@ -664,6 +899,16 @@ static void draw_window(chorus_win_t *w, int is_top)
             int st = (w->btn_press == b) ? 2 : ((w->btn_hover == b) ? 1 : 0);
             if (st != 0) draw_winbtn(w, b, st);
         }
+    }
+
+    //GUI-окно: декор рисует chorus, лицо - клиент (канал клиент -> WM).
+    //Контент забирается из слота при росте поколения, в канвас - при каждой
+    //перерисовке окна (полоса перерисовки перезаливает обои под всем окном)
+    if (w->gui)
+    {
+        gui_window_fetch(w);
+        gui_window_blit(w);
+        return;
     }
 
     //Сетка терминала
@@ -804,6 +1049,10 @@ static void handle_press(int16_t mx, int16_t my)
         {
             if (zi != z_count - 1) raise_window(idx);
 
+            //Нажатие в GUI-окне: захват доставки событий мыши
+            //(клиент получает координаты контента, пока кнопка удерживается)
+            if (w->gui) gui_grab = idx;
+
             int bn = win_btn_at(w, mx, my);
             if (bn >= 0)
             {
@@ -940,6 +1189,58 @@ static void update_btn_hover(void)
     }
 }
 
+//Доставка событий мыши GUI-окнам: координаты контента + кнопки.
+//Цель - окно захвата (там началось удержание кнопки; события идут, пока
+//курсор вне окна), иначе верхнее GUI-окно под курсором.
+//Событие пушится только при изменении координат/кнопок
+static void gui_push_mouse_events(void)
+{
+    int idx = -1;
+    if (gui_grab >= 0)
+    {
+        if (!wins[gui_grab].used || !wins[gui_grab].gui)
+        {
+            gui_grab = -1;
+        }
+        else
+        {
+            idx = gui_grab;
+            if (last_buttons == 0) gui_grab = -1;   //отпускание - последнее событие захвата
+        }
+    }
+    if (idx < 0)
+    {
+        for (int zi = z_count - 1; zi >= 0; zi--)
+        {
+            chorus_win_t *tw = &wins[z_order[zi]];
+            if (tw->gui && mouse_x >= tw->x && mouse_x < tw->x + tw->w &&
+                    mouse_y >= tw->y && mouse_y < tw->y + tw->h)
+            {
+                idx = z_order[zi];
+                break;
+            }
+        }
+    }
+    if (idx < 0) return;
+
+    chorus_win_t *w = &wins[idx];
+    if (!w->gui || w->win_id == 0) return;
+
+    int32_t gx, gy;
+    gui_face_origin(w, &gx, &gy);
+    int32_t cx = (int32_t)mouse_x - gx;
+    int32_t cy = (int32_t)mouse_y - gy;
+    uint32_t btn = last_buttons;
+
+    if (cx == w->ev_mx && cy == w->ev_my && btn == w->ev_btn) return;   //без изменений
+    w->ev_mx = cx;
+    w->ev_my = cy;
+    w->ev_btn = btn;
+
+    uint32_t ev = utty_win_ev_mouse(cx, cy, btn);
+    utty_win_push_events(w->win_id, &ev, 1);
+}
+
 static void handle_mouse(void)
 {
     u_mouse_state_t ms;
@@ -986,6 +1287,7 @@ static void handle_mouse(void)
             }
         }
         last_buttons = btn;
+        gui_push_mouse_events();   //перетаскивание: клиент видит движения
         return;
     }
 
@@ -1001,6 +1303,7 @@ static void handle_mouse(void)
     last_buttons = btn;
 
     update_btn_hover();
+    gui_push_mouse_events();
 }
 
 //--- Ввод: Клавиатура (только глобальные хоткеи из ринга tty WM) ---
@@ -1173,10 +1476,13 @@ int main(int argc, char *argv[])
         //1) Глобальные хоткеи
         handle_keys();
 
-        //2) Мышь (фокус/перетаскивание/кнопки/ярлыки)
+        //2) GUI-окна клиентов: новые слоты и исчезнувшие (канал клиент -> WM)
+        gui_scan();
+
+        //3) Мышь (фокус/перетаскивание/кнопки/ярлыки + события GUI-окнам)
         handle_mouse();
 
-        //3) Умершие дети: приложение завершилось - окно закрывается
+        //4) Умершие дети: приложение завершилось - окно закрывается
         for (int i = 0; i < WM_MAX_WINDOWS; i++)
         {
             if (wins[i].used && uproc_wait_poll(wins[i].pid) == 0)
@@ -1185,11 +1491,13 @@ int main(int argc, char *argv[])
             }
         }
 
-        //4) Состояние терминалов: изменения сетки + курсор верхнего окна
+        //5) Состояние терминалов: изменения сетки + курсор верхнего окна
         for (int zi = 0; zi < z_count; zi++)
         {
             int idx = z_order[zi];
             chorus_win_t *w = &wins[idx];
+            if (w->gui) continue;   //GUI-окна не читают tty (иначе сбивают
+                                    //bbox/поколение терминала того же слота)
             wm_tty_info_t info;
             if (utty_tty_query(w->tty_id, 1, &info) != WM_OK) continue;
 
@@ -1228,7 +1536,7 @@ int main(int argc, char *argv[])
             }
         }
 
-        //5) Перерисовка накопленной зоны
+        //6) Перерисовка накопленной зоны
         if (dmg_y0 >= 0)
         {
             composite_band(dmg_y0, dmg_y1);

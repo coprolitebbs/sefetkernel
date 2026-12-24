@@ -54,6 +54,34 @@
                                  //eax = 1 - WM зарегистрирован, экран в делегированном режиме
                                  //(прямые fb-сисколлы чужим процессам запрещены), 0 - экран свободен
 
+//=== GUI-слоты: Канал канвасов "клиент -> WM" ===
+//Клиент (любая залогиненная задача) рисует окно в собственный канвас и выкладывает
+//его в ядерный буфер GUI-слота (WM_OP_WIN_PUT).
+//Ядро помечает слот измененным (генерация + bbox).
+//WM находит слоты через WM_OP_WIN_QUERY, забирает пиксели
+//(WM_OP_WIN_GET) и композирует как обычные окна (декор рисует WM, клиент - лицо).
+//События (мышь в координатах контента, фокус) WM кладет в кольцо слота
+//(WM_OP_WIN_PUSH_EVENTS), клиент читает (WM_OP_WIN_GET_EVENTS).
+#define WM_OP_WIN_OPEN       12  //Открыть GUI-слот: uarg = wm_win_open_arg_t.
+                                 //Доступно любой залогиненной задаче (не только WM),
+                                 //требует зарегистрированного WM (иначе WM_ERR_STATE).
+                                 //Ядро выделяет буфер w*h*cpp (native формат экрана).
+                                 //-> eax = win_id (1..WM_GUI_MAX) или WM_ERR_*
+#define WM_OP_WIN_CLOSE      13  //Закрыть GUI-слот: uarg = wm_win_pix_arg_t (нужен только win_id).
+                                 //Владелец или WM. Буфер освобождается (при смерти владельца
+                                 //слоты закрываются сами)
+#define WM_OP_WIN_PUT        14  //Выложить регион канваса в слот: uarg = wm_win_pix_arg_t.
+                                 //Только владелец. Копия построчно из Ring 3 буфера клиента,
+                                 //поколение++, bbox объединяется
+#define WM_OP_WIN_GET        15  //Копия региона слота наружу: uarg = wm_win_pix_arg_t.
+                                 //Только WM (композинг)
+#define WM_OP_WIN_QUERY      16  //Состояние GUI-слота: uarg = wm_win_info_arg_t.
+                                 //Доступно всем залогиненным задачам; reset_bbox - только WM
+#define WM_OP_WIN_PUSH_EVENTS 17 //События окна в кольцо слота: uarg = wm_win_ev_arg_t.
+                                 //Только WM; при переполнении кольца лишние отбрасываются
+#define WM_OP_WIN_GET_EVENTS 18  //Чтение событий окна из кольца: uarg = wm_win_ev_arg_t.
+                                 //Только владелец. -> eax = сколько событий прочитано
+
 //коды возврата SYS_WM_IOCTL / SYS_PROC
 #define WM_OK            0
 #define WM_ERR_BADARG   -1    //плохой uarg/указатель/диапазон
@@ -65,6 +93,23 @@
 #define WM_TTY_AUTO      0xFFFFFFFFu   //WM_OP_TTY_OPEN: Выбрать свободный слот автоматически
 #define WM_HOTKEY_MAX    8             //Размер таблицы глобальных хоткеев WM
 #define WM_CELL_TRANSPARENT 0xFFFFFFFFu //bg ячейки "без заливки"
+
+//=== GUI-слоты: Константы ===
+#define WM_GUI_MAX       8             //Максимум GUI-окон в системе
+#define WM_GUI_MAX_PIX   (800u * 600u) //Лимит пикселей контента одного окна
+#define WM_GUI_EV_RING   64            //Емкость кольца событий окна
+
+//Упаковка события окна (32 бита): type в битах 30..31.
+//MOUSE: биты 0..9 - x контента + 512 (диапазон -512..511), биты 10..19 - y + 512,
+//       биты 20..22 - кнопки (бит0 left, бит1 right, бит2 middle)
+//FOCUS: биты 0..0 - 1 = окно получило фокус, 0 = потеряло
+#define WM_GUI_EV_TYPE_MOUSE   0x00000000u
+#define WM_GUI_EV_TYPE_FOCUS   0x40000000u
+#define WM_GUI_EV_TYPE_MASK    0xC0000000u
+#define WM_GUI_EV_X_OFF        512
+#define WM_GUI_EV_COORD_MASK   0x3FFu
+#define WM_GUI_EV_BTN_SHIFT    20
+#define WM_GUI_EV_BTN_MASK     0x7u
 
 //Ячейка сетки терминала (ABI-копия console_cell_t из include-kernel/kconsole.h)
 typedef struct
@@ -133,6 +178,49 @@ typedef struct
     const char *cmdline;                   //argv или NULL (без перенаправлений >/<)
 } wm_spawn_arg_t;
 
+//=== GUI-слоты: Структуры аргументов ===
 
+typedef struct
+{
+    //in:
+    uint32_t w, h;                         //размер контента в пикселях (1..WM_GUI_MAX_PIX)
+    const char *title;                     //заголовок титлбара (NULL = имя процесса)
+    //out:
+    uint32_t win_id;                       //1..WM_GUI_MAX, 0 = отказ
+    uint32_t cpp;                          //байт на пиксель буфера (native формат экрана)
+} wm_win_open_arg_t;
+
+//PUT/GET пикселей и WIN_CLOSE (нужен только win_id)
+typedef struct
+{
+    uint32_t win_id;
+    uint32_t x, y, w, h;                   //регион контента (WIN_CLOSE не читает)
+    uint32_t pitch;                        //pitch буфера Ring 3 в байтах (строки региона)
+    void *pix;                             //PUT: источник, GET: приемник
+} wm_win_pix_arg_t;
+
+typedef struct
+{
+    //in:
+    uint32_t win_id;
+    uint32_t reset_bbox;                   //1 = после чтения сбросить bbox (использует WM)
+    //out:
+    uint32_t state;                        //1 = слот открыт, 0 = нет такого/закрыт
+    uint32_t w, h;                         //размер контента
+    uint32_t cpp;
+    uint32_t owner_pid;
+    uint32_t owner_tty;                    //tty клиента (для фокуса клавиатуры)
+    char     title[32];
+    uint32_t dirty_generation;
+    uint32_t bbox_x, bbox_y, bbox_w, bbox_h;
+} wm_win_info_arg_t;
+
+typedef struct
+{
+    uint32_t win_id;
+    uint32_t count;                        //PUSH: сколько событий в events
+    uint32_t max;                          //GET: емкость буфера (PUSH не читает)
+    uint32_t *events;                      //PUSH: источник, GET: приемник
+} wm_win_ev_arg_t;
 
 #endif

@@ -29,6 +29,7 @@
 #include "include-kernel/lib.h"
 #include "include-kernel/drv_user.h"
 #include "include-kernel/comdebug.h"
+#include "include-kernel/graphic_layer.h"
 #include "userspace/include/syscall.h"
 #include "userspace/include/wm_ioctl_op.h"
 
@@ -54,9 +55,154 @@ static wm_registry_t wm_reg;
 static uint32_t wm_hotkeys[WM_HOTKEY_MAX];
 static uint32_t wm_hotkey_count = 0;
 
+//=== GUI-слоты: Канал канвасов "клиент -> WM" ===
+//Клиент рисует окно в свой канвас и выкладывает его в ядерный буфер слота
+//(WIN_PUT), WM забирает пиксели (WIN_GET) и композирует.
+//Буфер - в native формате экрана, поэтому WM копирует строки без перекодировки.
+//События (мышь в координатах контента, фокус) WM кладет в кольцо слота.
+typedef struct
+{
+    bool     used;
+    uint32_t owner_pid;
+    uint32_t owner_tty;            //tty клиента (для маршрутизации фокуса клавиатуры)
+    uint32_t w, h;                 //размер контента в пикселях
+    uint32_t cpp;                  //байт на пиксель (native формат экрана)
+    uint8_t *pix;                  //буфер w*h*cpp (kernel heap)
+    uint32_t dirty_generation;     //растет при каждом WIN_PUT
+    bool     dirty_any;
+    uint32_t bbox_x0, bbox_y0, bbox_x1, bbox_y1;   //включительно
+    char     title[32];
+    uint32_t ev[WM_GUI_EV_RING];   //кольцо событий окна
+    uint32_t ev_head, ev_tail;     //head - позиция записи, tail - чтения
+} wm_gui_win_t;
+
+static wm_gui_win_t wm_gui_wins[WM_GUI_MAX];
+
+//Формат экрана: cpp активного режима (0 - графика недоступна)
+static uint32_t wm_gui_fb_mode(gr_mode_info_t *out)
+{
+    if (gr_get_current_mode(out) == GR_OK &&
+            out->xres != 0 && out->yres != 0 &&
+            out->bpp != 0 && (out->bpp == 16 || out->bpp == 24 || out->bpp == 32))
+    {
+        return out->bpp / 8;
+    }
+    return 0;
+}
+
+//Освободить слот (pix в kernel heap, kfree со спинлоком - безопасно из cleanup_tasks)
+static void wm_gui_reset(uint32_t idx)
+{
+    wm_gui_win_t *g = &wm_gui_wins[idx];
+    if (g->pix)
+    {
+        kfree(g->pix);
+        g->pix = NULL;
+    }
+    memset(g, 0, sizeof(*g));
+}
+
+//Смерть владельца: Его GUI-слоты закрываются, WM узнает через WIN_QUERY (state = 0)
+static void wm_gui_cleanup_pid(uint32_t pid)
+{
+    for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+    {
+        if (wm_gui_wins[i].used && wm_gui_wins[i].owner_pid == pid)
+        {
+            com_puts("[WM] gui slot closed (owner died), id=");
+            com_puthex(i + 1);
+            com_puts("\n");
+            wm_gui_reset(i);
+        }
+    }
+}
+
+//Отметить регион контента измененным (bbox объединяется, поколение растет)
+static void wm_gui_mark(wm_gui_win_t *g, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    if (x >= g->w || y >= g->h) return;
+    if (x + w > g->w) w = g->w - x;
+    if (y + h > g->h) h = g->h - y;
+    if (w == 0 || h == 0) return;
+
+    uint32_t x1 = x + w - 1;
+    uint32_t y1 = y + h - 1;
+    if (!g->dirty_any)
+    {
+        g->bbox_x0 = x;
+        g->bbox_y0 = y;
+        g->bbox_x1 = x1;
+        g->bbox_y1 = y1;
+        g->dirty_any = true;
+    }
+    else
+    {
+        if (x < g->bbox_x0) g->bbox_x0 = x;
+        if (y < g->bbox_y0) g->bbox_y0 = y;
+        if (x1 > g->bbox_x1) g->bbox_x1 = x1;
+        if (y1 > g->bbox_y1) g->bbox_y1 = y1;
+    }
+    g->dirty_generation++;
+}
+
+//Кольцо событий: Та же дисциплина cli, что у wm_push_event
+//(PUT кладет WM из syscall-контекста, GET читает клиент)
+static uint32_t wm_gui_ev_push(wm_gui_win_t *g, const uint32_t *events, uint32_t count)
+{
+    uint32_t efl;
+    __asm__ __volatile__("pushfl\n\tpopl %0\n\tcli" : "=r"(efl) : : "memory");
+    uint32_t pushed = 0;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        uint32_t next = (g->ev_head + 1) % WM_GUI_EV_RING;
+        if (next == g->ev_tail) break;   //кольцо полно - лишнее отбрасывается
+        g->ev[g->ev_head] = events[i];
+        g->ev_head = next;
+        pushed++;
+    }
+    __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(efl) : "memory");
+    return pushed;
+}
+
+static uint32_t wm_gui_ev_pop(wm_gui_win_t *g, uint32_t *out, uint32_t max)
+{
+    uint32_t efl;
+    __asm__ __volatile__("pushfl\n\tpopl %0\n\tcli" : "=r"(efl) : : "memory");
+    uint32_t n = 0;
+    while (n < max && g->ev_tail != g->ev_head)
+    {
+        out[n++] = g->ev[g->ev_tail];
+        g->ev_tail = (g->ev_tail + 1) % WM_GUI_EV_RING;
+    }
+    __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(efl) : "memory");
+    return n;
+}
+
+//GUI-слот по id (1..WM_GUI_MAX) или NULL
+static wm_gui_win_t *wm_gui_by_id(uint32_t win_id)
+{
+    if (win_id == 0 || win_id > WM_GUI_MAX) return NULL;
+    wm_gui_win_t *g = &wm_gui_wins[win_id - 1];
+    return g->used ? g : NULL;
+}
+
+//Проверка региона контента (WIN_PUT/WIN_GET)
+static bool wm_gui_rect_ok(const wm_gui_win_t *g, const wm_win_pix_arg_t *a)
+{
+    if (a->w == 0 || a->h == 0) return false;
+    if (a->x >= g->w || a->y >= g->h) return false;
+    if (a->x + a->w > g->w || a->y + a->h > g->h) return false;
+    if (a->pitch < a->w * g->cpp) return false;   //строки региона обязаны помещаться
+    return true;
+}
+
 void wm_user_init(void)
 {
     memset(&wm_reg, 0, sizeof(wm_reg));
+    for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+    {
+        memset(&wm_gui_wins[i], 0, sizeof(wm_gui_wins[i]));
+    }
     wm_hotkey_count = 0;
 }
 
@@ -73,6 +219,9 @@ bool wm_fb_locked(void)
 
 void wm_user_on_task_death(uint32_t pid)
 {
+    //GUI-слоты умершего клиента закрываются всегда (WM узнает через WIN_QUERY)
+    wm_gui_cleanup_pid(pid);
+
     if (!wm_reg.registered || wm_reg.owner_pid != pid) return;
     //Реестр гасим сразу, остальную развалку делает watchdog-поток (task.c)
     //в безопасном контексте задачи:
@@ -256,6 +405,266 @@ void systemcall_wm_ioctl(struct regs *r)
         com_puts("\n");
         r->eax = WM_OK;
         return;
+    }
+
+    //=== GUI-слоты (оп-коды 12..18) ===
+    //Операции клиентов (OPEN/QUERY/PUT/CLOSE/GET_EVENTS) и WM (GET/PUSH_EVENTS)
+    //с индивидуальными правами, поэтому до общего фильтра "только WM"
+    if (op >= WM_OP_WIN_OPEN && op <= WM_OP_WIN_GET_EVENTS)
+    {
+        //Общие проверки: uarg и залогиненность (UID_NOBODY окон не открывает)
+        if (current_task->uid == UID_NOBODY)
+        {
+            r->eax = (uint32_t)WM_ERR_PERM;
+            return;
+        }
+
+        switch (op)
+        {
+        case WM_OP_WIN_OPEN:
+        {
+            if (!uarg || size < sizeof(wm_win_open_arg_t) ||
+                    !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_open_arg_t)))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            wm_win_open_arg_t *a = (wm_win_open_arg_t *)uarg;
+
+            //Композировать некому: прямые fb-сисколлы и так свободны
+            if (!wm_reg.registered)
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;
+                return;
+            }
+            gr_mode_info_t m;
+            uint32_t cpp = wm_gui_fb_mode(&m);
+            if (cpp == 0)
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;
+                return;
+            }
+            //Размер контента: Лимит пикселей и не больше экрана
+            if (a->w == 0 || a->h == 0 ||
+                    (uint64_t)a->w * (uint64_t)a->h > WM_GUI_MAX_PIX ||
+                    a->w > m.xres || a->h > m.yres)
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            int slot = -1;
+            for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+            {
+                if (!wm_gui_wins[i].used) { slot = (int)i; break; }
+            }
+            if (slot < 0)
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;   //свободных слотов нет
+                return;
+            }
+            uint8_t *buf = (uint8_t *)kmalloc(a->w * a->h * cpp);
+            if (!buf)
+            {
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+            wm_gui_win_t *g = &wm_gui_wins[slot];
+            memset(g, 0, sizeof(*g));
+            g->used      = true;
+            g->owner_pid = current_task->pid;
+            g->owner_tty = (current_task->tty_id < TTY_TERMINALS_COUNT)
+                           ? current_task->tty_id : 0;
+            g->w   = a->w;
+            g->h   = a->h;
+            g->cpp = cpp;
+            g->pix = buf;
+            g->dirty_generation = 1;
+            g->bbox_x0 = 0;
+            g->bbox_y0 = 0;
+            g->bbox_x1 = a->w - 1;
+            g->bbox_y1 = a->h - 1;
+            g->dirty_any = true;
+            //Заголовок титлбара: от клиента, иначе имя процесса
+            if (a->title && wm_copy_user_str(a->title, g->title, sizeof(g->title)) != WM_OK)
+            {
+                g->title[0] = '\0';
+            }
+            if (g->title[0] == '\0')
+            {
+                for (uint32_t i = 0;
+                        i < sizeof(g->title) - 1 && current_task->name[i] != '\0'; i++)
+                {
+                    g->title[i] = current_task->name[i];
+                }
+                g->title[sizeof(g->title) - 1] = '\0';
+            }
+            a->win_id = (uint32_t)slot + 1;
+            a->cpp    = cpp;
+            com_puts("[WM] gui slot opened, id=");
+            com_puthex(a->win_id);
+            com_puts(" pid=");
+            com_puthex(g->owner_pid);
+            com_puts("\n");
+            r->eax = WM_OK;
+            return;
+        }
+
+        case WM_OP_WIN_QUERY:
+        {
+            if (!uarg || size < sizeof(wm_win_info_arg_t) ||
+                    !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_info_arg_t)))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            wm_win_info_arg_t *a = (wm_win_info_arg_t *)uarg;
+            wm_gui_win_t *g = wm_gui_by_id(a->win_id);
+            if (!g)
+            {
+                //Мягкий ответ: слота нет (не открыт или уже закрыт)
+                a->state = 0;
+                r->eax = WM_OK;
+                return;
+            }
+            a->state   = 1;
+            a->w   = g->w;
+            a->h   = g->h;
+            a->cpp = g->cpp;
+            a->owner_pid = g->owner_pid;
+            a->owner_tty = g->owner_tty;
+            for (uint32_t i = 0; i < sizeof(a->title); i++) a->title[i] = g->title[i];
+            a->dirty_generation = g->dirty_generation;
+            if (g->dirty_any)
+            {
+                a->bbox_x = g->bbox_x0;
+                a->bbox_y = g->bbox_y0;
+                a->bbox_w = g->bbox_x1 - g->bbox_x0 + 1;
+                a->bbox_h = g->bbox_y1 - g->bbox_y0 + 1;
+            }
+            else
+            {
+                a->bbox_x = 0;
+                a->bbox_y = 0;
+                a->bbox_w = 0;
+                a->bbox_h = 0;
+            }
+            if (a->reset_bbox) g->dirty_any = false;
+            r->eax = WM_OK;
+            return;
+        }
+
+        case WM_OP_WIN_PUT:
+        {
+            if (!uarg || size < sizeof(wm_win_pix_arg_t) ||
+                    !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_pix_arg_t)))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            wm_win_pix_arg_t *a = (wm_win_pix_arg_t *)uarg;
+            wm_gui_win_t *g = wm_gui_by_id(a->win_id);
+            if (!g)
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;
+                return;
+            }
+            if (g->owner_pid != current_task->pid)
+            {
+                r->eax = (uint32_t)WM_ERR_PERM;
+                return;
+            }
+            if (!a->pix || !wm_gui_rect_ok(g, a))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            //Построчная копия из Ring 3: каждая строка региона обязана быть
+            //замаплена у клиента (page fault в ядре недопустим)
+            uint32_t rowbytes = a->w * g->cpp;
+            uint32_t sx = a->x * g->cpp;
+            for (uint32_t rr = 0; rr < a->h; rr++)
+            {
+                const uint8_t *srow = (const uint8_t *)a->pix
+                                      + (size_t)rr * a->pitch + sx;
+                if (!drv_user_check_ptr((uint32_t)srow, rowbytes))
+                {
+                    r->eax = (uint32_t)WM_ERR_BADARG;
+                    return;
+                }
+                memcpy(g->pix + ((size_t)(a->y + rr) * g->w + a->x) * g->cpp,
+                       srow, rowbytes);
+            }
+            wm_gui_mark(g, a->x, a->y, a->w, a->h);
+            r->eax = WM_OK;
+            return;
+        }
+
+        case WM_OP_WIN_CLOSE:
+        {
+            if (!uarg || size < sizeof(wm_win_pix_arg_t) ||
+                    !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_pix_arg_t)))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            wm_win_pix_arg_t *a = (wm_win_pix_arg_t *)uarg;
+            wm_gui_win_t *g = wm_gui_by_id(a->win_id);
+            if (!g)
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;
+                return;
+            }
+            //Владелец или WM
+            if (g->owner_pid != current_task->pid &&
+                    current_task->pid != wm_reg.owner_pid)
+            {
+                r->eax = (uint32_t)WM_ERR_PERM;
+                return;
+            }
+            wm_gui_reset(a->win_id - 1);
+            r->eax = WM_OK;
+            return;
+        }
+
+        case WM_OP_WIN_GET_EVENTS:
+        {
+            if (!uarg || size < sizeof(wm_win_ev_arg_t) ||
+                    !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_ev_arg_t)))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            wm_win_ev_arg_t *a = (wm_win_ev_arg_t *)uarg;
+            wm_gui_win_t *g = wm_gui_by_id(a->win_id);
+            if (!g)
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;
+                return;
+            }
+            if (g->owner_pid != current_task->pid)
+            {
+                r->eax = (uint32_t)WM_ERR_PERM;
+                return;
+            }
+            if (a->max == 0)
+            {
+                r->eax = 0;
+                return;
+            }
+            if (!a->events ||
+                    !drv_user_check_ptr((uint32_t)a->events, a->max * sizeof(uint32_t)))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            r->eax = wm_gui_ev_pop(g, a->events, a->max);
+            return;
+        }
+
+        default:
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
     }
 
     //Все остальные операции - только зарегистрированному WM
@@ -584,6 +993,75 @@ void systemcall_wm_ioctl(struct regs *r)
         new_task->tty_id = slot;
         kernel_schedule_lock = saved_sched_lock;
         r->eax = new_task->pid;
+        return;
+    }
+
+    case WM_OP_WIN_GET:
+    {
+        if (!uarg || size < sizeof(wm_win_pix_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_pix_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_win_pix_arg_t *a = (wm_win_pix_arg_t *)uarg;
+        wm_gui_win_t *g = wm_gui_by_id(a->win_id);
+        if (!g)
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;
+            return;
+        }
+        if (!a->pix || !wm_gui_rect_ok(g, a))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        //Построчная копия в буфер WM: Каждая строка приемника обязана быть
+        //замаплена у WM (page fault в ядре недопустим)
+        uint32_t rowbytes = a->w * g->cpp;
+        uint32_t sx = a->x * g->cpp;
+        for (uint32_t rr = 0; rr < a->h; rr++)
+        {
+            const uint8_t *srow = g->pix + ((size_t)(a->y + rr) * g->w + a->x) * g->cpp;
+            uint8_t *drow = (uint8_t *)a->pix + (size_t)rr * a->pitch + sx;
+            if (!drv_user_check_ptr((uint32_t)drow, rowbytes))
+            {
+                r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            memcpy(drow, srow, rowbytes);
+        }
+        r->eax = WM_OK;
+        return;
+    }
+
+    case WM_OP_WIN_PUSH_EVENTS:
+    {
+        if (!uarg || size < sizeof(wm_win_ev_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_ev_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_win_ev_arg_t *a = (wm_win_ev_arg_t *)uarg;
+        wm_gui_win_t *g = wm_gui_by_id(a->win_id);
+        if (!g)
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;
+            return;
+        }
+        if (a->count == 0)
+        {
+            r->eax = 0;
+            return;
+        }
+        if (!a->events ||
+                !drv_user_check_ptr((uint32_t)a->events, a->count * sizeof(uint32_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        r->eax = wm_gui_ev_push(g, a->events, a->count);
         return;
     }
 

@@ -78,4 +78,81 @@ int utty_tty_get_cells(uint32_t tty_id, uint32_t row, uint32_t col,
 //Запуск процесса в терминале окна. >= 0 = pid, < 0 = WM_ERR_*
 int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline);
 
+//=== GUI-слоты: Канал канвасов "клиент -> WM" ===
+//Клиент рисует окно в собственный канвас (ugui) и выкладывает его в GUI-слот;
+//chorus композирует слоты как окна. Работает только под зарегистрированным WM.
+
+//Открыть GUI-слот (контент w x h пикселей). title - заголовок титлбара
+//(NULL = имя процесса). На выходе win_id и cpp (байт на пиксель, native формат
+//экрана - канвас клиента обязан совпадать с ним). 0 = успех
+int utty_win_open(uint32_t w, uint32_t h, const char *title,
+                  uint32_t *win_id, uint32_t *cpp);
+
+//Закрыть GUI-слот (при смерти владельца закрывается сам). 0 = успех
+int utty_win_close(uint32_t win_id);
+
+//Выложить регион [x,y,w,h] контента из канваса (pitch в байтах) в слот.
+//0 = успех
+int utty_win_put(uint32_t win_id, uint32_t x, uint32_t y,
+                 uint32_t w, uint32_t h, uint32_t pitch, const void *pix);
+
+//Копия региона контента слота в буфер (использует WM). 0 = успех
+int utty_win_get(uint32_t win_id, uint32_t x, uint32_t y,
+                 uint32_t w, uint32_t h, uint32_t pitch, void *pix);
+
+//Состояние GUI-слота. reset_bbox - сбросить bbox после чтения (для WM).
+//0 = успех (out->state = 1, слот открыт; 0 - слота нет)
+int utty_win_query(uint32_t win_id, uint32_t reset_bbox, wm_win_info_arg_t *out);
+
+//Положить события в кольцо окна (использует WM). >= 0 = сколько положено
+int utty_win_push_events(uint32_t win_id, const uint32_t *events, uint32_t count);
+
+//Прочитать события окна. >= 0 = сколько прочитано
+int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max);
+
+//Упаковка/распаковка событий окна (см. wm_ioctl_op.h)
+static inline uint32_t utty_win_ev_mouse(int32_t x, int32_t y, uint32_t buttons)
+{
+    int32_t px = x + WM_GUI_EV_X_OFF;
+    int32_t py = y + WM_GUI_EV_X_OFF;
+    if (px < 0) px = 0;
+    if (px > (int32_t)WM_GUI_EV_COORD_MASK) px = (int32_t)WM_GUI_EV_COORD_MASK;
+    if (py < 0) py = 0;
+    if (py > (int32_t)WM_GUI_EV_COORD_MASK) py = (int32_t)WM_GUI_EV_COORD_MASK;
+    return WM_GUI_EV_TYPE_MOUSE |
+           ((uint32_t)px & WM_GUI_EV_COORD_MASK) |
+           (((uint32_t)py & WM_GUI_EV_COORD_MASK) << 10) |
+           ((buttons & WM_GUI_EV_BTN_MASK) << WM_GUI_EV_BTN_SHIFT);
+}
+
+static inline uint32_t utty_win_ev_focus(int focused)
+{
+    return WM_GUI_EV_TYPE_FOCUS | (focused ? 1u : 0u);
+}
+
+static inline uint32_t utty_win_ev_type(uint32_t ev)
+{
+    return ev & WM_GUI_EV_TYPE_MASK;
+}
+
+static inline int32_t utty_win_ev_x(uint32_t ev)
+{
+    return (int32_t)(ev & WM_GUI_EV_COORD_MASK) - WM_GUI_EV_X_OFF;
+}
+
+static inline int32_t utty_win_ev_y(uint32_t ev)
+{
+    return (int32_t)((ev >> 10) & WM_GUI_EV_COORD_MASK) - WM_GUI_EV_X_OFF;
+}
+
+static inline uint32_t utty_win_ev_buttons(uint32_t ev)
+{
+    return (ev >> WM_GUI_EV_BTN_SHIFT) & WM_GUI_EV_BTN_MASK;
+}
+
+static inline int utty_win_ev_focus_value(uint32_t ev)
+{
+    return (int)(ev & 1u);
+}
+
 #endif

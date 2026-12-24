@@ -133,3 +133,88 @@ int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline)
     arg.cmdline = cmdline;
     return utty_ioctl(WM_OP_TTY_SPAWN, &arg, sizeof(arg));
 }
+
+//=== GUI-слоты: Канал канвасов "клиент -> WM" ===
+
+int utty_win_open(uint32_t w, uint32_t h, const char *title,
+                  uint32_t *win_id, uint32_t *cpp)
+{
+    wm_win_open_arg_t arg;
+    arg.w     = w;
+    arg.h     = h;
+    arg.title = title;
+    arg.win_id = 0;
+    arg.cpp    = 0;
+    int ret = utty_ioctl(WM_OP_WIN_OPEN, &arg, sizeof(arg));
+    if (ret == WM_OK)
+    {
+        if (win_id) *win_id = arg.win_id;
+        if (cpp)    *cpp    = arg.cpp;
+    }
+    return ret;
+}
+
+int utty_win_close(uint32_t win_id)
+{
+    wm_win_pix_arg_t arg;
+    arg.win_id = win_id;
+    arg.x = arg.y = arg.w = arg.h = arg.pitch = 0;
+    arg.pix = NULL;
+    return utty_ioctl(WM_OP_WIN_CLOSE, &arg, sizeof(arg));
+}
+
+int utty_win_put(uint32_t win_id, uint32_t x, uint32_t y,
+                 uint32_t w, uint32_t h, uint32_t pitch, const void *pix)
+{
+    wm_win_pix_arg_t arg;
+    arg.win_id = win_id;
+    arg.x = x;
+    arg.y = y;
+    arg.w = w;
+    arg.h = h;
+    arg.pitch = pitch;
+    arg.pix = (void *)pix;
+    return utty_ioctl(WM_OP_WIN_PUT, &arg, sizeof(arg));
+}
+
+int utty_win_get(uint32_t win_id, uint32_t x, uint32_t y,
+                 uint32_t w, uint32_t h, uint32_t pitch, void *pix)
+{
+    wm_win_pix_arg_t arg;
+    arg.win_id = win_id;
+    arg.x = x;
+    arg.y = y;
+    arg.w = w;
+    arg.h = h;
+    arg.pitch = pitch;
+    arg.pix = pix;
+    return utty_ioctl(WM_OP_WIN_GET, &arg, sizeof(arg));
+}
+
+int utty_win_query(uint32_t win_id, uint32_t reset_bbox, wm_win_info_arg_t *out)
+{
+    if (!out) return WM_ERR_BADARG;
+    out->win_id     = win_id;
+    out->reset_bbox = reset_bbox;
+    return utty_ioctl(WM_OP_WIN_QUERY, out, sizeof(*out));
+}
+
+int utty_win_push_events(uint32_t win_id, const uint32_t *events, uint32_t count)
+{
+    wm_win_ev_arg_t arg;
+    arg.win_id = win_id;
+    arg.count  = count;
+    arg.max    = 0;
+    arg.events = (uint32_t *)events;
+    return utty_ioctl(WM_OP_WIN_PUSH_EVENTS, &arg, sizeof(arg));
+}
+
+int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max)
+{
+    wm_win_ev_arg_t arg;
+    arg.win_id = win_id;
+    arg.count  = 0;
+    arg.max    = max;
+    arg.events = events;
+    return utty_ioctl(WM_OP_WIN_GET_EVENTS, &arg, sizeof(arg));
+}

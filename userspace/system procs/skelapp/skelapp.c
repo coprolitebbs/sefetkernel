@@ -26,12 +26,16 @@
 //- фокус по клику и TAB, ввод текста (raw-сканкоды + SYS_LOCALE_GET_KEYMAP),
 //- частичная перерисовка (полный кадр - при старте и по dirty-флагам).
 
-//Модель работы с экраном (этап 1): Пока у chorus нет канала канвасов
-//"клиент -> WM" (отдельная работа - общая память клиент/WM), приложение
-//рисует окно в собственный канвас на весь экран и выкладывает его через
-//SYS_FB_BLIT, как glogin. Все обращения к экрану сосредоточены в
-//skel_render()/skel_render_partial() - при появлении канала у chorus меняются только они,
-//логика (виджеты/коллбеки) переносится как есть.
+//Модель работы с экраном: два режима, все обращения к экрану сосредоточены в
+//skel_render()/skel_render_partial()/skel_blit() - логика (виджеты/коллбеки) общая.
+//- Под оконным менеджером (chorus): канал канвасов "клиент -> WM" (WM_OP_WIN_*).
+//  Приложение открывает GUI-слот (utty_win_open), рисует ЛИЦО окна (декор -
+//  титлбар/рамка/кнопки - рисует chorus) в канвас контента 272x146 и выкладывает
+//  его в слот (utty_win_put). Мышь/фокус приходят событиями из кольца слота
+//  (utty_win_get_events), клавиатура - из tty (фокус окна chorus доставляет в tty
+//  клиента). Смерть процесса закрывает слот - chorus закрывает окно.
+//- Без WM (консоль): Канвас на весь экран, выкладка через SYS_FB_BLIT, как glogin,
+//  декор окна рисует сам клиент (ugui_window), мышь через u_mouse_poll.
 
 //Окно демонстрирует:
 //  Имя:      [edit-поле]
@@ -54,6 +58,18 @@
 #define WM_CFG_PATH        "/config/wm/config.cfg"
 #define ATLAS_DEFAULT      "/config/wm/img/wmatlas.png"
 #define CURSORS_DEFAULT    "/config/wm/img/wmcursors.png"
+
+//--- GUI-режим (канал клиент -> WM) ---
+
+//Контент GUI-окна: лицо chorus-окна 280x172 (декор 8x26 рисует WM)
+#define SK_GUI_W           272
+#define SK_GUI_H           146
+//Цвет лица PANEL (совпадает с атласом) - фон контента
+#define SK_FACE_BG         0x00C6C6C6
+//Смещение лица окна от левого верха окна в прямом режиме (1px рамка +
+//титлбар 18 + 3px бевел PANEL)
+#define SK_FACE_DX         4
+#define SK_FACE_DY         22
 
 //--- Состояние интерфейса ---
 
@@ -91,7 +107,13 @@ typedef struct
     bool     dirty_btn[2];
     bool     dirty_msg;
     bool     have_mouse;
-    //Кнопка close титлбара: нажатие/отпускание/запрос закрытия
+    //Мышь (в GUI-режиме - координаты контента из событий WM)
+    int16_t  mouse_x, mouse_y;
+    uint8_t  last_buttons;
+    //Режим экрана: 1 - GUI-окно под WM (канал клиент -> WM), 0 - весь экран
+    int      gui;
+    uint32_t win_id;               //GUI-слот (GUI-режим)
+    //Кнопка close титлбара (только прямой режим): нажатие/отпускание/закрытие
     bool     tb_pressed;
     bool     tb_closed;
 } skel_ui_t;
@@ -105,10 +127,29 @@ static bool pt_in(const ugui_rect_t *r, int16_t x, int16_t y)
     return (x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h);
 }
 
+//Левый верх лица окна в координатах канваса (GUI-режим: канвас и есть лицо)
+static int32_t skel_bx(void)
+{
+    return ui.gui ? 0 : (ui.win_x + SK_FACE_DX);
+}
+
+static int32_t skel_by(void)
+{
+    return ui.gui ? 0 : (ui.win_y + SK_FACE_DY);
+}
+
+//Ширина лица окна в координатах канваса
+static int32_t skel_face_w(void)
+{
+    return ui.gui ? (int32_t)SK_GUI_W : (ui.win_w - 2 * SK_FACE_DX);
+}
+
 //Кнопка close титлбара (единственная, UGUI_BTN_CLOSE): геометрия как в ugui
-//(отступ 2px от рамки, справа, 14x14)
+//(отступ 2px от рамки, справа, 14x14). Только прямой режим - под WM декор
+//рисует chorus и его кнопки
 static bool pt_in_closebtn(int16_t x, int16_t y)
 {
+    if (ui.gui) return false;
     return (x >= ui.win_x + ui.win_w - 2 - 14 &&
             x <  ui.win_x + ui.win_w - 2 &&
             y >= ui.win_y + 2 && y < ui.win_y + 2 + 14);
@@ -175,44 +216,77 @@ static void on_close(void)
 
 //=== Геометрия ===
 
+//Виджеты в координатах лица окна (в GUI-режиме лицо = канвас контента,
+//в прямом - окно 280x172 со смещением лица SK_FACE_DX/DY)
 static void skel_layout(void)
 {
-    int32_t wx = ui.win_x, wy = ui.win_y;
-    ui.ed_name.x = wx + 88;
-    ui.ed_name.y = wy + 30;
+    int32_t bx = skel_bx();
+    int32_t by = skel_by();
+
+    ui.ed_name.x = bx + 84;
+    ui.ed_name.y = by + 8;
     ui.ed_name.w = 160;
     ui.ed_name.h = 18;
 
-    ui.cb_greet.x = wx + 20;
-    ui.cb_greet.y = wy + 60;
+    ui.cb_greet.x = bx + 16;
+    ui.cb_greet.y = by + 38;
     ui.cb_greet.w = 12;
     ui.cb_greet.h = 12;
 
-    ui.btn_greet.x = wx + 20;
-    ui.btn_greet.y = wy + 88;
+    ui.btn_greet.x = bx + 16;
+    ui.btn_greet.y = by + 66;
     ui.btn_greet.w = 122;
     ui.btn_greet.h = 22;
 
-    ui.btn_clear.x = wx + 154;
-    ui.btn_clear.y = wy + 88;
+    ui.btn_clear.x = bx + 150;
+    ui.btn_clear.y = by + 66;
     ui.btn_clear.w = 96;
     ui.btn_clear.h = 22;
 }
 
+//=== Выкладка ===
+
+//Выложить регион: Под WM - в GUI-слот (канал клиент -> WM), без WM - на экран
+static void skel_blit(int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    if (ui.gui)
+    {
+        utty_win_put(ui.win_id, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h,
+                     ui.canvas.w * ui.canvas.cpp, ui.canvas.pix);
+        return;
+    }
+    ugui_blit_region(&ui.canvas, x, y, w, h);
+}
+
+//Цвет фона канваса вокруг виджетов (для подложек частичной перерисовки):
+//в GUI-режиме - лицо PANEL, в прямом - градиент рабочего стола
+static uint32_t skel_bg_color(void)
+{
+    return ui.gui ? SK_FACE_BG : 0x00002940;
+}
+
 //=== Отрисовка ===
 
-//Полная перерисовка канваса (курсор красит вызывающий код перед блитом)
+//Полная перерисовка канваса (курсор красит вызывающий код перед блитом - только прямой режим)
 static void skel_render(void)
 {
     ugui_canvas_t *c = &ui.canvas;
     const ugui_atlas_img_t *atlas = &ui.atlas;
+    int32_t bx = skel_bx();
 
-    ugui_fill_gradient_v(c, 0x00001C30, 0x00003A55);
+    if (ui.gui)
+    {
+        //Лицо chorus-окна: фон + виджеты (декор рисует WM)
+        ugui_fill_rect(c, 0, 0, (int32_t)c->w, (int32_t)c->h, SK_FACE_BG);
+    }
+    else
+    {
+        ugui_fill_gradient_v(c, 0x00001C30, 0x00003A55);
+        ugui_window(c, atlas, ui.win_x, ui.win_y, ui.win_w, ui.win_h,
+                    "Пример chorus-приложения", UGUI_BTN_CLOSE, 1, NULL);
+    }
 
-    ugui_window(c, atlas, ui.win_x, ui.win_y, ui.win_w, ui.win_h,
-                "Пример chorus-приложения", UGUI_BTN_CLOSE, 1, NULL);
-
-    ugui_label(c, ui.win_x + 20, ui.ed_name.y + 5, "Имя:", 0x00242830);
+    ugui_label(c, bx + 16, ui.ed_name.y + 5, "Имя:", 0x00242830);
     ugui_edit(c, atlas, ui.ed_name.x, ui.ed_name.y, ui.ed_name.w, ui.ed_name.h,
               ui.name, ui.caret, ui.focus == FOCUS_EDIT, 0);
 
@@ -229,20 +303,22 @@ static void skel_render(void)
     int32_t my = ui.btn_greet.y + ui.btn_greet.h + 10;
     if (ui.msg[0] != '\0')
     {
-        ugui_label(c, ui.win_x + 20, my, ui.msg, ui.msg_color);
+        ugui_label(c, bx + 16, my, ui.msg, ui.msg_color);
     }
     char cnt[48];
     strcpy(cnt, "Нажатий: ");
     uitoa((unsigned int)ui.click_count, cnt + strlen(cnt), 10);
-    ugui_label(c, ui.win_x + 20, my + 14, cnt, 0x00C8D4E4);
+    //на сером лице PANEL темный, на темном градиенте прямой режим - светлый
+    ugui_label(c, bx + 16, my + 14, cnt,
+               ui.gui ? 0x002A3038 : 0x00C8D4E4);
 
     ui.dirty = 0;
     ui.dirty_ed = ui.dirty_check = ui.dirty_msg = 0;
     ui.dirty_btn[0] = ui.dirty_btn[1] = 0;
-    ugui_cursor_reset();   //фон под курсором протух
+    if (!ui.gui) ugui_cursor_reset();   //фон под курсором протух (прямой режим)
 }
 
-//Частичная перерисовка: Только изменившиеся виджеты (+ курсор)
+//Частичная перерисовка: Только изменившиеся виджеты (+ курсор в прямом режиме)
 static void skel_render_partial(int16_t mx, int16_t my)
 {
     ugui_canvas_t *c = &ui.canvas;
@@ -253,16 +329,16 @@ static void skel_render_partial(int16_t mx, int16_t my)
     int nr = 0;
 
     int32_t orx = 0, ory = 0, orw = 0, orh = 0;
-    bool had_cursor = ugui_cursor_current_rect(c, &orx, &ory, &orw, &orh);
+    bool had_cursor = ui.gui ? false : ugui_cursor_current_rect(c, &orx, &ory, &orw, &orh);
 
     int32_t nrx = 0, nry = 0, nrw = 0, nrh = 0;
-    if (ui.have_mouse)
+    if (ui.have_mouse && !ui.gui)
     {
         ugui_cursor_screen_rect(mx, my, UGUI_CURSOR_ARROW, &nrx, &nry, &nrw, &nrh, c);
     }
 
     //Курсор перекрашивается при сдвиге или пересечении с перерисовкой
-    bool repaint_cursor = had_cursor &&
+    bool repaint_cursor = !ui.gui && had_cursor &&
         ((nrx != orx || nry != ory || nrw != orw || nrh != orh) ||
          (ui.dirty_ed      && rect_hit(&ui.ed_name,  orx, ory, orw, orh)) ||
          (ui.dirty_check   && rect_hit(&ui.cb_greet, orx, ory, orw, orh)) ||
@@ -276,9 +352,9 @@ static void skel_render_partial(int16_t mx, int16_t my)
     if (ui.dirty_btn[1]) reg[nr++] = ui.btn_clear;
     if (ui.dirty_msg)
     {
-        reg[nr].x = ui.win_x + 18;
+        reg[nr].x = skel_bx() + 14;
         reg[nr].y = ui.btn_greet.y + ui.btn_greet.h + 6;
-        reg[nr].w = ui.win_w - 36;
+        reg[nr].w = skel_face_w() - 28;
         reg[nr].h = 30;
         nr++;
     }
@@ -293,9 +369,9 @@ static void skel_render_partial(int16_t mx, int16_t my)
     //Перерисовать изменившиеся виджеты
     if (ui.dirty_ed)
     {
-        //Фон зоны edit - градиент: Подложка перезаливкой чуть шире поля
+        //Подложка перезаливкой чуть шире поля
         ugui_fill_rect(c, ui.ed_name.x - 2, ui.ed_name.y - 2,
-                       ui.ed_name.w + 4, ui.ed_name.h + 4, 0x00002940);
+                       ui.ed_name.w + 4, ui.ed_name.h + 4, skel_bg_color());
         ugui_edit(c, atlas, ui.ed_name.x, ui.ed_name.y, ui.ed_name.w, ui.ed_name.h,
                   ui.name, ui.caret, ui.focus == FOCUS_EDIT, 0);
         ui.dirty_ed = 0;
@@ -303,7 +379,7 @@ static void skel_render_partial(int16_t mx, int16_t my)
     if (ui.dirty_check)
     {
         ugui_fill_rect(c, ui.cb_greet.x - 2, ui.cb_greet.y - 2,
-                       12 + 4, 12 + 4, 0x00002940);
+                       12 + 4, 12 + 4, skel_bg_color());
         ugui_checkbox(c, atlas, ui.cb_greet.x, ui.cb_greet.y, ui.greet_on ? 1 : 0);
         ui.dirty_check = 0;
     }
@@ -321,9 +397,9 @@ static void skel_render_partial(int16_t mx, int16_t my)
     }
     if (ui.dirty_msg)
     {
-        int32_t mx2 = ui.win_x + 20;
+        int32_t mx2 = skel_bx() + 16;
         int32_t my2 = ui.btn_greet.y + ui.btn_greet.h + 10;
-        ugui_fill_rect(c, mx2 - 2, my2 - 2, ui.win_w - 36, 30, 0x00002940);
+        ugui_fill_rect(c, mx2 - 2, my2 - 2, skel_face_w() - 28, 30, skel_bg_color());
         if (ui.msg[0] != '\0')
         {
             ugui_label(c, mx2, my2, ui.msg, ui.msg_color);
@@ -331,7 +407,8 @@ static void skel_render_partial(int16_t mx, int16_t my)
         char cnt[48];
         strcpy(cnt, "Нажатий: ");
         uitoa((unsigned int)ui.click_count, cnt + strlen(cnt), 10);
-        ugui_label(c, mx2, my2 + 14, cnt, 0x00C8D4E4);
+        ugui_label(c, mx2, my2 + 14, cnt,
+                   ui.gui ? 0x002A3038 : 0x00C8D4E4);
         ui.dirty_msg = 0;
     }
 
@@ -348,7 +425,7 @@ static void skel_render_partial(int16_t mx, int16_t my)
 
     for (int i = 0; i < nr; i++)
     {
-        ugui_blit_region(c, reg[i].x, reg[i].y, reg[i].w, reg[i].h);
+        skel_blit(reg[i].x, reg[i].y, reg[i].w, reg[i].h);
     }
 }
 
@@ -422,11 +499,11 @@ static bool skel_key(uint32_t sc, uint32_t type, locale_keymap_t *km)
     return false;
 }
 
-//=== Ввод: мышь ===
+//=== Ввод: Мышь ===
 
 static void skel_mouse_press(int16_t mx, int16_t my)
 {
-    //Кнопка close титлбара: захват (нажать = закрыть при отпускании на ней)
+    //Кнопка close титлбара: Захват (нажать = закрыть при отпускании на ней)
     if (pt_in_closebtn(mx, my))
     {
         ui.tb_pressed = true;
@@ -493,6 +570,47 @@ static void skel_btn_states(int16_t mx, int16_t my, int left_pressed)
     }
 }
 
+//=== События окна (GUI-режим) ===
+
+//Разобрать события окна из кольца GUI-слота (кладет их WM):
+//мышь в координатах контента + фокус
+static void skel_pump_events(void)
+{
+    uint32_t evs[32];
+    int n = utty_win_get_events(ui.win_id, evs, 32);
+    if (n <= 0) return;
+
+    for (int i = 0; i < n; i++)
+    {
+        uint32_t ev = evs[i];
+
+        if (utty_win_ev_type(ev) == WM_GUI_EV_TYPE_MOUSE)
+        {
+            ui.have_mouse = true;
+            ui.mouse_x = (int16_t)utty_win_ev_x(ev);
+            ui.mouse_y = (int16_t)utty_win_ev_y(ev);
+
+            uint32_t buttons = utty_win_ev_buttons(ev);
+            if (buttons & U_MOUSE_BTN_LEFT)
+            {
+                if (!(ui.last_buttons & U_MOUSE_BTN_LEFT))
+                {
+                    skel_mouse_press(ui.mouse_x, ui.mouse_y);
+                }
+            }
+            else if (ui.last_buttons & U_MOUSE_BTN_LEFT)
+            {
+                if (skel_mouse_release(ui.mouse_x, ui.mouse_y)) on_btn_greet();
+            }
+            ui.last_buttons = (uint8_t)buttons;
+        }
+        else if (utty_win_ev_type(ev) == WM_GUI_EV_TYPE_FOCUS)
+        {
+            //Фокус окна (пока только состояние, виджетам не нужно)
+        }
+    }
+}
+
 //=== main ===
 
 int main(int argc, char *argv[])
@@ -500,19 +618,10 @@ int main(int argc, char *argv[])
     (void)argc;
     (void)argv;
 
-    //Экран захвачен оконным менеджером? Под WM ядро запрещает прямой вывод
-    //в framebuffer (экран принадлежит chorus) - рисовать некуда. skelapp
-    //объясняет это в своем окне-терминале и ждет клавишу, экран не трогает
-    if (utty_wm_active())
-    {
-        u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
-        printf("skelapp: Экран занят оконным менеджером (chorus).\n"
-               "\n"
-               "Нажмите любую клавишу, чтобы закрыть это окно...");
-        while (!u_kbhit()) yield();
-        while (u_kbhit() && u_read_scancode() != 0) {}
-        return 0;
-    }
+    //Режим экрана: Под зарегистрированным WM - GUI-окно через канал
+    //"клиент -> WM" (декор рисует chorus, приложение - лицо окна);
+    //без WM - весь экран напрямую (как glogin)
+    ui.gui = utty_wm_active() ? 1 : 0;
 
     uint32_t pitch = 0, bpp = 0;
     get_fb_info(&pitch, &bpp, &ui.scr_w, &ui.scr_h);
@@ -548,16 +657,10 @@ int main(int argc, char *argv[])
         printf("skelapp: Не удалось загрузить атлас %s\n", atlas_path);
         return 1;
     }
-    if (ugui_cursors_load(cursors_path, &ui.cursors) != 0)
+    //Курсоры нужны только в прямом режиме - под WM курсор рисует chorus
+    if (!ui.gui && ugui_cursors_load(cursors_path, &ui.cursors) != 0)
     {
         printf("skelapp: Не удалось загрузить атлас курсоров %s\n", cursors_path);
-        return 1;
-    }
-
-    if (ugui_canvas_init(&ui.canvas, ui.scr_w, ui.scr_h, bpp / 8) != 0)
-    {
-        printf("skelapp: Не хватило памяти под канвас %ux%u\n",
-               (unsigned)ui.scr_w, (unsigned)ui.scr_h);
         return 1;
     }
 
@@ -572,33 +675,70 @@ int main(int argc, char *argv[])
     ui.click_count = 0;
     ui.dirty = 1;
     ui.have_mouse = false;
+    ui.mouse_x = 0;
+    ui.mouse_y = 0;
+    ui.last_buttons = 0;
     ui.tb_pressed = false;
     ui.tb_closed = false;
 
-    ui.win_w = 280;
-    ui.win_h = 172;
-    ui.win_x = (int32_t)((ui.scr_w - ui.win_w) / 2);
-    ui.win_y = (int32_t)((ui.scr_h - ui.win_h) / 2);
-    if (ui.win_x < 0) ui.win_x = 0;
-    if (ui.win_y < 0) ui.win_y = 0;
+    if (ui.gui)
+    {
+        //GUI-окно: контент - лицо окна (декор рисует chorus). cpp возвращает
+        //ядро - native формат экрана, канвас обязан ему соответствовать
+        uint32_t cpp = 0;
+        if (utty_win_open(SK_GUI_W, SK_GUI_H, "skelapp", &ui.win_id, &cpp) != WM_OK)
+        {
+            printf("skelapp: Не удалось открыть GUI-окно (WM_OP_WIN_OPEN).\n");
+            ugui_atlas_free(&ui.atlas);
+            return 1;
+        }
+        if (ugui_canvas_init(&ui.canvas, SK_GUI_W, SK_GUI_H,
+                             cpp ? cpp : (uint32_t)(bpp / 8)) != 0)
+        {
+            printf("skelapp: Не хватило памяти под канвас %ux%u\n",
+                   (unsigned)SK_GUI_W, (unsigned)SK_GUI_H);
+            utty_win_close(ui.win_id);
+            ugui_atlas_free(&ui.atlas);
+            return 1;
+        }
+    }
+    else
+    {
+        if (ugui_canvas_init(&ui.canvas, ui.scr_w, ui.scr_h, bpp / 8) != 0)
+        {
+            printf("skelapp: Не хватило памяти под канвас %ux%u\n",
+                   (unsigned)ui.scr_w, (unsigned)ui.scr_h);
+            ugui_atlas_free(&ui.atlas);
+            return 1;
+        }
+
+        //Окно 280x172 по центру экрана (канвас - весь экран)
+        ui.win_w = 280;
+        ui.win_h = 172;
+        ui.win_x = (int32_t)((ui.scr_w - ui.win_w) / 2);
+        ui.win_y = (int32_t)((ui.scr_h - ui.win_h) / 2);
+        if (ui.win_x < 0) ui.win_x = 0;
+        if (ui.win_y < 0) ui.win_y = 0;
+    }
     skel_layout();
 
     strcpy(ui.msg, "Заполните имя и нажмите кнопку.");
     ui.msg_color = 0x00245824;
 
-    //Клавиатура в raw: Сканкоды читаем сами
+    //Клавиатура в raw: Сканкоды читаем сами (в GUI-режиме фокус окна chorus
+    //доставляет их в tty клиента - сюда)
     u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
 
-    u_mouse_set_pos((int16_t)(ui.scr_w / 2), (int16_t)(ui.scr_h / 2));
+    if (!ui.gui)
+    {
+        u_mouse_set_pos((int16_t)(ui.scr_w / 2), (int16_t)(ui.scr_h / 2));
+    }
 
     //--- Главный цикл ---
     locale_keymap_t km;
     memset(&km, 0, sizeof(km));
 
-    int16_t  mouse_x = 0, mouse_y = 0;
-    uint8_t  last_buttons = 0;
     uint32_t last_blink = 0;
-
     bool done = false;
 
     while (!done)
@@ -611,33 +751,44 @@ int main(int argc, char *argv[])
             if (skel_key(ev & 0xFF, (ev >> 8) & 0xFF, &km)) done = true;
         }
 
-        //2) Мышь
-        u_mouse_state_t ms;
-        if (u_mouse_poll(&ms) == 0)
+        //2) Мышь: В GUI-режиме - события окна от WM, в прямом - опрос ядра
+        if (ui.gui)
         {
-            ui.have_mouse = true;
-            mouse_x = ms.x;
-            mouse_y = ms.y;
+            skel_pump_events();
+        }
+        else
+        {
+            u_mouse_state_t ms;
+            if (u_mouse_poll(&ms) == 0)
+            {
+                ui.have_mouse = true;
+                ui.mouse_x = ms.x;
+                ui.mouse_y = ms.y;
 
-            if (ms.buttons & U_MOUSE_BTN_LEFT)
-            {
-                if (!(last_buttons & U_MOUSE_BTN_LEFT)) skel_mouse_press(mouse_x, mouse_y);
+                if (ms.buttons & U_MOUSE_BTN_LEFT)
+                {
+                    if (!(ui.last_buttons & U_MOUSE_BTN_LEFT))
+                    {
+                        skel_mouse_press(ui.mouse_x, ui.mouse_y);
+                    }
+                }
+                else if (ui.last_buttons & U_MOUSE_BTN_LEFT)
+                {
+                    if (skel_mouse_release(ui.mouse_x, ui.mouse_y)) on_btn_greet();
+                }
+                ui.last_buttons = ms.buttons;
             }
-            else if (last_buttons & U_MOUSE_BTN_LEFT)
-            {
-                if (skel_mouse_release(mouse_x, mouse_y)) on_btn_greet();
-            }
-            last_buttons = ms.buttons;
         }
 
-        //3) Кнопка close титлбара: Нажали и отпустили на ней (коллбек on_close() выставил флаг tb_closed)
+        //3) Кнопка close титлбара (прямой режим): Нажали и отпустили на ней
         if (ui.tb_closed)
         {
             done = true;
         }
 
         //4) Состояния кнопок
-        skel_btn_states(mouse_x, mouse_y, (last_buttons & U_MOUSE_BTN_LEFT) ? 1 : 0);
+        skel_btn_states(ui.mouse_x, ui.mouse_y,
+                        (ui.last_buttons & U_MOUSE_BTN_LEFT) ? 1 : 0);
 
         //5) Мигание каретки: Раз в 20 тиков
         uint32_t blink = (get_ticks() / 20) & 1u;
@@ -651,16 +802,16 @@ int main(int argc, char *argv[])
         if (ui.dirty)
         {
             skel_render();
-            if (ui.have_mouse)
+            if (!ui.gui && ui.have_mouse)
             {
                 ugui_cursor_paint(&ui.canvas, &ui.cursors, UGUI_CURSOR_ARROW,
-                                  mouse_x, mouse_y);
+                                  ui.mouse_x, ui.mouse_y);
             }
-            ugui_blit_region(&ui.canvas, 0, 0, (int32_t)ui.scr_w, (int32_t)ui.scr_h);
+            skel_blit(0, 0, (int32_t)ui.canvas.w, (int32_t)ui.canvas.h);
         }
         else
         {
-            skel_render_partial(mouse_x, mouse_y);
+            skel_render_partial(ui.mouse_x, ui.mouse_y);
         }
 
         //7) Раскладка перечитывается каждый кадр (Ctrl+Shift в ядре)
@@ -668,6 +819,10 @@ int main(int argc, char *argv[])
 
         yield();
     }
+
+    //Закрыть GUI-слот (chorus увидит и уберет окно; при смерти процесса
+    //слот закрывается и сам)
+    if (ui.gui) utty_win_close(ui.win_id);
 
     ugui_canvas_free(&ui.canvas);
     ugui_atlas_free(&ui.atlas);
