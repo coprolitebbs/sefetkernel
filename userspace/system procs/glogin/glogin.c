@@ -189,8 +189,7 @@ static void glogin_set_msg(const char *text, uint32_t color)
     ui.dirty = 1;
 }
 
-//Полная перерисовка канваса (без курсора: в полном кадре курсор красит
-//в канвас вызывающий код - прямо перед блитом, см. главный цикл)
+//Полная перерисовка канваса
 static void glogin_render(void)
 {
     ugui_canvas_t *c = &ui.canvas;
@@ -237,7 +236,7 @@ static bool rect_hit(const ugui_rect_t *r, int32_t x, int32_t y, int32_t w, int3
             y < r->y + r->h && r->y < y + h);
 }
 
-//Форвард: тип курсора определяется ниже (определен после частичной перерисовки)
+//Форвард: Тип курсора определяется ниже (определен после частичной перерисовки)
 static uint32_t glogin_cursor_for(int16_t mx, int16_t my);
 
 //Частичная перерисовка: Только изменившиеся виджеты.
@@ -264,7 +263,7 @@ static void glogin_render_partial(int16_t mx, int16_t my)
 
     //Курсор надо перекрашивать, если он сдвинулся (в т.ч. сменился тип -
     //у стрелки и I-beam разные горячие точки), либо его зона пересекается
-    //с перерисовываемыми виджетами (иначе он остался бы поверх старого текста)
+    //с перерисовываемыми виджетами
     bool repaint_cursor = had_cursor &&
         ((nrx != orx || nry != ory || nrw != orw || nrh != orh) ||
          (ui.dirty_ed[0] && rect_hit(&ui.ed_login, orx, ory, orw, orh)) ||
@@ -276,7 +275,6 @@ static void glogin_render_partial(int16_t mx, int16_t my)
     if (ui.dirty_btn)   reg[nr++] = ui.btn_ok;
 
     //Стереть старый курсор из канваса (вернуть фон) - до перерисовки виджетов.
-    //Его прямоугольник тоже в блит-план: вне виджетов там теперь чистый фон
     if (repaint_cursor)
     {
         ugui_cursor_erase(c);
@@ -322,7 +320,7 @@ static void glogin_render_partial(int16_t mx, int16_t my)
     }
 }
 
-//--- Геометрия-помощники ---
+//--- хелперы по геометрии ---
 
 static bool pt_in(const ugui_rect_t *r, int16_t x, int16_t y)
 {
@@ -383,14 +381,14 @@ static int glogin_key(uint32_t sc, uint32_t type, locale_keymap_t *km)
         kbd_shift = (type == 1);
         return ACT_NONE;
     }
-    if (type != 1) return ACT_NONE;   //Отпускания не интересуют
+    if (type != 1) return ACT_NONE;   //Отпускания игнорятся
     if (sc >= 128) return ACT_NONE;
 
     //Управляющие клавиши - по сканкодам
     if (sc == 0x0F) return ACT_NEXT;  //TAB
     if (sc == 0x1C)                   //Enter
     {
-        return (ui.focus == FOCUS_OKBTN) ? ACT_SUBMIT : ACT_NEXT;
+        return (ui.focus == FOCUS_OKBTN || ui.focus == FOCUS_PASS) ? ACT_SUBMIT : ACT_NEXT;
     }
     if (sc == 0x0E)                   //Backspace
     {
@@ -428,9 +426,9 @@ static int glogin_key(uint32_t sc, uint32_t type, locale_keymap_t *km)
     return ACT_NONE;
 }
 
-//--- Ввод: мышь ---
+//--- Ввод: Мышь ---
 
-//Нажатие левой кнопки: Фокус по клику + захват кнопки «Войти»
+//Нажатие левой кнопки: Фокус по клику + захват кнопки "Войти"
 static void glogin_mouse_press(int16_t mx, int16_t my)
 {
     int new_focus = ui.focus;
@@ -462,10 +460,9 @@ static void glogin_focus_next(void)
 
 //--- Действие "Войти" ---
 
-//0 = аутентификация пройдена (креды в out_*), 1 = логин/пароль неверен.
-//Сам SYS_LOGIN здесь не зовется: он переключает сессию терминала, и ядро
-//сразу спавнит shell - к моменту вызова экран уже должен быть чистым
-//(см. success-ветку главного цикла)
+//0 = аутентификация пройдена (креды в out_*),
+//1 = логин/пароль неверен.
+//Сам SYS_LOGIN здесь не зовется, он переключает сессию терминала, ядро сразу спавнит shell - к моменту вызова экран уже должен быть чистым
 static int glogin_check(const char *name, const char *pass,
                         uint32_t *out_uid, uint32_t *out_gid)
 {
@@ -554,7 +551,7 @@ int main(int argc, char *argv[])
     ui.focus = FOCUS_LOGIN;
     ui.btn_state = UGUI_STATE_NORMAL;
     ui.msg[0] = '\0';
-    ui.msg_color = C_ACCENT;                  //SGI-оранжевый (kload_screen.h)
+    ui.msg_color = C_ACCENT;
     ui.attempts_left = MAX_ATTEMPTS;
     ui.dirty = 1;
     ui.have_mouse = false;
@@ -567,7 +564,7 @@ int main(int argc, char *argv[])
     if (ui.win_y < 0) ui.win_y = 0;
     glogin_layout();
 
-    //Клавиатура в raw: Сканкоды читаем сами (строчный редактор ядра не нужен)
+    //Клавиатура в raw: Сканкоды читаем сами
     u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
 
     //Мышь в центр экрана
@@ -588,7 +585,7 @@ int main(int argc, char *argv[])
     {
         bool want_submit = false;
 
-        //1) Клавиатура: Вычитать все события ринга
+        //1) Клавиатура: Вычитать все события кольца
         while (u_kbhit())
         {
             uint32_t ev = u_read_scancode();
@@ -610,7 +607,7 @@ int main(int argc, char *argv[])
             {
                 if (!(last_buttons & U_MOUSE_BTN_LEFT))
                 {
-                    glogin_mouse_press(mouse_x, mouse_y);   //клик: фокус
+                    glogin_mouse_press(mouse_x, mouse_y);   //Клик: Фокус
                 }
             }
             else if (last_buttons & U_MOUSE_BTN_LEFT)
@@ -633,7 +630,7 @@ int main(int argc, char *argv[])
             int r = glogin_check(ui.name, ui.pass, &uid, &gid);
             if (r == 0)
             {
-                //Аутентификация пройдена: приветствие, короткая пауза.
+                //Аутентификация пройдена: Приветствие, короткая пауза.
                 //SYS_LOGIN еще не звали - shell еще не стартовал, гонки нет
                 glogin_set_msg("", C_TEXT_BRIGHT);
                 int len = 0;
@@ -647,24 +644,23 @@ int main(int argc, char *argv[])
                 glogin_render();
                 if (ui.have_mouse)
                 {
-                    //Курсор в канвас ДО блита - на экране нет кадра без курсора
+                    //Курсор в канвас до блита - на экране нет кадра без курсора
                     ugui_cursor_paint(&ui.canvas, &ui.cursors,
                                       glogin_cursor_for(mouse_x, mouse_y), mouse_x, mouse_y);
                 }
                 ugui_blit_region(&ui.canvas, 0, 0, (int32_t)ui.scr_w, (int32_t)ui.scr_h);
                 for (volatile int spin = 0; spin < 8000000; spin++) { }
 
-                //Чистим экран ДО SYS_LOGIN: Матрица консоли сбрасывается, курсор
-                //в 0,0, фреймбуфер заливается фоном консоли - и только потом
-                //ядро увидит сессию и запустит shell на чистом экране.
-                //Чистка после SYS_LOGIN стирала бы уже напечатанный промпт shell
+                //Чистим экран ДО SYS_LOGIN:
+                //Матрица консоли сбрасывается, курсор в 0,0, фреймбуфер заливается фоном консоли,
+                //и только потом ядро увидит сессию и запустит shell на чистом экране
                 clear_screen();
 
                 //Вход: Ядро заметит сессию терминала и запустит shell + автозагрузку
                 uint32_t su = is_superuser_member(ui.name) ? 1u : 0u;
                 if (u_login(uid, gid, su) != 0)
                 {
-                    //Практически недостижимо (login-gate единственный на терминале)
+                    //Практически недостижимо, но, пусть будет
                     printf("glogin: SYS_LOGIN отклонен ядром\n");
                 }
 
@@ -704,7 +700,7 @@ int main(int argc, char *argv[])
         }
 
         //5) Мигание каретки: Раз в 20 тиков фаза меняется.
-        //Только перерисовка активного поля ввода (188x18 ~ 5 КБ), не всего экрана
+        //Только перерисовка активного поля ввода (188x18 ~ 5 КБ)
         uint32_t blink = (get_ticks() / 20) & 1u;
         if (blink != last_blink)
         {
@@ -713,14 +709,13 @@ int main(int argc, char *argv[])
         }
 
         //6) Отрисовка. Полный кадр - только по ui.dirty (старт/сообщения);
-        //мигание/ввод/кнопка - частичные регионы; остальное - только курсор
+        //мигание/ввод/кнопка - частичные регионы, остальное - только курсор
         if (ui.dirty)
         {
             glogin_render();
             if (ui.have_mouse)
             {
-                //Курсор в канвас ДО блита: полный кадр сразу с курсором,
-                //иначе каждое мигание/сообщение давало кадр без курсора - мерцание
+                //Курсор в канвас до блита
                 ugui_cursor_paint(&ui.canvas, &ui.cursors,
                                   glogin_cursor_for(mouse_x, mouse_y), mouse_x, mouse_y);
             }
