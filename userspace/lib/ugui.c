@@ -135,14 +135,21 @@ void ugui_fill_rect(ugui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h
     uint8_t b, g, r;
     color_split(color, &b, &g, &r);
     uint32_t cpp = c->cpp;
-    for (int32_t yy = y; yy < y + h; yy++)
+    //Первый ряд красим по пикселям, остальные - копией первого ряда:
+    //заливка однотонная, px_store на каждый пиксель каждой строки -
+    //основной расход декора/сетки терминала. memcpy строк дешевле
+    uint8_t *first = c->pix + ((size_t)y * c->w + x) * cpp;
+    uint8_t *row = first;
+    for (int32_t xx = 0; xx < w; xx++)
     {
-        uint8_t *row = c->pix + ((size_t)yy * c->w + x) * cpp;
-        for (int32_t xx = 0; xx < w; xx++)
-        {
-            px_store(c, row, b, g, r);
-            row += cpp;
-        }
+        px_store(c, row, b, g, r);
+        row += cpp;
+    }
+    size_t rowbytes = (size_t)w * cpp;
+    size_t stride = (size_t)c->w * cpp;
+    for (int32_t yy = 1; yy < h; yy++)
+    {
+        memcpy(first + (size_t)yy * stride, first, rowbytes);
     }
 }
 
@@ -189,18 +196,29 @@ void ugui_blit_region(ugui_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t
         return;
     }
 
-    //Общий случай - Соберём компактный буфер w*(bpp/8) на строку
+    //Общий случай - Соберём компактный буфер w*(bpp/8) на строку.
+    //Буфер кэшируется (растет по мере надобности, живет до конца процесса):
+    //malloc/free на каждый блит_LARGE-путь аллокатора - страница ядра
+    //на запрос и на free - на медленной машине это заметные
+    //2h сисколлов на каждый регион перерисовки
+    static uint8_t *g_blit_stage = NULL;
+    static uint32_t g_blit_stage_cap = 0;
     uint32_t bytes = row_bytes * (uint32_t)h;
-    uint8_t *stage = (uint8_t *)malloc(bytes);
-    if (!stage) return;
+    if (!g_blit_stage || g_blit_stage_cap < bytes)
+    {
+        uint8_t *nb = (uint8_t *)malloc(bytes);
+        if (!nb) return;
+        free(g_blit_stage);
+        g_blit_stage = nb;
+        g_blit_stage_cap = bytes;
+    }
     for (int32_t yy = 0; yy < h; yy++)
     {
-        memcpy(stage + (size_t)yy * row_bytes,
+        memcpy(g_blit_stage + (size_t)yy * row_bytes,
                c->pix + ((size_t)(y + yy) * c->w + x) * c->cpp,
                row_bytes);
     }
-    u_fb_blit(x, y, w, h, stage);
-    free(stage);
+    u_fb_blit(x, y, w, h, g_blit_stage);
 }
 
 //================= Атласы =================
@@ -287,7 +305,6 @@ void ugui_tile(ugui_canvas_t *c, const ugui_atlas_img_t *a,
     if (sw <= 0 || sh <= 0) return;
     //Цикл сразу ограничен клипом:
     //Частичная перерисовка большого окна (полоса/прямоугольник повреждения)
-    //не гоняет холостые итерации
     int32_t yy0 = 0, yy1 = sh, xx0 = 0, xx1 = sw;
     if (dy < g_clip_y0)          yy0 = g_clip_y0 - dy;
     if (dy + sh > g_clip_y1)     yy1 = g_clip_y1 - dy;
@@ -330,8 +347,7 @@ void ugui_tile_fill(ugui_canvas_t *c, const ugui_atlas_img_t *a,
     {
         int32_t syy = sy + (yy % sh);
         //Строка источника: База + syy*w (x-смещение добавляет sxx, без двойного учета sx).
-        //Фаза узора считается от начала прямоугольника назначения (yy/xx),
-        //а не от канваса - клип ограничивает цикл, не сдвигая узор
+        //Фаза узора считается от начала прямоугольника назначения (yy/xx)
         const uint8_t *srow = a->img + ((size_t)syy * a->w + sx) * 4;
         for (int32_t xx = xx0; xx < xx1; xx++)
         {
@@ -487,19 +503,36 @@ uint32_t ugui_utf8_len(const char *utf8)
     return n;
 }
 
-//Рисование одного глифа 1bpp в канвас с клипом, возвращает ширину глифа
+//Рисование одного глифа 1bpp в канвас с клипом, возвращает ширину глифа.
+//Биты строки глифа красятся горизонтальными пробегами (spans)
 static int32_t ugui_glyph_draw(ugui_canvas_t *c, const font_glyph_t *g,
                                int32_t x, int32_t y, uint8_t b, uint8_t gr, uint8_t rr)
 {
     if (!g || !g->rows) return 8;
+    uint32_t cpp = c->cpp;
     for (uint32_t ry = 0; ry < g->height; ry++)
     {
+        int32_t py = y + (int32_t)ry;
+        if (py < g_clip_y0 || py >= g_clip_y1) continue;   //строка вне клипа целиком
         uint8_t bits = g->rows[ry];
-        for (uint32_t rx = 0; rx < g->width; rx++)
+        uint32_t rx = 0;
+        while (rx < g->width)
         {
-            if (bits & (0x80u >> rx))
+            if (!(bits & (0x80u >> rx))) { rx++; continue; }
+            uint32_t rs = rx;   //начало пробега установленных бит
+            while (rx < g->width && (bits & (0x80u >> rx))) rx++;
+            int32_t sx = x + (int32_t)rs;
+            int32_t ex = x + (int32_t)rx;
+            if (sx < g_clip_x0) sx = g_clip_x0;
+            if (ex > g_clip_x1) ex = g_clip_x1;
+            if (sx < ex)
             {
-                px_set(c, x + (int32_t)rx, y + (int32_t)ry, b, gr, rr);
+                uint8_t *p = c->pix + ((size_t)py * c->w + sx) * cpp;
+                for (int32_t xx = sx; xx < ex; xx++)
+                {
+                    px_store(c, p, b, gr, rr);
+                    p += cpp;
+                }
             }
         }
     }

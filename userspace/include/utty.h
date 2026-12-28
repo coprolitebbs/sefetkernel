@@ -114,6 +114,12 @@ int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max);
 //через utty_win_query). 0 = успех
 int utty_win_resize(uint32_t win_id, uint32_t w, uint32_t h);
 
+//Сводка всех GUI-слотов одним вызовом (использует WM).
+//out->win[i] - слот win_id = i + 1 (state = 0 - слота нет).
+//reset_bbox != 0 - поглотить bbox всех открытых слотов после чтения.
+//0 = успех
+int utty_win_scan(uint32_t reset_bbox, wm_win_scan_arg_t *out);
+
 //Изменить размер консоли терминала окна в знакоместах (использует WM;
 //матрица всегда CONSOLE_COLS x CONSOLE_ROWS - меняется видимый размер).
 //0 = успех

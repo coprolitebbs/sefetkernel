@@ -88,8 +88,10 @@
 #define WM_OP_TTY_RESIZE     20  //Изменить размер консоли терминала окна: uarg = wm_tty_arg_t
                                  //(tty_id, cols, rows). Только WM. Матрица всегда
                                  //CONSOLE_COLS x CONSOLE_ROWS - меняется только видимый размер:
-                                 //курсор/cooked-состояние клампятся, вся сетка помечается грязной.
+                                 //курсор/cooked-состояние клампятся, вся сетка помечается как dirty.
                                  //Приложения видят новую геометрию через SYS_GET_CONSOLE_GEOMETRY
+#define WM_OP_WIN_SCAN       21  //Сводка всех GUI-слотов одним вызовом: uarg = wm_win_scan_arg_t.
+                                 //Только WM.
 
 //коды возврата SYS_WM_IOCTL / SYS_PROC
 #define WM_OK            0
@@ -240,5 +242,28 @@ typedef struct
     uint32_t max;                          //GET: емкость буфера (PUSH не читает)
     uint32_t *events;                      //PUSH: источник, GET: приемник
 } wm_win_ev_arg_t;
+
+//WM_OP_WIN_SCAN: Сводка GUI-слотов одним вызовом (только WM).
+//Записи идут по слотам 1..WM_GUI_MAX (win[i] - слот win_id = i + 1),
+//отсутствующие слоты отдаются записью с state = 0
+// - это "слота нет", окно закрывается
+typedef struct
+{
+    uint32_t state;                        //1 = слот открыт, 0 = слота нет
+    uint32_t w, h, cpp;                    //размер контента, байт на пиксель
+    uint32_t owner_pid;
+    uint32_t owner_tty;                    //tty клиента (для фокуса клавиатуры)
+    uint32_t dirty_generation;
+    uint32_t bbox_x, bbox_y, bbox_w, bbox_h;
+} wm_win_scan_rec_t;
+
+typedef struct
+{
+    //in:
+    uint32_t reset_bbox;                   //1 = поглотить bbox всех открытых слотов после копирования
+    //out:
+    uint32_t count;                        //сколько записей заполнено (всегда WM_GUI_MAX)
+    wm_win_scan_rec_t win[WM_GUI_MAX];     //win[i] - слот win_id = i + 1
+} wm_win_scan_arg_t;
 
 #endif

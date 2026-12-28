@@ -164,6 +164,7 @@ typedef struct
     ugui_atlas_img_t icon;
     int32_t  x, y;                 //левый верх иконки на столе
     int32_t  iw, ih;               //размер иконки
+    int32_t  lw;                   //ширина подписи в пикселях (считается один раз при загрузке)
 } chorus_shortcut_t;
 
 //Скрытые процессы GUI-ярлыков: Слот tty выделен, но окна у него нет
@@ -194,18 +195,21 @@ static uint32_t          wp_pitch = 0;
 static uint32_t          cfg_desktop_bg = 0x00183048;
 //Фон под прозрачными ячейками сетки терминала:
 //дефолт - /config/boot/boot.cfg {console} bgcolor (цвет системной консоли,
-//загружается в load_config; 0x00101820 - фолбэк, если boot.cfg не найден),
+//загружается в load_config;
+//0x00101820 - фолбэк, если boot.cfg не найден),
 //ключ term_bg в /config/wm/config.cfg перекрывает его
 static uint32_t          cfg_term_bg    = 0x00101820;
-//Контурный режим перетаскивания/ресайза: пока окно тащат или меняют размер,
-//рисуется только его рамка (как в легковесных WM) - окно целиком не
-//перерисовывается. Ключ [wm] outline_drag в /config/wm/config.cfg (1 = вкл)
+//Контурный режим перетаскивания/ресайза: Пока окно тащат или меняют размер,
+//рисуется только его рамка - окно целиком не перерисовывается.
+//Ключ [wm] outline_drag в /config/wm/config.cfg (1 = вкл)
 static int               cfg_outline_drag = 1;
 static char              cfg_shell[128];
 static char              cfg_wallpaper[128];
 static char              cfg_wallpaper_flag[16];
 static char              cfg_atlas[128];
 static char              cfg_cursors[128];
+//Отладочный лог /chorus.log (config.cfg wm/debug_log, дефолт 0 - выключен)
+static int               cfg_debug_log = 0;
 
 //Мышь
 static int16_t           mouse_x = 0, mouse_y = 0;
@@ -273,7 +277,7 @@ static int32_t           cur_rx = 0, cur_ry = 0, cur_rw = 0, cur_rh = 0;
 static ugui_rect_t       dmg_r[DMG_MAX];
 static int               dmg_n = 0;
 
-//--- Утилиты ---
+//--- Хелперы ---
 
 static const char *ch_basename(const char *path)
 {
@@ -315,7 +319,7 @@ static void dmg_reset(void)
 
 //Добавить прямоугольник в зону:
 //Пересекающиеся и примыкающие прямоугольники сливаются (каскадно),
-//при переполнении таблицы - с самым мелким из списка
+//при переполнении таблицы с самым мелким из списка
 static void dmg_rect(int32_t x, int32_t y, int32_t w, int32_t h)
 {
     if (w <= 0 || h <= 0) return;
@@ -533,12 +537,15 @@ static img_loading_struct_t ch_loading =
     ch_ld_stop
 };
 
-//--- Отладочный лог в файл ---
+//--- Отладочный лог в файл (включается ключом debug_log в config.cfg,
+//по умолчанию выключен: Записи в файл на горячем пути мыши/ресайза -
+//это файловые сисколлы на каждый клик) ---
 
 static int ch_dbg_fd = -1;
 
 static void ch_dbg(const char *s)
 {
+    if (!cfg_debug_log) return;
     if (ch_dbg_fd < 0)
     {
         ch_dbg_fd = open("/chorus.log", FS_OPEN_WRITE | FS_OPEN_APPEND);
@@ -632,6 +639,9 @@ static void load_shortcuts(void)
             }
         }
 
+        //Ширина подписи считается один раз при загрузке
+        sc->lw = ugui_text_width(sc->name);
+
         int col = sc_count / per_col;
         int row = sc_count % per_col;
         sc->x = SC_MARGIN_X + col * SC_STEP_X;
@@ -644,11 +654,23 @@ static void load_shortcuts(void)
     cfg_close(cfg);
 }
 
-static void draw_shortcuts(void)
+//Ярлыки на видимом регионе перерисовки (bx0..bx1, by0..by1):
+//Ярлыки вне региона пропускаются целиком
+static void draw_shortcuts(int32_t bx0, int32_t by0, int32_t bx1, int32_t by1)
 {
     for (int i = 0; i < sc_count; i++)
     {
         chorus_shortcut_t *sc = &scs[i];
+
+        //Габарит ярлыка: иконка + подложка подписи (может выступать шире иконки)
+        int32_t lx = sc->x + (sc->iw - sc->lw) / 2;
+        if (lx < 2) lx = 2;
+        int32_t sx0 = (sc->x < lx - 2) ? sc->x : lx - 2;
+        int32_t sx1 = (sc->x + sc->iw > lx + sc->lw + 2)
+                      ? sc->x + sc->iw : lx + sc->lw + 2;
+        int32_t sy0 = sc->y;
+        int32_t sy1 = sc->y + sc->ih + 3 + 10;
+        if (sx0 > bx1 || sx1 < bx0 || sy0 > by1 || sy1 < by0) continue;
 
         if (sc->have_icon)
         {
@@ -665,13 +687,12 @@ static void draw_shortcuts(void)
         }
 
         //Подпись под иконкой (всегда на подложке - читаемо на любых обоях)
-        int32_t lw = ugui_text_width(sc->name);
-        int32_t lx = sc->x + (sc->iw - lw) / 2;
-        if (lx < 2) lx = 2;
-        int32_t ly = sc->y + sc->ih + 3;
-        ugui_fill_rect(&cnv, lx - 2, ly - 1, lw + 4, 10,
+        int32_t tx = sc->x + (sc->iw - sc->lw) / 2;
+        if (tx < 2) tx = 2;
+        int32_t ty = sc->y + sc->ih + 3;
+        ugui_fill_rect(&cnv, tx - 2, ty - 1, sc->lw + 4, 10,
                        (i == sel_sc) ? SC_LABEL_BG_SEL : SC_LABEL_BG);
-        ugui_text(&cnv, lx, ly, sc->name, 0x00FFFFFF);
+        ugui_text(&cnv, tx, ty, sc->name, 0x00FFFFFF);
     }
 }
 
@@ -1302,17 +1323,22 @@ static void toggle_max(int idx)
 
 //Скан GUI-слотов клиентов (канал клиент -> WM):
 //Новые слоты открываются окнами, исчезнувшие (клиент умер) закрываются.
-//reset_bbox=1: WM потребляет прямоугольник повреждения слота - в зону
-//перерисовки идет только он (клиент под WM кладет только изменившиеся регионы)
+//Сводка всех слотов берется одним вызовом utty_win_scan (WM_OP_WIN_SCAN)
+//reset_bbox=1: WM потребляет прямоугольники повреждения слотов - в зону
+//перерисовки идет только он (клиент под WM кладет только изменившиеся регионы).
+//Новый слот разбирается отдельным WIN_QUERY
 static void gui_scan(void)
 {
-    for (uint32_t id = 1; id <= WM_GUI_MAX; id++)
+    wm_win_scan_arg_t scan;
+    if (utty_win_scan(1, &scan) != WM_OK) return;
+
+    for (uint32_t i = 0; i < WM_GUI_MAX; i++)
     {
-        wm_win_info_arg_t wi;
-        if (utty_win_query(id, 1, &wi) != WM_OK) continue;
+        const wm_win_scan_rec_t *rec = &scan.win[i];
+        uint32_t id = i + 1;
 
         int idx = win_by_gui_id(id);
-        if (!wi.state)
+        if (!rec->state)
         {
             if (idx >= 0) close_window(idx);   //клиент умер - окно закрывается
             continue;
@@ -1322,12 +1348,12 @@ static void gui_scan(void)
             chorus_win_t *gw = &wins[idx];
 
             //Размер/формат контента изменился (WIN_RESIZE): Перезалить буфер
-            if (gw->gui_w != wi.w || gw->gui_h != wi.h ||
-                    (wi.cpp && gw->gui_cpp != wi.cpp))
+            if (gw->gui_w != rec->w || gw->gui_h != rec->h ||
+                    (rec->cpp && gw->gui_cpp != rec->cpp))
             {
-                gw->gui_w = wi.w;
-                gw->gui_h = wi.h;
-                if (wi.cpp) gw->gui_cpp = wi.cpp;
+                gw->gui_w = rec->w;
+                gw->gui_h = rec->h;
+                if (rec->cpp) gw->gui_cpp = rec->cpp;
                 if (gw->gui_buf)
                 {
                     free(gw->gui_buf);
@@ -1344,19 +1370,19 @@ static void gui_scan(void)
 
             //Новый контент (поколение выросло при WIN_PUT/WIN_RESIZE клиента):
             //В зону идет прямоугольник повреждения слота в координатах окна
-            if (gw->gui_gen_src != wi.dirty_generation)
+            if (gw->gui_gen_src != rec->dirty_generation)
             {
-                gw->gui_gen_src = wi.dirty_generation;
-                gw->gui_dmg_x = wi.bbox_x;
-                gw->gui_dmg_y = wi.bbox_y;
-                gw->gui_dmg_w = wi.bbox_w;
-                gw->gui_dmg_h = wi.bbox_h;
-                if (wi.bbox_w && wi.bbox_h)
+                gw->gui_gen_src = rec->dirty_generation;
+                gw->gui_dmg_x = rec->bbox_x;
+                gw->gui_dmg_y = rec->bbox_y;
+                gw->gui_dmg_w = rec->bbox_w;
+                gw->gui_dmg_h = rec->bbox_h;
+                if (rec->bbox_w && rec->bbox_h)
                 {
                     int32_t fx, fy;
                     gui_face_origin(gw, &fx, &fy);
-                    dmg_rect(fx + (int32_t)wi.bbox_x, fy + (int32_t)wi.bbox_y,
-                             (int32_t)wi.bbox_w, (int32_t)wi.bbox_h);
+                    dmg_rect(fx + (int32_t)rec->bbox_x, fy + (int32_t)rec->bbox_y,
+                             (int32_t)rec->bbox_w, (int32_t)rec->bbox_h);
                 }
                 else
                 {
@@ -1365,6 +1391,11 @@ static void gui_scan(void)
             }
             continue;
         }
+
+        //Новый слот: Заголовок/владелец берутся отдельным WIN_QUERY
+        //и только один раз - при открытии окна
+        wm_win_info_arg_t wi;
+        if (utty_win_query(id, 1, &wi) != WM_OK || !wi.state) continue;
         open_gui_window(&wi);
     }
 }
@@ -1555,12 +1586,10 @@ static void draw_window(chorus_win_t *w, int is_top,
     }
 }
 
-//--- Композитинг ---
+//--- Композинг ---
 
 //Перерисовать прямоугольник канваса [x0..x1]x[y0..y1] и выложить его на экран.
-//Курсор, если попадает в прямоугольник, расширяет его до своих полных границ:
-//Пиксели под ним перерисуются фоном, и paint() запомнит свежий фон
-//(иначе он запомнил бы сам курсор)
+//Курсор, если попадает в прямоугольник, расширяет его до своих полных границ
 static void composite_region(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
     if (x0 < 0) x0 = 0;
@@ -1599,7 +1628,7 @@ static void composite_region(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 
     ugui_set_clip(&cnv, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
     wp_rect(x0, y0, x1, y1);
-    draw_shortcuts();
+    draw_shortcuts(x0, y0, x1, y1);
 
     for (int zi = 0; zi < z_count; zi++)
     {
@@ -2231,6 +2260,31 @@ static void update_cursor_state(chorus_win_t *w, const wm_tty_info_t *info)
     }
 }
 
+//--- Процессы: Один список вместо WAIT_PID по каждому окну ---
+
+//TASK_TERMINATED из include-kernel/task.h (ABI-копия, список PROC_OP_LIST
+//отдает состояние записи как есть)
+#define CH_TASK_TERMINATED   3
+
+#define CH_PROCS_MAX         64
+static wm_proc_info_t    ch_procs[CH_PROCS_MAX];
+
+//Жив ли процесс по списку PROC_OP_LIST (1 = жив, 0 = завершился/умирает).
+//Задача в состоянии TASK_TERMINATED еще стоит в кольце готовых, но уже умирает -
+//окно закрываем
+static int ch_proc_alive(uint32_t nprocs, uint32_t pid)
+{
+    if (pid == 0) return 1;   //на всякий случай: pid 0 у chorus не бывает
+    for (uint32_t i = 0; i < nprocs; i++)
+    {
+        if (ch_procs[i].pid == pid)
+        {
+            return (ch_procs[i].state != CH_TASK_TERMINATED) ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
 //--- Конфиг ---
 
 static void load_config(void)
@@ -2244,8 +2298,6 @@ static void load_config(void)
     //Дефолтный фон терминалов - дефолтный bgcolor консоли ядра:
     //{console} bgcolor из boot.cfg, то же значение ядро грузит в console_bgcolor
     //(kconsole_reconfigure).
-    //Терминальные окна смотрятся продолжением консоли,
-    //а не отдельной темой.
     //Ключ term_bg в config.cfg перекрывает его
     cfg_file_t *bcfg = cfg_open(BOOT_CFG_PATH, FS_OPEN_READ, true);
     if (bcfg)
@@ -2264,6 +2316,7 @@ static void load_config(void)
     cfg_desktop_bg = cfg_read_hex(cfg, "wm", "desktop_bg", cfg_desktop_bg);
     cfg_term_bg    = cfg_read_hex(cfg, "wm", "term_bg", cfg_term_bg);
     cfg_outline_drag = cfg_read_int(cfg, "wm", "outline_drag", 1);
+    cfg_debug_log  = cfg_read_int(cfg, "wm", "debug_log", 0);
     cfg_close(cfg);
 }
 
@@ -2349,16 +2402,21 @@ int main(int argc, char *argv[])
         //1) Глобальные хоткеи
         handle_keys();
 
-        //2) GUI-окна клиентов: новые слоты и исчезнувшие (канал клиент -> WM)
+        //2) GUI-окна клиентов: Новые слоты и исчезнувшие (канал клиент -> WM)
         gui_scan();
 
         //3) Мышь (фокус/перетаскивание/кнопки/ярлыки + события GUI-окнам)
         handle_mouse();
 
         //4) Завершенные дети-процессы: Приложение завершилось - окно закрывается
+        uint32_t nprocs = 0;
+        if (uproc_list(ch_procs, CH_PROCS_MAX, &nprocs) != WM_OK)
+        {
+            nprocs = 0;   //сбой списка - пропускаем проверку, повторим на следующем проходе
+        }
         for (int i = 0; i < WM_MAX_WINDOWS; i++)
         {
-            if (wins[i].used && uproc_wait_poll(wins[i].pid) == 0)
+            if (wins[i].used && !ch_proc_alive(nprocs, wins[i].pid))
             {
                 close_window(i);
             }
@@ -2368,7 +2426,7 @@ int main(int argc, char *argv[])
         //здесь освобождаем сам слот tty (окна у него не было)
         for (int i = 0; i < SHORTCUTS_MAX; i++)
         {
-            if (bgprocs[i].used && uproc_wait_poll(bgprocs[i].pid) == 0)
+            if (bgprocs[i].used && !ch_proc_alive(nprocs, bgprocs[i].pid))
             {
                 utty_tty_close(bgprocs[i].slot);
                 bgprocs[i].used = 0;

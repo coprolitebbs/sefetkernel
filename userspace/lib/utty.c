@@ -228,6 +228,13 @@ int utty_win_resize(uint32_t win_id, uint32_t w, uint32_t h)
     return utty_ioctl(WM_OP_WIN_RESIZE, &arg, sizeof(arg));
 }
 
+int utty_win_scan(uint32_t reset_bbox, wm_win_scan_arg_t *out)
+{
+    if (!out) return WM_ERR_BADARG;
+    out->reset_bbox = reset_bbox;
+    return utty_ioctl(WM_OP_WIN_SCAN, out, sizeof(*out));
+}
+
 int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows)
 {
     wm_tty_arg_t arg;

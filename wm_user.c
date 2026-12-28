@@ -616,8 +616,8 @@ void systemcall_wm_ioctl(struct regs *r)
             }
             //Построчная копия из Ring 3:
             //Каждая строка региона обязана быть замаплена у клиента (page fault в ядре недопустим).
-            //В источнике учитывается y региона: клиент отдает весь канвас с pitch,
-            //строка региона rr лежит в строке канваса (a->y + rr)
+            //В источнике учитывается y региона:
+            //Клиент отдает весь канвас с pitch, строка региона rr лежит в строке канваса (a->y + rr)
             uint32_t rowbytes = a->w * g->cpp;
             uint32_t sx = a->x * g->cpp;
             for (uint32_t rr = 0; rr < a->h; rr++)
@@ -1219,6 +1219,63 @@ void systemcall_wm_ioctl(struct regs *r)
         if (t->kernel_cursor_row >= (int32_t)rows)   t->kernel_cursor_row = (int32_t)rows - 1;
         if (t->kernel_cursor_col >= (int32_t)cols)   t->kernel_cursor_col = (int32_t)cols - 1;
         tty_mark_dirty_all(t);
+        r->eax = WM_OK;
+        return;
+    }
+
+    case WM_OP_WIN_SCAN:
+    {
+        //Сводка всех GUI-слотов одним вызовом: WM опрашивает 8 слотов
+        //одним сисколлом вместо восьми WIN_QUERY за проход главного цикла
+        if (!uarg || size < sizeof(wm_win_scan_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_scan_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_win_scan_arg_t *a = (wm_win_scan_arg_t *)uarg;
+        for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+        {
+            wm_win_scan_rec_t *rec = &a->win[i];
+            wm_gui_win_t *g = &wm_gui_wins[i];
+            if (!g->used)
+            {
+                rec->state = 0;
+                rec->w = rec->h = rec->cpp = 0;
+                rec->owner_pid = rec->owner_tty = 0;
+                rec->dirty_generation = 0;
+                rec->bbox_x = rec->bbox_y = rec->bbox_w = rec->bbox_h = 0;
+                continue;
+            }
+            rec->state = 1;
+            rec->w   = g->w;
+            rec->h   = g->h;
+            rec->cpp = g->cpp;
+            rec->owner_pid = g->owner_pid;
+            rec->owner_tty = g->owner_tty;
+            rec->dirty_generation = g->dirty_generation;
+            if (g->dirty_any)
+            {
+                rec->bbox_x = g->bbox_x0;
+                rec->bbox_y = g->bbox_y0;
+                rec->bbox_w = g->bbox_x1 - g->bbox_x0 + 1;
+                rec->bbox_h = g->bbox_y1 - g->bbox_y0 + 1;
+            }
+            else
+            {
+                rec->bbox_x = rec->bbox_y = rec->bbox_w = rec->bbox_h = 0;
+            }
+        }
+        a->count = WM_GUI_MAX;
+        if (a->reset_bbox)
+        {
+            //Поглотить прямоугольники перерисовки всех открытых слотов
+            //(копия сводки уже снята выше)
+            for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+            {
+                if (wm_gui_wins[i].used) wm_gui_wins[i].dirty_any = false;
+            }
+        }
         r->eax = WM_OK;
         return;
     }
