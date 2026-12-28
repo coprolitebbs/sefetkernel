@@ -1,21 +1,32 @@
-SefetOS - документация драйверов
+SefetOS - документация
 
-Эта директория содержит документацию по драйверам SefetOS: принцип работы каждого
-драйвера, схема взаимодействия с ядром, используемые аппаратные ресурсы и API.
+Эта директория содержит документацию по подсистемам и драйверам SefetOS:
+принцип работы каждого компонента, схема взаимодействия с ядром,
+используемые аппаратные ресурсы и API.
 
 ## Индекс документации
 
-| Драйвер | Документ | Исходники | Тип API |
+| Компонент | Документ | Исходники | Тип API |
 |---|---|---|---|
 | Фреймбуфер (рисование, шрифт) | [framebuffer/README.md](framebuffer/README.md) | `drivers/fb_driver/` | `fb_driver_api_t` |
-| Блоковые устройства (ATA PIO) | [block_driver/README.md](block_driver/README.md) | `drivers/block_driver/` | `block_driver_api_t` |
+| Графика VESA VBE (смена режимов) | [vesa_fb/README.md](vesa_fb/README.md) | `drivers/vesa_fb/` | `gr_driver_t` + `gr_ops_t` |
+| Графика Geode GX1 (нативная) | [geode/README.md](geode/README.md) | `drivers/geode_gx1_graphic_driver/` | `gr_driver_t` + `gr_ops_t` |
+| Блоковые устройства (ATA PIO, дискета, разделы) | [block_driver/README.md](block_driver/README.md) | `drivers/block_driver/` | `block_driver_api_t` |
 | Файловая система ext2 | [ext2_driver/README.md](ext2_driver/README.md) | `drivers/ext2_driver/` | `fs_driver_api_t` |
 | Файловая система FAT12 (флоппи) | [fat12_driver/README.md](fat12_driver/README.md) | `drivers/fat12_driver/` | `fs_driver_api_t` |
 | Клавиатура PS/2 (i8042) | [kbd_driver/README.md](kbd_driver/README.md) | `drivers/kbd_driver/` | `kbd_driver_api_t` |
+| Мышь PS/2 (i8042 AUX) | [mouse/README.md](mouse/README.md) | `drivers/mouse/` | `mouse_driver_api_t` |
 | USB-стек (UHCI/EHCI/MSC) | [usb_driver/README.md](usb_driver/README.md) | `drivers/usb_driver/` | `usb_stack_driver_api_t` |
+| Аудио AC'97 (Intel ICHx) | [ac97_driver/README.md](ac97_driver/README.md) | `drivers/ac97_driver/` | `snd_driver_t` + `drv_user_api_t` |
+| Аудио Sound Blaster 16 | [sb16_driver/README.md](sb16_driver/README.md) | `drivers/sb16_driver/` | `snd_driver_t` + `drv_user_api_t` |
 | Загрузчик (stage2 -> boot_info) | [loader/README.md](loader/README.md) | `f12ld.asm`, `hddld.asm`, `bootinfo.c` | - |
+| Оконный менеджер wm (тайлинг) | [wm/wm/README.md](wm/wm/README.md) | `userspace/system procs/wm/wm.c` | Ring 3, SYS_WM_IOCTL |
+| Оконный менеджер Chorus (плавающие окна) | [wm/chorus/README.md](wm/chorus/README.md) | `userspace/system procs/chorus/chorus.c` | Ring 3, SYS_WM_IOCTL + WM_OP_WIN_* |
 
 Общий заголовок ABI всех драйверов: [`drivers/include_drivers/drv_format.h`](../drivers/include_drivers/drv_format.h).
+ABI графического слоя: [`drivers/include_drivers/driver_graphic_layer.h`](../drivers/include_drivers/driver_graphic_layer.h).
+ABI звукового слоя: [`drivers/include_drivers/driver_sound_layer.h`](../drivers/include_drivers/driver_sound_layer.h).
+Конфигурирование драйверов: [`drivers/include_drivers/drv_config.h`](../drivers/include_drivers/drv_config.h).
 
 ---
 
@@ -63,6 +74,9 @@ DESCR_FILESYSTEM_DRIVER    2
 DESCR_KEYBOARD_DRIVER      3
 DESCR_BLOCKDEVICE_DRIVER   4
 DESCR_USB_DRIVER           5
+DESCR_GRAPHICS_DRIVER      6   (vesa_fb, geodegx - драйверы графического слоя)
+DESCR_SOUND_DRIVER         7   (ac97, sb16 - драйверы звукового слоя)
+DESCR_MOUSE_DRIVER         8
 ```
 
 ## Как ядро загружает драйверы
@@ -77,19 +91,25 @@ DESCR_USB_DRIVER           5
 1. **Модули загрузчика** (`boot_info->modules[]`) - обязательные драйверы,
    уложенные на диск сразу после ядра ещё на этапе сборки образа.
 2. **Каталог `/adrv/`** - дополнительные драйверы, перечисленные в конфиге
-   `/config/boot/boot.cfg` (секции `[driver_1]`, `[driver_2]`, ... ,
-   ключ `name`). Загружаются `load_additional_drivers()` уже через VFS,
-   так клавиатура попадает в систему.
+   `/config/boot/boot.cfg` (секции `{driver_1}`, `{driver_2}`, ... ,
+   ключ `name`, число слотов - `startup_drivers_count` в `{main}`).
+   Загружаются `load_additional_drivers()` уже через VFS; диспетчеризация -
+   по `descr->type` (клавиатура, графика, мышь, звук), так клавиатура,
+   мышь и видеодрайверы попадают в систему.
 
 Порядок инициализации (`use_drivers.c :: drivers_init()`):
 
 ```
  module[0]  fb_driver     ── fb_driver_api_t*  fb            (рисование)
- module[1]  block_driver  ── block_driver_api_t* blockdevice (ATA-диски)
+ module[1]  block_driver  ── block_driver_api_t* blockdevice (ATA/дискеты/разделы)
  module[2]  usb_driver    ── usb_stack_driver_api_t* usb
+            usb_start() → перечисление USB, MSC регистрируется в block-слое
  module[3]  fat12_driver  ── fs_apis[0]  (FS_FAT12)
  module[4]  ext2_driver   ── fs_apis[1]  (FS_EXT2)
  /adrv/...  kbd_driver    ── kbd_driver_api_t* kbd_driver_api
+            vesa_fb / geodegx ── gr_driver_t (графический слой)
+            mouse_driver   ── mouse_driver_api_t* mouse_driver_api
+            ac97 / sb16    ── snd_driver_t (звуковой слой, алиас "sound")
 ```
 
 При загрузке каждому драйверу ядро внедряет указатели на свои функции -
@@ -100,11 +120,16 @@ DESCR_USB_DRIVER           5
  api->yield_ptr    = sys_yield        api->get_ticks     = tick_count
  api->schedule_lock_ptr = &kernel_schedule_lock   (запрет schedule() в IRQ)
  api->block        = blockdevice_driver (для FS/USB-драйверов)
- api->floppy_irq_fired_ptr = &floppy_irq_fired  (сигнал IRQ6 для FAT12)
- api->dma_alloc_ptr / dma_free_ptr           (физически непрерывные страницы)
+ api->floppy_irq_fired_ptr = &floppy_irq_fired  (сигнал IRQ6 для FAT12/block)
+ api->dma_alloc_ptr / dma_free_ptr            (физически непрерывные страницы)
  api->vmm_map_pages_uncached_ptr             (MMIO/девайсная память)
  api->load_screen_add_string                 (отладка на загрузочном экране)
 ```
+
+Звуковым драйверам дополнительно: `cfg_api` (drv_cfg_api_t - чтение
+`/config/drivers/<имя>.cfg`) и `late_init` (драйвер читает свой конфиг и
+завершает детект до регистрации в реестре); диагностика детекта -
+`debug1 = SND_DIAG_*` (подробнее - в описании sb16_driver).
 
 Общая схема загрузки:
 
@@ -121,7 +146,7 @@ DESCR_USB_DRIVER           5
         |-- внедряет kernel-указатели в API-структуру
         |-- usb_start() → перечисление USB, MSC регистрируется в block-слое
         |-- mount() ФС-драйверов → VFS
-        `-- load_additional_drivers() → /adrv/ (клавиатура) → IRQ1 hook
+        `-- load_additional_drivers() → /adrv/ (клавиатура, графика, мышь, звук)
 ```
 
 ## Правила, общие для всех драйверов

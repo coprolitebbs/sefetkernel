@@ -833,12 +833,12 @@ e2cp bin/gputest.elf tmp_ext2.img:/usbin/gputest.elf
 e2cp bin/mtest.elf tmp_ext2.img:/usbin/mtest.elf
 e2cp bin/beep.elf tmp_ext2.img:/usbin/beep.elf
 e2cp bin/sine.elf tmp_ext2.img:/usbin/sine.elf
+e2cp bin/skelapp.elf tmp_ext2.img:/usbin/skelapp.elf
 
 e2cp bin/sekhmet.elf tmp_ext2.img:/bin/sekhmet.elf
 e2cp bin/halt.bin tmp_ext2.img:/bin/halt.bin
 e2cp bin/hello.bin tmp_ext2.img:/bin/hello.bin
 e2cp bin/chorus.elf tmp_ext2.img:/bin/chorus.elf
-e2cp bin/skelapp.elf tmp_ext2.img:/bin/skelapp.elf
 e2cp bin/cat.bin tmp_ext2.img:/bin/cat.bin
 e2cp bin/ls.bin tmp_ext2.img:/bin/ls.bin
 e2cp bin/free.bin tmp_ext2.img:/bin/free.bin

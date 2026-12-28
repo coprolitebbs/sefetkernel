@@ -236,6 +236,7 @@ int cfg_read_string(cfg_file_t *cfg_file, const char *section, const char *key, 
         cfg_trim(clean_line, line_buf);
 
         if (clean_line[0] == ';' || clean_line[0] == '#' || clean_line[0] == '\0') continue;
+        if (clean_line[0] == '/' && clean_line[1] == '/') continue;
 
         if (clean_line[0] == '{')
         {

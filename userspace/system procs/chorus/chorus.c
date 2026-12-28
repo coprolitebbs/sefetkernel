@@ -23,7 +23,6 @@
 //chorus регистрируется как WM (делегированный режим), рисует рабочий стол с ярлыками
 //и плавающие окна в собственный канвас (из библиотеки ugui),
 //затем выкладывает измененные горизонтальные полосы на экран
-//(SYS_FB_BLIT, полноширинный регион идет напрямую, без staging-буфера).
 
 //Каждое окно chorus - терминал (слот tty 1..N-1):
 //- консольные приложения (sekhmet, arcom, cat...) пишут в свой tty обычным образом
@@ -51,7 +50,10 @@
 //  name=/icon=/exec=/cols=/rows=.
 //Иконки - PNG в /config/wm/img/.
 //Обои и атласы: /config/wm/config.cfg (ключи wallpaper/wallpaper_flag/atlas/
-//cursors/shell + новые desktop_bg/term_bg).
+//cursors/shell + desktop_bg/term_bg/outline_drag).
+//Фон терминалов: /config/boot/boot.cfg {console} bgcolor - тот же цвет, что ядро грузит в
+//console_bgcolor (терминальное окно выглядит как консоль ядра);
+//ключ term_bg в /config/wm/config.cfg перекрывает его (тема WM).
 
 #include "../../include/ustd.h"
 #include "../../include/umemory.h"
@@ -69,6 +71,7 @@
 
 #define WM_CFG_PATH        "/config/wm/config.cfg"
 #define WM_SHORTCUTS_PATH  "/config/wm/shortcuts.cfg"
+#define BOOT_CFG_PATH      "/config/boot/boot.cfg"
 #define ATLAS_DEFAULT      "/config/wm/img/wmatlas.png"
 #define CURSORS_DEFAULT    "/config/wm/img/wmcursors.png"
 #define WM_DEFAULT_SHELL   "/bin/sekhmet.elf"
@@ -189,6 +192,10 @@ static uint8_t          *wp_buf = NULL;        //обои в формате ка
 static uint32_t          wp_pitch = 0;
 
 static uint32_t          cfg_desktop_bg = 0x00183048;
+//Фон под прозрачными ячейками сетки терминала:
+//дефолт - /config/boot/boot.cfg {console} bgcolor (цвет системной консоли,
+//загружается в load_config; 0x00101820 - фолбэк, если boot.cfg не найден),
+//ключ term_bg в /config/wm/config.cfg перекрывает его
 static uint32_t          cfg_term_bg    = 0x00101820;
 //Контурный режим перетаскивания/ресайза: пока окно тащат или меняют размер,
 //рисуется только его рамка (как в легковесных WM) - окно целиком не
@@ -2234,6 +2241,19 @@ static void load_config(void)
     strcpy(cfg_atlas, ATLAS_DEFAULT);
     strcpy(cfg_cursors, CURSORS_DEFAULT);
 
+    //Дефолтный фон терминалов - дефолтный bgcolor консоли ядра:
+    //{console} bgcolor из boot.cfg, то же значение ядро грузит в console_bgcolor
+    //(kconsole_reconfigure).
+    //Терминальные окна смотрятся продолжением консоли,
+    //а не отдельной темой.
+    //Ключ term_bg в config.cfg перекрывает его
+    cfg_file_t *bcfg = cfg_open(BOOT_CFG_PATH, FS_OPEN_READ, true);
+    if (bcfg)
+    {
+        cfg_term_bg = cfg_read_hex(bcfg, "console", "bgcolor", cfg_term_bg);
+        cfg_close(bcfg);
+    }
+
     cfg_file_t *cfg = cfg_open(WM_CFG_PATH, FS_OPEN_READ, true);
     if (!cfg) return;
     cfg_read_string(cfg, "wm", "shell", WM_DEFAULT_SHELL, cfg_shell, sizeof(cfg_shell));
@@ -2335,7 +2355,7 @@ int main(int argc, char *argv[])
         //3) Мышь (фокус/перетаскивание/кнопки/ярлыки + события GUI-окнам)
         handle_mouse();
 
-        //4) Умершие дети: Приложение завершилось - окно закрывается
+        //4) Завершенные дети-процессы: Приложение завершилось - окно закрывается
         for (int i = 0; i < WM_MAX_WINDOWS; i++)
         {
             if (wins[i].used && uproc_wait_poll(wins[i].pid) == 0)

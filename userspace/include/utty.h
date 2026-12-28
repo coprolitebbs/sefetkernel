@@ -83,8 +83,8 @@ int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline);
 //chorus композирует слоты как окна. Работает только под зарегистрированным WM.
 
 //Открыть GUI-слот (контент w x h пикселей). title - заголовок титлбара
-//(NULL = имя процесса). На выходе win_id и cpp (байт на пиксель, native формат
-//экрана - канвас клиента обязан совпадать с ним). 0 = успех
+//(NULL = имя процесса).
+//На выходе win_id и cpp (байт на пиксель, native формат экрана - канвас клиента обязан совпадать с ним). 0 = успех
 int utty_win_open(uint32_t w, uint32_t h, const char *title,
                   uint32_t *win_id, uint32_t *cpp);
 
