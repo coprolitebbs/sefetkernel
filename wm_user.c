@@ -191,14 +191,47 @@ static void wm_gui_reset(uint32_t idx)
     wm_gui_win_t *g = &wm_gui_wins[idx];
     if (g->shared)
     {
-        //Шапку гасим - но только если окно слота точно замаплено в активном
-        //каталоге (пишем через VA слота, он один для владельца и WM)
-        if (current_task && (current_task->pid == g->owner_pid ||
-                             current_task->pid == wm_reg.owner_pid) &&
-                wm_gui_sh_mapped(idx))
+        //Шапку гасим - но только через АКТИВНОЕ адресное пространство (CR3).
+        //wm_gui_sh_mapped проверяет каталог current_task, но совпадать с активным
+        //CR3 он обязан лишь в syscall-контексте (WIN_CLOSE владельца/WM).
+        //cleanup_tasks переключает CR3 на kernel_directory еще до вызова
+        //wm_user_on_task_death -> wm_gui_cleanup_pid -> wm_gui_reset:
+        //окно слотов (user-VA WM_GUI_SH_VA_BASE, PDE 256..511) в kernel_directory
+        //не замаплено - identity-маппинг ядра достает только до границы RAM.
+        //Обращение к шапке через VA из cleanup-контекста роняло ядро Page Fault'ом
+        //(supervisor read, CR2 = база слота) при закрытии окна клиента на машинах
+        //с RAM < ~1.25 ГБ (86Box); на машинах с большей RAM VA уходит в identity
+        //и фолт маскировался чтением мусора по физическому адресу.
+        uint32_t active_cr3 = 0;
+        __asm__ __volatile__("mov %%cr3, %0" : "=r"(active_cr3) : : "memory");
+        if (current_task &&
+                (current_task->pid == g->owner_pid ||
+                 current_task->pid == wm_reg.owner_pid))
         {
-            wm_gui_shdr_t *sh = wm_gui_shdr(idx);
-            if (sh->magic == WM_GUI_SH_MAGIC) sh->magic = 0;
+            if ((active_cr3 & 0xFFFFF000) ==
+                    (current_task->page_dir_phys & 0xFFFFF000) &&
+                    wm_gui_sh_mapped(idx))
+            {
+                //Syscall-контекст (WIN_CLOSE владельца или WM):
+                //окно слота замаплено в активном каталоге - гасим через VA слота
+                wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+                if (sh->magic == WM_GUI_SH_MAGIC) sh->magic = 0;
+            }
+            else if (g->ctl_phys != 0 &&
+                     (active_cr3 & 0xFFFFF000) ==
+                     ((uint32_t)kernel_directory & 0xFFFFF000) &&
+                     vmm_get_phys_addr(kernel_directory, g->ctl_phys) ==
+                     (g->ctl_phys & 0xFFFFF000))
+            {
+                //cleanup_tasks: активен kernel_directory. VA слота в нем нет -
+                //шапку гасим через identity-окно (VA == PA): страница - RAM
+                //из PMM, а kernel_directory identity-мапит всю RAM.
+                //Зависшие потребители (chorus проверяет magic шапки) увидят
+                //смерть слота, как и раньше
+                volatile uint32_t *sh_magic =
+                    (volatile uint32_t *)(uintptr_t)g->ctl_phys;
+                if (*sh_magic == (uint32_t)WM_GUI_SH_MAGIC) *sh_magic = 0;
+            }
         }
         //Контент - в могильник (шапка, канвас, парковка ресайза)
         wm_gui_grave_push(g->ctl_phys);
