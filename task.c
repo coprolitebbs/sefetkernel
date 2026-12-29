@@ -1379,11 +1379,9 @@ void task_propagate_kernel_pte(uint32_t pd_index, uint32_t pt_index, uint32_t pt
                 if (user_pde == 0) continue;          //диапазон не попадает в user-PD
             }
             if (user_pde == kernel_pde) continue;//PT шаренная - PTE уже виден
-            //Свежая PT: копируем PTE
+            //Свежая PT: Копируем PTE
             page_table_t *user_pt = (page_table_t*)(user_pde & 0xFFFFF000);
-            //Если по этому VA у процесса своя страница (PAGE_USER), затирать ее kernel-PTE нельзя:
-            //Процесс потеряет страницу и упадет на выборке инструкции или чтении с ERR=5
-            //сразу после возврата из сисколла.
+            //Если по этому VA у процесса своя страница (PAGE_USER), затирать ее kernel-PTE нельзя
             //Нормальная работа механизма предполагает, что identity-окно ядра
             //и user-VA живут в разных PDE
             if ((*user_pt)[pt_index] & PAGE_USER)
@@ -1503,7 +1501,7 @@ static void kernel_override_user_creds(uint32_t *uid, uint32_t *gid, uint32_t *s
         *su = 0;
         if (got)
         {
-            //Список через запятую: ищем точное совпадение элемента с именем
+            //Список через запятую: Ищем точное совпадение элемента с именем
             int name_len = 0;
             const char *want = OVERRIDE_USER_NAME;
             while (want[name_len]) name_len++;
@@ -1552,9 +1550,6 @@ volatile int kernel_wm_respawn_req = 0;
 static void wm_fallback_teardown(void)
 {
     //1) Процессы окон (tty_id 1..N-1) остаются без экрана - убиваем.
-    //   Мы - TASK_DRIVER-поток, current_task - мы сами, оконные задачи - чужие,
-    //   поэтому прямое TERMINATED для них безопасно (уберет cleanup_tasks).
-    //   Внутри прохода yield не зовем - кольцо не перестраивается
     if (ready_queue)
     {
         task_t *start = ready_queue;
@@ -1729,7 +1724,7 @@ void kernel_init_thread(void)
     uint32_t session_uid = UID_NOBODY, session_gid = UID_NOBODY, session_su = 0;
     bool login_required = (kernel_login[0] != '\0');
 
-    //Загрузка вовсе без входа (login не задан в boot.cfg):
+    //Загрузка вообще без входа (login не задан в boot.cfg):
     //с overridesuperuser=1 всё равно работаем под учёткой user, а не под UID_NOBODY
     if (!login_required && kernel_override_superuser)
     {
