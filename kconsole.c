@@ -173,6 +173,9 @@ void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col)
         if (col > t->dirty_col1) t->dirty_col1 = col;
     }
     t->dirty_generation++;
+    //Разделяемая сетка (фаза C): поколение в шапку слота - WM видит смену
+    //сетки без syscall (отметка после правки ячеек - порядок seqlock соблюден)
+    wm_tty_sh_mark(t);
 }
 
 //Вся сетка изменена (clear/scroll/открытие слота):
@@ -186,6 +189,8 @@ void tty_mark_dirty_all(tty_t *t)
     t->dirty_col1 = (t->console_cols > 0) ? t->console_cols - 1 : 0;
     t->dirty_any  = true;
     t->dirty_generation++;
+    //Разделяемая сетка (фаза C): поколение в шапку слота
+    wm_tty_sh_mark(t);
 }
 
 //=== Слоты терминалов окон ===
@@ -215,11 +220,19 @@ bool tty_wm_open_slot_sized(uint32_t id, uint32_t cols, uint32_t rows)
     t->console_cols = cols;
     t->console_rows = rows;
 
+    //Стартовая палитра терминала - до чистки сетки (ячейки должны получить
+    //именно ее, см. комментарий ниже)
+    t->fgcolor = console_fgcolor;
+    t->bgcolor = console_bgcolor;
+    t->bg_active = false;
+
     //Чистая сетка, пробелы в стартовой палитре терминала, прозрачный фон.
-    //Чистится используемая область консоли (хвост матрицы уже чист после ensure_matrix)
-    for (uint32_t r = 0; r < t->console_rows; r++)
+    //Матрица целиком: у разделяемой сетки (фаза C) страницы свежие из PMM -
+    //рассчитывать на чистый хвост после ensure_matrix нельзя (ресайз окна
+    //расширяет видимую область на бывший хвост)
+    for (uint32_t r = 0; r < CONSOLE_ROWS; r++)
     {
-        for (uint32_t c = 0; c < t->console_cols; c++)
+        for (uint32_t c = 0; c < CONSOLE_COLS; c++)
         {
             t->matrix[r][c].codepoint = ' ';
             t->matrix[r][c].color = t->fgcolor;
@@ -234,9 +247,6 @@ bool tty_wm_open_slot_sized(uint32_t id, uint32_t cols, uint32_t rows)
     t->line_cursor_pos = 0;
     //Тракты вывода и редакторы строк
     kconsole_reset_utf8_state(t);
-    t->fgcolor = console_fgcolor;
-    t->bgcolor = console_bgcolor;
-    t->bg_active = false;
     t->line_edit_active = false;
     t->line_anchor_x = 0;
     t->line_anchor_y = 0;
@@ -280,7 +290,16 @@ void tty_wm_close_slot(uint32_t id)
     t->kbd_tail = 0;
     if (t->matrix)
     {
-        kfree(t->matrix);
+        if (t->matrix_alloc)
+        {
+            kfree(t->matrix);
+            t->matrix_alloc = false;
+        }
+        else
+        {
+            //Разделяемая сетка (фаза C): физический блок шапка+матрица
+            wm_tty_sh_release(id);
+        }
         t->matrix = nullptr;
         t->matrix_alloc = false;
     }

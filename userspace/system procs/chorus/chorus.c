@@ -134,6 +134,9 @@ typedef struct
     uint32_t cell_w, cell_h;
     wm_cell_t *cells;              //буфер сетки Ring 3 (view_cols*view_rows ячеек)
     uint32_t cells_cap;
+    uint32_t tty_sh_va;            //разделяемая сетка (фаза C): база окна шапки+сетки
+                                   //в Ring 3 (0 - нет, ячейки через TTY_GET_CELLS);
+                                   //ячейки/курсор/поколение читаются из памяти напрямую
     int32_t  grid_x, grid_y;       //левый верх сетки в канвасе (после последней отрисовки)
     //GUI-окно (канал клиент -> WM): gui != 0, tty_id = tty клиента (фокус клавиатуры)
     int      gui;
@@ -759,6 +762,42 @@ static int win_ensure_cells(chorus_win_t *w, uint32_t cols, uint32_t rows)
     return 0;
 }
 
+//=== Разделяемая сетка терминала (фаза C) ===
+
+//Шапка сетки окна: NULL - разделяемой сетки нет / магия не сошлась
+//(слот мог переехать) - тогда весь тракт идет через syscalls
+static const wm_tty_shdr_t *win_tty_shdr(const chorus_win_t *w)
+{
+    if (!w->tty_sh_va) return NULL;
+    const wm_tty_shdr_t *h = (const wm_tty_shdr_t *)(uintptr_t)w->tty_sh_va;
+    return (h->magic == WM_TTY_SH_MAGIC) ? h : NULL;
+}
+
+//Срез состояния терминала из шапки (для кадров без изменений сетки):
+//курсор/мигание/цвета WM читает напрямую, syscall не нужен
+static void tty_info_from_shdr(const wm_tty_shdr_t *h, wm_tty_info_t *out)
+{
+    out->state             = 1;
+    out->cols              = h->cols;
+    out->rows              = h->rows;
+    out->cell_w            = h->cell_w;
+    out->cell_h            = h->cell_h;
+    out->cursor_col        = h->cursor_col;
+    out->cursor_row        = h->cursor_row;
+    out->cursor_code       = h->cursor_code;
+    out->cursor_period     = h->cursor_period;
+    out->tick_count        = h->tick_count;
+    out->dirty_generation  = h->dirty_generation;
+    out->bbox_row          = 0;
+    out->bbox_col          = 0;
+    out->bbox_rows         = 0;
+    out->bbox_cols         = 0;
+    out->fgcolor           = h->fgcolor;
+    out->bgcolor           = h->bgcolor;
+    out->kernel_line_active = h->kernel_line_active;
+    out->line_edit_active   = h->line_edit_active;
+}
+
 //Левый верх видимой сетки терминала в канвасе (по текущей геометрии окна)
 static void term_grid_origin(const chorus_win_t *w, int32_t *gx, int32_t *gy)
 {
@@ -1104,6 +1143,9 @@ static int open_window(chorus_shortcut_t *sc)
         w->view_rows = info.rows ? info.rows : 25;
         w->cell_w    = info.cell_w ? info.cell_w : 8;
         w->cell_h    = info.cell_h ? info.cell_h : 8;
+        //Разделяемая сетка (фаза C): ячейки/курсор/поколение - из памяти слота.
+        //0 (старое ядро, слот 0, не хватило страниц) - тракт через syscalls
+        w->tty_sh_va = info.sh_va;
     }
     else
     {
@@ -1544,7 +1586,9 @@ static void draw_window(chorus_win_t *w, int is_top,
     //Сетка терминала
     uint32_t cols = w->view_cols;
     uint32_t rows = w->view_rows;
-    if (cols == 0 || rows == 0 || !w->cells || w->cells_cap < cols * rows) return;
+    if (cols == 0 || rows == 0) return;
+    //Разделяемая сетка (фаза C) читается напрямую - Ring 3 буфер не нужен
+    if (!w->tty_sh_va && (!w->cells || w->cells_cap < cols * rows)) return;
 
     //Геометрия сетки (левый верх лица + центрирование) - запоминаем для курсора
     int32_t gx, gy;
@@ -1574,16 +1618,28 @@ static void draw_window(chorus_win_t *w, int is_top,
     ugui_fill_rect(&cnv, gx, gy + r0 * (int32_t)w->cell_h, gw,
                    (r1 - r0 + 1) * (int32_t)w->cell_h, cfg_term_bg);
 
-    //Свежие ячейки региона (одним вызовом: строки r0..r1, столбцы все)
+    //Свежие ячейки региона: разделяемая сетка (фаза C) - строки читаются
+    //из окна слота напрямую (0 копирования); иначе - одним вызовом
+    //TTY_GET_CELLS (строки r0..r1, столбцы все)
     uint32_t nr = (uint32_t)(r1 - r0 + 1);
-    if (utty_tty_get_cells(w->tty_id, (uint32_t)r0, 0, nr, cols,
-                           w->cells, w->cells_cap) < 0) return;
+    const wm_cell_t *sh_rows = NULL;
+    uint32_t sh_stride = 0;
+    const wm_tty_shdr_t *sh = win_tty_shdr(w);
+    if (sh)
+    {
+        sh_rows  = utty_tty_sh_cells(w->tty_sh_va);
+        sh_stride = sh->stride;
+    }
+    else if (utty_tty_get_cells(w->tty_id, (uint32_t)r0, 0, nr, cols,
+                                w->cells, w->cells_cap) < 0) return;
 
     //Ячейки: пробеги с одинаковой парой (bg, color) - заливка + строка глифов
     char txt[4 * 128 + 1];
     for (uint32_t ri = 0; ri < nr; ri++)
     {
-        const wm_cell_t *row = w->cells + (size_t)ri * cols;
+        const wm_cell_t *row = sh_rows
+                ? sh_rows + (size_t)(r0 + ri) * sh_stride
+                : w->cells + (size_t)ri * cols;
         int32_t y = gy + (int32_t)((r0 + ri) * w->cell_h);
         uint32_t i = 0;
         while (i < cols)
@@ -2516,7 +2572,10 @@ int main(int argc, char *argv[])
             }
         }
 
-        //5) Состояние терминалов: Изменения сетки + курсор верхнего окна
+        //5) Состояние терминалов: Изменения сетки + курсор верхнего окна.
+        //Разделяемая сетка (фаза C): поколение/курсор читаются из шапки слота,
+        //TTY_QUERY - только при смене поколения (bbox, свежие значения);
+        //пока терминал молчит, окно обходится без syscalls
         for (int zi = 0; zi < z_count; zi++)
         {
             int idx = z_order[zi];
@@ -2524,7 +2583,30 @@ int main(int argc, char *argv[])
             if (w->gui) continue;   //GUI-окна не читают tty (иначе сбивают
                                     //bbox/поколение терминала того же слота)
             wm_tty_info_t info;
-            if (utty_tty_query(w->tty_id, 1, &info) != WM_OK) continue;
+            int have_info = 0;
+            const wm_tty_shdr_t *sh = win_tty_shdr(w);
+            if (sh)
+            {
+                if (sh->dirty_generation != w->last_gen)
+                {
+                    //Смена сетки: запрос ядру - bbox и самый свежий срез
+                    //состояния (ядро заодно освежает шапку)
+                    if (utty_tty_query(w->tty_id, 1, &info) == WM_OK)
+                    {
+                        have_info = 1;
+                    }
+                }
+                else
+                {
+                    tty_info_from_shdr(sh, &info);
+                    have_info = 1;
+                }
+            }
+            else if (utty_tty_query(w->tty_id, 1, &info) == WM_OK)
+            {
+                have_info = 1;   //старый тракт: запрос каждый кадр
+            }
+            if (!have_info) continue;
 
             if (info.cols && info.rows &&
                     (info.cols != w->view_cols || info.rows != w->view_rows))

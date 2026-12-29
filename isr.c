@@ -27,6 +27,7 @@
 #include "include-kernel/drv_user.h"
 #include "include-kernel/syscalls.h"
 #include "include-kernel/kconsole.h"
+#include "include-kernel/wm_user.h"
 #include "include-kernel/kbd_translate.h"
 #include "include-kernel/locale.h"
 #include "include-kernel/font_vga.h"
@@ -457,6 +458,10 @@ void isr_handler(struct regs *r)
             {
                 //Обновляем мигание курсора TTY
                 kconsole_update_cursor();
+
+                //Зеркало состояния терминалов в шапки разделяемых сеток (фаза C):
+                //курсор двигается и без правки ячеек - свежие значения WM читает из шапки
+                wm_tty_sh_tick();
 
                 if ((tick_count & 5) == 0)
                 {

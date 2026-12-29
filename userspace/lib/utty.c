@@ -126,6 +126,23 @@ int utty_tty_get_cells(uint32_t tty_id, uint32_t row, uint32_t col,
     return utty_ioctl(WM_OP_TTY_GET_CELLS, &arg, sizeof(arg));
 }
 
+//=== Разделяемая сетка терминала (фаза C) ===
+
+//Шапка слота: NULL - разделяемой сетки нет / магия не сошлась
+const wm_tty_shdr_t *utty_tty_shdr(uint32_t sh_va)
+{
+    if (!sh_va) return NULL;
+    const wm_tty_shdr_t *h = (const wm_tty_shdr_t *)(uintptr_t)sh_va;
+    return (h->magic == WM_TTY_SH_MAGIC) ? h : NULL;
+}
+
+//Ячейки сетки (страница шапки + канвас ячеек)
+const wm_cell_t *utty_tty_sh_cells(uint32_t sh_va)
+{
+    if (!sh_va) return NULL;
+    return (const wm_cell_t *)(uintptr_t)(sh_va + WM_TTY_SH_PAGE);
+}
+
 int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline)
 {
     wm_spawn_arg_t arg;

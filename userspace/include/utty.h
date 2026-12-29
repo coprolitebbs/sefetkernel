@@ -75,6 +75,18 @@ int utty_tty_get_cells(uint32_t tty_id, uint32_t row, uint32_t col,
                        uint32_t rows, uint32_t cols,
                        wm_cell_t *cells, uint32_t max_cells);
 
+//=== Разделяемая сетка терминала (фаза C) ===
+//wm_tty_info_t.sh_va (из utty_tty_query, заполнено в новом размере arg'а):
+//база окна шапки+сетки в Ring 3, замаплена ядром только для чтения в каталог WM.
+//0 - разделяемой сетки нет (старое ядро / слот 0 / не хватило страниц):
+//ячейки - через utty_tty_get_cells, состояние - через utty_tty_query
+//Шапка слота (магия, геометрия, курсор, тик, поколение)
+const wm_tty_shdr_t *utty_tty_shdr(uint32_t sh_va);
+
+//Ячейки сетки (шапка + WM_TTY_SH_PAGE); строка r - r * shdr->stride ячеек,
+//читать видимые [0..cols) - ячейки за видимой геометрией не определены
+const wm_cell_t *utty_tty_sh_cells(uint32_t sh_va);
+
 //Запуск процесса в терминале окна. >= 0 = pid, < 0 = WM_ERR_*
 int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline);
 

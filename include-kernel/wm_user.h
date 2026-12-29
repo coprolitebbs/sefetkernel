@@ -33,6 +33,7 @@
 
 struct regs;
 typedef struct task task_t;
+typedef struct tty tty_t;
 
 //Инициализация реестра (сброс; вызывается из drivers_init() рядом с drv_user_init)
 void wm_user_init(void);
@@ -61,5 +62,24 @@ void wm_user_kill_task(task_t *t);
 //watchdog-поток (task.c) убьет процессы окон, закроет слоты, вернет
 //консольный режим и пересоздаст shell из boot.cfg на tty 0
 void wm_user_on_task_death(uint32_t pid);
+
+//=== Разделяемая сетка терминала (фаза C) ===
+//Сетка ячеек слота tty живет в непрерывном физическом блоке (шапка + матрица):
+//ядро пишет через identity-окно, WM читает через user-окно только для чтения
+//(WM_TTY_SH_VA_BASE, см. userspace/include/wm_ioctl_op.h).
+//Сбой выделения - сетка в kernel heap, шапки нет (sh_va = 0), старый путь
+
+//Зеркало поколения изменений в шапку слота (вызывается из tty_mark_dirty /
+//tty_mark_dirty_all; у слота без разделяемой сетки - мгновенный no-op)
+void wm_tty_sh_mark(tty_t *t);
+
+//Освежить зеркала состояния всех слотов с разделяемой сеткой
+//(таймер IRQ: курсор/цвета/геометрия/тик в шапках; поколения обновляет
+//wm_tty_sh_mark на каждой отметке)
+void wm_tty_sh_tick(void);
+
+//Освободить разделяемую сетку слота (TTY_CLOSE / UNREGISTER / смерть WM:
+//окно Ring 3 снимается у текущего WM, физические страницы возвращаются PMM)
+void wm_tty_sh_release(uint32_t slot);
 
 #endif

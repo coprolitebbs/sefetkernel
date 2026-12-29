@@ -652,9 +652,169 @@ static int wm_gui_resize_shared(wm_gui_win_t *g, uint32_t idx, uint32_t w, uint3
     return WM_OK;
 }
 
+//=== Разделяемая сетка терминала (фаза C) ===
+//Сетка ячеек слота tty (WM_OP_TTY_OPEN) живет в непрерывном физическом блоке
+//(pmm_alloc_pages): страница 0 - шапка wm_tty_shdr_t (зеркало состояния tty_t),
+//страницы 1..N - сама матрица (раскладка console_cell_t, строка - stride ячеек).
+//Ядро - единственный писатель: ячейки правит тракт вывода (matrix указывает
+//на блок через identity-окно, VA == PA), шапку освежают mark/tick/query.
+//WM читает ячейки и состояние напрямую через user-окно WM_TTY_SH_VA_BASE
+//(замаплено при TTY_OPEN в каталог WM только для чтения) - пока терминал
+//молчит, 0 syscall на окно; TTY_QUERY вызывается при смене поколения
+//(bbox, свежие значения), TTY_GET_CELLS остался старым WM и фолбэком.
+//Выделить блок не удалось - сетка в kernel heap (tty_ensure_matrix),
+//шапки нет (sh_va = 0), WM работает по-старому.
+
+//Страниц матрицы: CONSOLE_ROWS x CONSOLE_COLS ячеек по 12 байт
+#define WM_TTY_SH_FRAMES \
+    ((CONSOLE_ROWS * CONSOLE_COLS * sizeof(console_cell_t) + PAGE_SIZE - 1) / PAGE_SIZE)
+
+typedef struct
+{
+    volatile bool used;                //слот живет с разделяемой сеткой
+    uint32_t phys;                     //базовый физический адрес блока (identity VA)
+    uint32_t nframes;                  //страниц в блоке (1 шапка + WM_TTY_SH_FRAMES)
+} wm_tty_sh_t;
+
+static wm_tty_sh_t wm_tty_sh[TTY_TERMINALS_COUNT];
+
+extern volatile uint32_t tick_count;   //isr.c (как в kconsole.c)
+
+//VA окна слота в Ring 3 WM (slot 1..TTY_TERMINALS_COUNT-1)
+static uint32_t wm_tty_sh_base(uint32_t slot)
+{
+    return WM_TTY_SH_VA_BASE + (slot - 1) * WM_TTY_SH_SLOT_STEP;
+}
+
+//Шапка слота через identity-окно: доступна ядру при любом CR3
+//(user-окно есть только у WM - писать из чужого контекста через него нельзя)
+static wm_tty_shdr_t *wm_tty_sh_hdr(uint32_t slot)
+{
+    return (wm_tty_shdr_t *)(uintptr_t)wm_tty_sh[slot].phys;
+}
+
+//Освежить зеркало состояния слота в шапке.
+//Порядок: все поля, dirty_generation - последним (WM сравнивает поколение
+//до/после чтения; разрыв пары полей на середине освежения - косметика
+//следующего тика/запроса)
+static void wm_tty_sh_sync_slot(uint32_t slot)
+{
+    if (slot >= TTY_TERMINALS_COUNT || !wm_tty_sh[slot].used) return;
+    tty_t *t = &tty_terminals[slot];
+    wm_tty_shdr_t *h = wm_tty_sh_hdr(slot);
+    h->stride    = CONSOLE_COLS;
+    h->cols      = t->console_cols;
+    h->rows      = t->console_rows;
+    h->cell_w    = t->cell_w;
+    h->cell_h    = t->cell_h;
+    h->cursor_col    = t->cell_w ? t->cursor_x / t->cell_w : 0;
+    h->cursor_row    = t->cell_h ? t->cursor_y / t->cell_h : 0;
+    h->cursor_code   = t->cursor_code;
+    h->cursor_period = t->cursor_tick_count;
+    h->tick_count    = tick_count;
+    h->fgcolor   = t->fgcolor;
+    h->bgcolor   = t->bgcolor;
+    h->kernel_line_active = t->kernel_line_active ? 1u : 0u;
+    h->line_edit_active   = t->line_edit_active ? 1u : 0u;
+    h->dirty_generation = t->dirty_generation;
+}
+
+//Таймер IRQ: освежить зеркала всех слотов (курсор двигается и без правки
+//ячеек - стрелки в редакторе строки, ANSI-позиционирование)
+void wm_tty_sh_tick(void)
+{
+    for (uint32_t i = 1; i < TTY_TERMINALS_COUNT; i++)
+    {
+        if (wm_tty_sh[i].used) wm_tty_sh_sync_slot(i);
+    }
+}
+
+//Зеркало поколения изменений (вызывается из tty_mark_dirty / tty_mark_dirty_all):
+//WM обнаруживает смену сетки без syscall - поколение в шапке растет синхронно
+//с tty_t (отметка идет после правки ячеек - порядок seqlock соблюден)
+void wm_tty_sh_mark(tty_t *t)
+{
+    if (!t) return;
+    uint32_t slot = (uint32_t)(t - tty_terminals);
+    if (slot >= TTY_TERMINALS_COUNT || !wm_tty_sh[slot].used) return;
+    wm_tty_sh_hdr(slot)->dirty_generation = t->dirty_generation;
+}
+
+//Выделить слоту разделяемую сетку: непрерывный блок шапка+матрица, окно Ring 3
+//только для чтения в каталоге WM (WM текущ - TTY_OPEN его syscall).
+//false - страниц не нашлось (WM получит sh_va = 0 и пойдет через syscalls)
+static bool wm_tty_sh_alloc(uint32_t slot)
+{
+    if (slot == 0 || slot >= TTY_TERMINALS_COUNT) return false;
+    wm_tty_sh_t *s = &wm_tty_sh[slot];
+    if (s->used || !current_task) return false;
+
+    uint32_t n = 1 + (uint32_t)WM_TTY_SH_FRAMES;
+    uint32_t phys = (uint32_t)(uintptr_t)pmm_alloc_pages(n);
+    if (!phys) return false;
+
+    //Каркас шапки: значения состояния заполнит wm_tty_sh_sync_slot
+    wm_tty_shdr_t *h = (wm_tty_shdr_t *)(uintptr_t)phys;
+    memset(h, 0, sizeof(*h));
+    h->magic  = WM_TTY_SH_MAGIC;
+    h->stride = CONSOLE_COLS;
+
+    //Окно Ring 3 без PAGE_WRITE: единственный писатель - ядро
+    uint32_t flags = PAGE_PRESENT | PAGE_USER;
+    page_directory_t *dir = current_task->page_dir;
+    for (uint32_t i = 0; i < n; i++)
+    {
+        vmm_map_page(dir, wm_tty_sh_base(slot) + i * PAGE_SIZE,
+                     phys + i * PAGE_SIZE, flags);
+        if (vmm_get_phys_addr(dir, wm_tty_sh_base(slot) + i * PAGE_SIZE) !=
+                ((phys + i * PAGE_SIZE) & 0xFFFFF000))
+        {
+            wm_gui_unmap_range(dir, wm_tty_sh_base(slot), i + 1);
+            pmm_free_pages((void *)(uintptr_t)phys, n);
+            return false;
+        }
+    }
+
+    //Точка публикации: флаг последним - IRQ-зеркало увидит готовую шапку
+    s->phys    = phys;
+    s->nframes = n;
+    tty_t *t = &tty_terminals[slot];
+    t->matrix = (console_cell_t (*)[CONSOLE_COLS])(uintptr_t)(phys + PAGE_SIZE);
+    t->matrix_alloc = false;   //матрица не в kernel heap - kfree не вызывается
+    s->used = true;
+    return true;
+}
+
+//Освободить разделяемую сетку слота (TTY_CLOSE / UNREGISTER / смерть WM):
+//флаг гасим первым (IRQ-зеркало перестает писать), окно Ring 3 снимаем
+//у текущего WM (TTY_CLOSE/UNREGISTER - его syscall; при смерти WM каталог
+//уничтожается вместе с задачей), физические страницы возвращаются PMM.
+//TLB-риск из фазы А здесь не нужен: клиентские задачи сетку не мапят вовсе,
+//а у WM invlpg внутри vmm_unmap_page (он текущий) либо каталог умер
+void wm_tty_sh_release(uint32_t slot)
+{
+    if (slot >= TTY_TERMINALS_COUNT) return;
+    wm_tty_sh_t *s = &wm_tty_sh[slot];
+    if (!s->used) return;
+    s->used = false;
+    tty_t *t = &tty_terminals[slot];
+    t->matrix = NULL;
+    t->matrix_alloc = false;
+    if (current_task && wm_reg.registered &&
+            current_task->pid == wm_reg.owner_pid)
+    {
+        wm_gui_unmap_range(current_task->page_dir, wm_tty_sh_base(slot),
+                           s->nframes);
+    }
+    pmm_free_pages((void *)(uintptr_t)s->phys, s->nframes);
+    s->phys    = 0;
+    s->nframes = 0;
+}
+
 void wm_user_init(void)
 {
     memset(&wm_reg, 0, sizeof(wm_reg));
+    memset(&wm_tty_sh, 0, sizeof(wm_tty_sh));
     for (uint32_t i = 0; i < WM_GUI_MAX; i++)
     {
         memset(&wm_gui_wins[i], 0, sizeof(wm_gui_wins[i]));
@@ -1296,11 +1456,17 @@ void systemcall_wm_ioctl(struct regs *r)
             r->eax = (uint32_t)WM_ERR_STATE;
             return;
         }
+        //Разделяемая сетка (фаза C): блок шапка+матрица, WM будет читать
+        //ячейки и состояние напрямую. Не удалось - tty_wm_open_slot_sized
+        //выделит сетку в kernel heap, WM получит sh_va = 0 (старый путь)
+        wm_tty_sh_alloc(slot);
         if (!tty_wm_open_slot_sized(slot, a->cols, a->rows))
         {
+            wm_tty_sh_release(slot);   //на всякий случай: сетка не пригодилась
             r->eax = (uint32_t)WM_ERR_NOMEM;
             return;
         }
+        wm_tty_sh_sync_slot(slot);   //шапка: геометрия/курсор/цвета/поколение
         r->eax = slot;
         return;
     }
@@ -1411,8 +1577,9 @@ void systemcall_wm_ioctl(struct regs *r)
 
     case WM_OP_TTY_QUERY:
     {
-        if (!uarg || size < sizeof(wm_tty_info_t) ||
-                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_tty_info_t)))
+        //arg двух размеров: новый (sh_va, фаза C) и старый (до фазы C)
+        if (!uarg || size < WM_TTY_INFO_V1_SIZE ||
+                !drv_user_check_ptr((uint32_t)uarg, size))
         {
             r->eax = (uint32_t)WM_ERR_BADARG;
             return;
@@ -1424,6 +1591,9 @@ void systemcall_wm_ioctl(struct regs *r)
             return;
         }
         tty_t *t = &tty_terminals[a->tty_id];
+        //Шапке слота - самый свежий срез состояния: WM отвечает на смену
+        //поколения именно этим запросом
+        wm_tty_sh_sync_slot(a->tty_id);
         a->state = (a->tty_id == 0) ? 1u : (t->wm_open ? 1u : 0u);
         a->cols   = t->console_cols;
         a->rows   = t->console_rows;
@@ -1453,6 +1623,12 @@ void systemcall_wm_ioctl(struct regs *r)
         a->bgcolor = t->bgcolor;
         a->kernel_line_active = t->kernel_line_active ? 1u : 0u;
         a->line_edit_active   = t->line_edit_active ? 1u : 0u;
+        //Разделяемая сетка (фаза C): база окна слота - только в новом
+        //размере arg'а (старый буфер туда не влезает)
+        if (size >= sizeof(wm_tty_info_t))
+        {
+            a->sh_va = wm_tty_sh[a->tty_id].used ? wm_tty_sh_base(a->tty_id) : 0;
+        }
         if (a->reset_bbox) t->dirty_any = false;
         r->eax = WM_OK;
         return;
@@ -1788,6 +1964,7 @@ void systemcall_wm_ioctl(struct regs *r)
         if (t->kernel_cursor_row >= (int32_t)rows)   t->kernel_cursor_row = (int32_t)rows - 1;
         if (t->kernel_cursor_col >= (int32_t)cols)   t->kernel_cursor_col = (int32_t)cols - 1;
         tty_mark_dirty_all(t);
+        wm_tty_sh_sync_slot(slot);   //шапка: новая геометрия + поколение всей сетки
         r->eax = WM_OK;
         return;
     }
