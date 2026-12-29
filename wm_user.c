@@ -844,6 +844,46 @@ void wm_tty_sh_release(uint32_t slot)
     s->nframes = 0;
 }
 
+//=== Разделяемая мышь (фаза D) ===
+//Состояние курсора в разделяемой странице: ядро публикует его по тику
+//таймера (после опроса mouse.drv в schedule(), контекст IRQ0, под cli),
+//WM читает x/y/buttons напрямую через user-окно WM_MOUSE_SH_VA_BASE
+//(только чтение, отображает WM_OP_MOUSE_MAP) - опрос мыши больше не
+//syscall на каждый кадр. SYS_MOUSE_GET/POLL остались старым клиентам и
+//фолбэком (sh_va = 0). Дисциплина доступа - как у разделяемой сетки
+//(фаза C): поля состояния, dirty_generation - последним (одиночное uint32 -
+//атомарно); разрыв среза на середине освежения WM отслеживает сравнением
+//поколения до/после и перечитывает его.
+
+//Физическая страница шапки wm_mouse_shdr_t. Ядро пишет через identity-окно
+//(VA == PA), доступное при любом CR3. 0 - страница не выделена
+//(WM_OP_MOUSE_MAP ни разу не звался): публикация - no-op.
+//Страница паркуется на время жизни системы (4 КБ): читатель только WM,
+//его каталог умирает вместе с задачей, а переиспользование физической
+//страницы не оправдывает TLB-риск могильника фазы А
+static uint32_t wm_mouse_sh_phys = 0;
+
+//Публикация состояния курсора. Поля пишутся каждый тик (tick_count -
+//живость страницы), поколение растет только при изменении состояния -
+//покоящаяся мышь не дергает страницу вовсе
+void wm_mouse_sh_publish(int32_t x, int32_t y, uint32_t buttons, uint32_t device_count)
+{
+    if (wm_mouse_sh_phys == 0) return;
+    wm_mouse_shdr_t *h = (wm_mouse_shdr_t *)(uintptr_t)wm_mouse_sh_phys;
+    if (h->magic != WM_MOUSE_SH_MAGIC) return;
+    bool changed = (h->x != (uint32_t)x || h->y != (uint32_t)y ||
+                    h->buttons != buttons || h->device_count != device_count);
+    h->x            = (uint32_t)x;
+    h->y            = (uint32_t)y;
+    h->buttons      = buttons;
+    h->device_count = device_count;
+    h->tick_count   = tick_count;
+    if (changed)
+    {
+        h->dirty_generation++;   //пишется последним
+    }
+}
+
 void wm_user_init(void)
 {
     memset(&wm_reg, 0, sizeof(wm_reg));
@@ -1450,6 +1490,13 @@ void systemcall_wm_ioctl(struct regs *r)
                                WM_FB_VA_BASE + i * PAGE_SIZE);
             }
             wm_fb_pages = 0;
+        }
+        //Разделяемая мышь (фаза D): окно снимаем (WM текущ - invlpg внутри
+        //vmm_unmap_page), физическая страница паркуется - новый WM отобразит
+        //ее заново при WM_OP_MOUSE_MAP
+        if (vmm_get_phys_addr(current_task->page_dir, WM_MOUSE_SH_VA_BASE) != 0)
+        {
+            vmm_unmap_page(current_task->page_dir, WM_MOUSE_SH_VA_BASE);
         }
         for (uint32_t i = 1; i < TTY_TERMINALS_COUNT; i++)
         {
@@ -2154,6 +2201,92 @@ void systemcall_wm_ioctl(struct regs *r)
         com_puthex(pitch);
         com_puts(" pages=");
         com_puthex(need);
+        com_puts("\n");
+        r->eax = WM_OK;
+        return;
+    }
+
+    case WM_OP_MOUSE_MAP:
+    {
+        //Разделяемая мышь (фаза D): Страница состояния курсора в каталог WM.
+        //Писатель - ядро (тик таймера после опроса mouse.drv в schedule()),
+        //WM читает x/y/buttons без syscall. Страница одна на систему:
+        //выделяется при первом вызове и паркуется навсегда (4 КБ).
+        //Идемпотентно: Повторный вызов удостоверяется, что окно отображено
+        //в каталоге текущего WM (после UNREGISTER/смены WM окно снято,
+        //физическая страница та же)
+        if (!uarg || size < sizeof(wm_mouse_map_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_mouse_map_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_mouse_map_arg_t *a = (wm_mouse_map_arg_t *)uarg;
+        a->sh_va = 0;
+
+        gr_mode_info_t m;
+        uint32_t cpp = wm_gui_fb_mode(&m);
+        if (cpp == 0)
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;   //графика недоступна
+            return;
+        }
+
+        bool fresh = false;
+        if (wm_mouse_sh_phys == 0)
+        {
+            uint32_t phys = (uint32_t)(uintptr_t)pmm_alloc_pages(1);
+            if (!phys)
+            {
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+            //Каркас шапки: состояние публикует первый тик (schedule);
+            //device_count = 0 - WM до публикации идет фолбэком SYS_MOUSE_POLL
+            wm_mouse_shdr_t *h = (wm_mouse_shdr_t *)(uintptr_t)phys;
+            memset(h, 0, sizeof(*h));
+            h->magic = WM_MOUSE_SH_MAGIC;
+            h->scr_w = m.xres;
+            h->scr_h = m.yres;
+            //Точка публикации: адрес последним - IRQ-публикация увидит
+            //готовую шапку
+            wm_mouse_sh_phys = phys;
+            fresh = true;
+        }
+
+        //Окно Ring 3 без PAGE_WRITE: единственный писатель - ядро
+        if (vmm_get_phys_addr(current_task->page_dir, WM_MOUSE_SH_VA_BASE) !=
+                (wm_mouse_sh_phys & ~(PAGE_SIZE - 1)))
+        {
+            //Устаревшее отображение (повторный вызов после UNREGISTER того же
+            //WM): снимаем - WM текущ, invlpg внутри vmm_unmap_page
+            if (vmm_get_phys_addr(current_task->page_dir, WM_MOUSE_SH_VA_BASE) != 0)
+            {
+                vmm_unmap_page(current_task->page_dir, WM_MOUSE_SH_VA_BASE);
+            }
+            vmm_map_page(current_task->page_dir, WM_MOUSE_SH_VA_BASE,
+                         wm_mouse_sh_phys, PAGE_PRESENT | PAGE_USER);
+            if (vmm_get_phys_addr(current_task->page_dir, WM_MOUSE_SH_VA_BASE) !=
+                    (wm_mouse_sh_phys & ~(PAGE_SIZE - 1)))
+            {
+                //Не хватило страницы под таблицу PTE. Свежевыделенную
+                //физическую страницу возвращаем, паркируемая (чужая прежняя
+                //работа) - оставляем ядру на будущие вызовы
+                if (fresh)
+                {
+                    pmm_free_pages((void *)(uintptr_t)wm_mouse_sh_phys, 1);
+                    wm_mouse_sh_phys = 0;
+                }
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+        }
+
+        a->sh_va = WM_MOUSE_SH_VA_BASE;
+        a->scr_w = m.xres;
+        a->scr_h = m.yres;
+        com_puts("[WM] mouse mapped, phys=");
+        com_puthex(wm_mouse_sh_phys);
         com_puts("\n");
         r->eax = WM_OK;
         return;

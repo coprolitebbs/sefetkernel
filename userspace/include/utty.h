@@ -156,6 +156,13 @@ int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows);
 //окно под текущий режим. 0 = вызов прошел (va может быть 0 - фолбэк)
 int utty_fb_map(wm_fb_map_arg_t *out);
 
+//Разделяемая мышь (фаза D): страница состояния курсора в Ring 3 (использует WM).
+//out: sh_va (0 = отображения нет - опрос через SYS_MOUSE_POLL, как до фазы D),
+//scr_w, scr_h. Ядро публикует x/y/buttons в шапку (wm_mouse_shdr_t) по тику
+//таймера - WM читает их без syscall (срез под seqlock: поколение до/после).
+//0 = вызов прошел (sh_va может быть 0 - фолбэк)
+int utty_mouse_map(wm_mouse_map_arg_t *out);
+
 //Упаковка/распаковка событий окна (см. wm_ioctl_op.h)
 static inline uint32_t utty_win_ev_mouse(int32_t x, int32_t y, uint32_t buttons)
 {

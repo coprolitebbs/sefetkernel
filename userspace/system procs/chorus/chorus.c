@@ -207,6 +207,14 @@ static uint32_t          wp_pitch = 0;
 static uint8_t          *fb_va = NULL;
 static uint32_t          fb_pitch = 0;
 
+//Разделяемая мышь (фаза D): страница состояния курсора, замапленная ядром
+//(WM_OP_MOUSE_MAP после регистрации). Не NULL - x/y/buttons читаются из
+//шапки без syscall (0 syscall на ввод); NULL - фолбэк: SYS_MOUSE_POLL
+//каждый кадр, как до фазы D (старое ядро / не замапилось).
+//volatile: страница правится ядром по тику таймера - поколение до/после
+//чтения обязано реально перечитываться
+static const volatile wm_mouse_shdr_t *mouse_sh = NULL;
+
 static uint32_t          cfg_desktop_bg = 0x00183048;
 //Фон под прозрачными ячейками сетки терминала:
 //дефолт - /config/boot/boot.cfg {console} bgcolor (цвет системной консоли,
@@ -2062,7 +2070,31 @@ static void update_cursor_shape(void)
 static void handle_mouse(void)
 {
     u_mouse_state_t ms;
-    if (u_mouse_poll(&ms) != 0) return;
+    if (mouse_sh)
+    {
+        //Разделяемая мышь (фаза D): срез состояния страницы, 0 syscall.
+        //Seqlock: поколение до/после чтения полей - тик ядра посреди среза
+        //(страница обновляется 100 Гц и только при изменении состояния,
+        //коллизия редка) - перечитываем; после 4 попыток берем как есть
+        //(сдвиг координат на тик - косметика кадра)
+        for (int tries = 0; tries < 4; tries++)
+        {
+            uint32_t gen = mouse_sh->dirty_generation;
+            ms.x            = (int16_t)mouse_sh->x;
+            ms.y            = (int16_t)mouse_sh->y;
+            ms.buttons      = (uint8_t)mouse_sh->buttons;
+            ms.device_count = (uint8_t)mouse_sh->device_count;
+            if (gen == mouse_sh->dirty_generation) break;
+        }
+        //Мыши нет (драйвер не поднялся) либо первый тик еще не прошел:
+        //состояния нет - курсор не трогаем (как до первой успешной poll)
+        if (ms.device_count == 0) return;
+    }
+    else
+    {
+        //Фолбэк: опрос через syscall, как до фазы D
+        if (u_mouse_poll(&ms) != 0) return;
+    }
     have_mouse = 1;
 
     int16_t nx = ms.x, ny = ms.y;
@@ -2514,6 +2546,16 @@ int main(int argc, char *argv[])
         fb_pitch = fbm.pitch;
     }
     ch_dbg(fb_va ? "chorus: fb mapped direct\n" : "chorus: fb via SYS_FB_BLIT\n");
+
+    //Разделяемая мышь (фаза D): страница состояния курсора - опрос без
+    //syscall. Не замапилось (старое ядро, не хватило страниц) - останемся
+    //на SYS_MOUSE_POLL: обработка мыши одинакова в обоих случаях
+    wm_mouse_map_arg_t mm;
+    if (utty_mouse_map(&mm) == WM_OK && mm.sh_va != 0)
+    {
+        mouse_sh = (const volatile wm_mouse_shdr_t *)mm.sh_va;
+    }
+    ch_dbg(mouse_sh ? "chorus: mouse mapped direct\n" : "chorus: mouse via SYS_MOUSE_POLL\n");
 
     ch_dbg("chorus: started\n");
 

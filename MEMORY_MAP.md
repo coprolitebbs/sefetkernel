@@ -266,6 +266,10 @@ KERNEL → `vbe_init` (таблица режимов в `0x5400`) → bootinfo �
 | `0x00000000…` | identity-маппинг всей RAM (`vmm_kernel_identity_pdes` PDE по 4 МБ); ядро живёт по VA == PA |
 | `0x40000000–0x40A8FFFF` | identity-окно видео Geode GX1: `GX_BASE` (регистры DC/GP/VID, база из GCR) на `0x40000000` и LFB на `gx_phys+0x800000`; PDE помечены critical, в user-PD копируются supervisor-only (`vmm_sync_pde_into_user_pd`), изменения ядра разносятся по задачам (`task_propagate_kernel_pte`) |
 | `0x48000000` | база пользовательских процессов (`userspace.ld -Ttext 0x48000000`, `USER_VA_BASE` в `task.h`); поднята с `0x40000000` — на Geode GX1 старая база попадала под identity-окно, и kernel-PTE MMIO затирали код процессов при первой нативной смене режима (page fault ERR=5, CR2==EIP сразу после возврата из сисколла) |
+| `0x4A000000` | разделяемые сетки терминалов WM (фаза C, `WM_TTY_SH_VA_BASE`): шапка + матрица, по 1 МБ на слот tty 1..5, только чтение в каталоге WM |
+| `0x4B000000` | прямой LFB WM (фаза B, `WM_FB_VA_BASE`): видеопамять текущего режима (до 8 МБ), чтение/запись только у WM |
+| `0x4BF00000` | разделяемая мышь (фаза D, `WM_MOUSE_SH_VA_BASE`): страница `wm_mouse_shdr_t` — x/y/buttons публикует ядро по тику таймера, WM читает только чтение |
+| `0x4C000000` | разделяемые канвасы GUI-слотов (фаза А, `WM_GUI_SH_VA_BASE`): шапка + канвас + буфер ресайза, по 8 МБ на слот 1..8, у клиента и WM одно окно VA |
 | `0x80000000` | верх пользовательского стека (`USER_STACK_VA_TOP`, 64 страницы = 256 КБ вниз) |
 | `0x80000000–0xB0000000` | куча ядра `kmalloc` (`KERNEL_HEAP_VA_BASE/LIMIT`) |
 | `0xC0000000+` | kernel half; ниже — guard PCI hole (`syscalls.c` считает user < 0x40000000) |

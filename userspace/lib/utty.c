@@ -340,3 +340,11 @@ int utty_fb_map(wm_fb_map_arg_t *out)
     out->va = 0;
     return utty_ioctl(WM_OP_FB_MAP, out, sizeof(*out));
 }
+
+//Разделяемая мышь (фаза D): страница состояния курсора (использует WM)
+int utty_mouse_map(wm_mouse_map_arg_t *out)
+{
+    if (!out) return WM_ERR_BADARG;
+    out->sh_va = 0;
+    return utty_ioctl(WM_OP_MOUSE_MAP, out, sizeof(*out));
+}

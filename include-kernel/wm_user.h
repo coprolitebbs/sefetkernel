@@ -82,4 +82,13 @@ void wm_tty_sh_tick(void);
 //окно Ring 3 снимается у текущего WM, физические страницы возвращаются PMM)
 void wm_tty_sh_release(uint32_t slot);
 
+//=== Разделяемая мышь (фаза D) ===
+//Страница состояния курсора (WM_OP_MOUSE_MAP): ядро публикует x/y/buttons
+//по тику таймера, WM читает без syscall (WM_MOUSE_SH_VA_BASE, см.
+//userspace/include/wm_ioctl_op.h). Страница не выделена - публикация no-op
+
+//Публикация состояния курсора в страницу (вызывается из schedule() сразу
+//после опроса mouse.drv; физическую страницу выделяет WM_OP_MOUSE_MAP)
+void wm_mouse_sh_publish(int32_t x, int32_t y, uint32_t buttons, uint32_t device_count);
+
 #endif

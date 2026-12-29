@@ -168,6 +168,9 @@ void schedule(struct regs *r)
     {
         mouse_state_t ms;
         mouse_driver_api->poll(&ms);
+        //Разделяемая мышь (фаза D): зеркало курсора в страницу WM
+        //(страница не выделена - no-op; WM читает x/y/buttons без syscall)
+        wm_mouse_sh_publish(ms.x, ms.y, ms.buttons, ms.device_count);
     }
 
     //Ищем следующую готовую задачу Ring 3 в кольце очереди
