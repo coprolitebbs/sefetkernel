@@ -81,6 +81,18 @@ int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline);
 //=== GUI-слоты: Канал канвасов "клиент -> WM" ===
 //Клиент рисует окно в собственный канвас (ugui) и выкладывает его в GUI-слот;
 //chorus композирует слоты как окна. Работает только под зарегистрированным WM.
+//
+//Разделяемый канвас (фаза А): слот открывается с want_sh, и ядро мапит
+//окно слота (шапка wm_gui_shdr_t + канвас) в адресное пространство задачи -
+//клиенту и WM в одно и то же VA (utty_win_open/utty_win_query отдают sh_va).
+//- utty_win_put копирует регион канваса в отображенную копию и взводит
+//  bbox/поколение в шапке (ядерный WIN_PUT остался для старых бинарников);
+//- utty_win_get_events читает ринг шапки;
+//- WM (chorus) читает канвас и пишет события напрямую
+//  (utty_sh_canvas / utty_sh_hdr / utty_sh_ev_push).
+
+//База разделяемого окна слота (0 = ядерный буфер или win_id не открыт задачей)
+uint32_t utty_win_sh_va(uint32_t win_id);
 
 //Открыть GUI-слот (контент w x h пикселей). title - заголовок титлбара
 //(NULL = имя процесса).
@@ -168,6 +180,71 @@ static inline uint32_t utty_win_ev_buttons(uint32_t ev)
 static inline int utty_win_ev_focus_value(uint32_t ev)
 {
     return (int)(ev & 1u);
+}
+
+//=== Разделяемый канвас: Помощники шапки ===
+//Жив ли слот (magic и геометрия совпадают)?
+//Вызывается до каждого прямого обращения к шапке/канвасу:
+//После закрытия слота его страницы лежат в ядерном могильнике и могут быть переиспользованы -
+//magic/геометрия отсеют
+static inline int utty_sh_alive(uint32_t sh_va, uint32_t w, uint32_t h, uint32_t cpp)
+{
+    wm_gui_shdr_t *sh = (wm_gui_shdr_t *)sh_va;
+    return sh_va != 0 &&
+           sh->magic == WM_GUI_SH_MAGIC &&
+           sh->w == w && sh->h == h && sh->cpp == cpp;
+}
+
+//Канвас слота (после utty_sh_alive)
+static inline uint8_t *utty_sh_canvas(uint32_t sh_va)
+{
+    return (uint8_t *)(sh_va + WM_GUI_SH_CANVAS_OFF);
+}
+
+//Отметить регион измененным.
+//Порядок seqlock: пиксели (уже записаны в канвас), затем bbox, последним поколение
+static inline void utty_sh_mark(uint32_t sh_va, uint32_t x, uint32_t y,
+                                uint32_t w, uint32_t h)
+{
+    wm_gui_shdr_t *sh = (wm_gui_shdr_t *)sh_va;
+    if (x >= sh->w || y >= sh->h) return;
+    if (x + w > sh->w) w = sh->w - x;
+    if (y + h > sh->h) h = sh->h - y;
+    if (w == 0 || h == 0) return;
+    uint32_t x1 = x + w - 1;
+    uint32_t y1 = y + h - 1;
+    if (sh->bbox_w == 0 || sh->bbox_h == 0)
+    {
+        sh->bbox_x = x;
+        sh->bbox_y = y;
+        sh->bbox_w = w;
+        sh->bbox_h = h;
+    }
+    else
+    {
+        uint32_t bx1 = sh->bbox_x + sh->bbox_w - 1;
+        uint32_t by1 = sh->bbox_y + sh->bbox_h - 1;
+        if (x < sh->bbox_x) sh->bbox_x = x;
+        if (y < sh->bbox_y) sh->bbox_y = y;
+        if (x1 > bx1) bx1 = x1;
+        if (y1 > by1) by1 = y1;
+        sh->bbox_w = bx1 - sh->bbox_x + 1;
+        sh->bbox_h = by1 - sh->bbox_y + 1;
+    }
+    sh->dirty_generation++;
+}
+
+//Положить событие в ринг шапки (использует WM).
+//1 = положено,
+//0 = кольцо полно
+static inline int utty_sh_ev_push(uint32_t sh_va, uint32_t ev)
+{
+    wm_gui_shdr_t *sh = (wm_gui_shdr_t *)sh_va;
+    uint32_t next = (sh->ev_head + 1) % WM_GUI_EV_RING;
+    if (next == sh->ev_tail) return 0;
+    sh->ev[sh->ev_head] = ev;
+    sh->ev_head = next;
+    return 1;
 }
 
 #endif

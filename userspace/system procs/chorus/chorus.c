@@ -140,7 +140,10 @@ typedef struct
     uint32_t win_id;               //GUI-слот (1..WM_GUI_MAX)
     uint32_t gui_w, gui_h;         //размер контента
     uint32_t gui_cpp;
-    uint8_t *gui_buf;              //Ring 3 копия контента (gui_w*gui_h*gui_cpp)
+    uint8_t *gui_buf;              //Ring 3 копия контента (gui_w*gui_h*gui_cpp);
+                                   //разделяемый канвас - NULL, читаем слот напрямую
+    uint32_t sh_va;                //база разделяемого окна слота (0 = ядерный буфер,
+                                   //контент только через WIN_GET)
     uint32_t gui_gen_src;          //итерация из последнего WIN_QUERY (скан)
     uint32_t gui_gen_copied;       //итерация, скопированное в gui_buf (0 = никогда)
     int      gui_have;             //контент уже копировался
@@ -480,8 +483,8 @@ static bool rubber_hits(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 }
 
 //Показать/переставить/спрятать контур по текущему состоянию drag/rsz.
-//Вызывается В конце фазы перерисовки:
-//composite восстанавливает фон (пряча контур, если задел его рамку),
+//Вызывается в конце фазы перерисовки:
+//композер восстанавливает фон (пряча контур, если задел его рамку),
 //контур рисуется поверх последним
 static void rubber_update(void)
 {
@@ -786,11 +789,24 @@ static void gui_face_origin(const chorus_win_t *w, int32_t *gx, int32_t *gy)
     *gy = oy;
 }
 
-//Событие фокуса GUI-окну (если слот жив)
+//Событие фокуса GUI-окну (если слот жив).
+//Разделяемый канвас: Кольцо шапки пишем сами, без syscall
 static void gui_push_focus(chorus_win_t *w, int focused)
 {
     if (!w->gui || w->win_id == 0) return;
     uint32_t ev = utty_win_ev_focus(focused);
+    if (w->sh_va)
+    {
+        if (utty_sh_alive(w->sh_va, w->gui_w, w->gui_h, w->gui_cpp))
+        {
+            if (utty_sh_ev_push(w->sh_va, ev)) w->ev_focus = focused;
+        }
+        else
+        {
+            w->sh_va = 0;   //слот мертв/переиспользован - дальше через WIN_QUERY
+        }
+        return;
+    }
     if (utty_win_push_events(w->win_id, &ev, 1) >= 0)
     {
         w->ev_focus = focused;
@@ -822,9 +838,11 @@ static void gui_focus_sync(void)
 //Забрать свежий контент GUI-окна из слота в Ring 3 буфер (если итерация росла).
 //Первое чтение - весь контент, дальше - только прямоугольник повреждения слота
 //(ядро WIN_GET кладет регион по тем же координатам, что и в слоте),
-//мигание каретки и частичные перерисовки клиента не гоняют весь канвас
+//мигание каретки и частичные перерисовки клиента не гоняют весь канвас.
+//Разделяемый канвас не копируется вовсе - gui_window_blit читает слот напрямую
 static void gui_window_fetch(chorus_win_t *w)
 {
+    if (w->sh_va) return;
     if (!w->gui_buf || w->gui_w == 0 || w->gui_h == 0) return;
     if (w->gui_have && w->gui_gen_src == w->gui_gen_copied) return;
 
@@ -849,12 +867,16 @@ static void gui_window_fetch(chorus_win_t *w)
 }
 
 //Контент GUI-окна в канвас:
-//Копия строк из Ring 3 буфера, ограниченная регионом перерисовки
+//Копия строк из Ring 3 буфера или напрямую из разделяемого слота (фаза А -
+//без промежуточной копии gui_buf), ограниченная регионом перерисовки
 //(native формат экрана у слота и канваса совпадает)
 static void gui_window_blit(chorus_win_t *w,
                             int32_t bx0, int32_t by0, int32_t bx1, int32_t by1)
 {
-    if (!w->gui_buf || w->gui_w == 0 || w->gui_h == 0) return;
+    if (!w->sh_va && (!w->gui_buf || w->gui_w == 0 || w->gui_h == 0)) return;
+    if (w->sh_va && !utty_sh_alive(w->sh_va, w->gui_w, w->gui_h, w->gui_cpp)) return;
+
+    const uint8_t *src = w->sh_va ? utty_sh_canvas(w->sh_va) : w->gui_buf;
 
     int32_t fx = w->x + CH_BODY_LEFT;
     int32_t fy = w->y + CH_BODY_TOP;
@@ -882,7 +904,7 @@ static void gui_window_blit(chorus_win_t *w,
     size_t rowbytes = (size_t)(x1 - x0 + 1) * w->gui_cpp;
     for (int32_t yy = y0; yy <= y1; yy++)
     {
-        const uint8_t *s = w->gui_buf + (size_t)(yy - gy) * src_pitch + off;
+        const uint8_t *s = src + (size_t)(yy - gy) * src_pitch + off;
         uint8_t *d = cnv.pix + ((size_t)yy * cnv.w + x0) * cnv.cpp;
         memcpy(d, s, rowbytes);
     }
@@ -923,7 +945,12 @@ static int open_gui_window(const wm_win_info_arg_t *wi)
     w->gui_w = wi->w;
     w->gui_h = wi->h;
     w->gui_cpp = wi->cpp ? wi->cpp : 2;
-    w->gui_buf = (uint8_t *)malloc(w->gui_w * w->gui_h * w->gui_cpp);
+    w->sh_va = wi->sh_va;   //0 = ядерный буфер (старое ядро/фолбэк) - путь WIN_GET
+    w->gui_buf = NULL;
+    if (!w->sh_va && w->gui_w && w->gui_h)
+    {
+        w->gui_buf = (uint8_t *)malloc(w->gui_w * w->gui_h * w->gui_cpp);
+    }
     w->gui_gen_src = wi->dirty_generation;
     w->gui_gen_copied = 0;
     w->gui_have = 0;
@@ -1347,7 +1374,8 @@ static void gui_scan(void)
         {
             chorus_win_t *gw = &wins[idx];
 
-            //Размер/формат контента изменился (WIN_RESIZE): Перезалить буфер
+            //Размер/формат контента изменился (WIN_RESIZE): Перезалить буфер.
+            //Разделяемый канвас не копируется - достаточно обновить геометрию
             if (gw->gui_w != rec->w || gw->gui_h != rec->h ||
                     (rec->cpp && gw->gui_cpp != rec->cpp))
             {
@@ -1359,7 +1387,7 @@ static void gui_scan(void)
                     free(gw->gui_buf);
                     gw->gui_buf = NULL;
                 }
-                if (gw->gui_w && gw->gui_h)
+                if (!gw->sh_va && gw->gui_w && gw->gui_h)
                 {
                     gw->gui_buf = (uint8_t *)malloc(gw->gui_w * gw->gui_h * gw->gui_cpp);
                 }
@@ -1900,6 +1928,19 @@ static void gui_push_mouse_events(void)
     w->ev_btn = btn;
 
     uint32_t ev = utty_win_ev_mouse(cx, cy, btn);
+    //Разделяемый канвас: ринг шапки пишем сами, без syscall
+    if (w->sh_va)
+    {
+        if (utty_sh_alive(w->sh_va, w->gui_w, w->gui_h, w->gui_cpp))
+        {
+            utty_sh_ev_push(w->sh_va, ev);
+        }
+        else
+        {
+            w->sh_va = 0;   //слот мертв - следующий кадр идет через WIN_QUERY
+        }
+        return;
+    }
     utty_win_push_events(w->win_id, &ev, 1);
 }
 

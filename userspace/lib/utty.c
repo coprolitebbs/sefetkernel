@@ -19,6 +19,7 @@
 
 #include "../include/utty.h"
 #include "../include/ustd.h"
+#include "../../include-kernel/lib.h"     //memcpy/memset (реализация в umemory.c)
 
 //eax = SYS_WM_IOCTL, ebx = op, ecx = uarg, edx = uarg_size -> eax = WM_OK / WM_ERR_*
 static int utty_ioctl(uint32_t op, const void *uarg, uint32_t size)
@@ -136,26 +137,47 @@ int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline)
 
 //=== GUI-слоты: Канал канвасов "клиент -> WM" ===
 
+//Базы разделяемых окон слотов этой задачи (0 = ядерный буфер / слот не открыт).
+//Заполняются utty_win_open, гасятся utty_win_close; после смерти владельца
+//слот закрывается ядром, и живость контролируется magic шапки
+static uint32_t utty_sh_vas[WM_GUI_MAX + 1];
+
+uint32_t utty_win_sh_va(uint32_t win_id)
+{
+    if (win_id == 0 || win_id > WM_GUI_MAX) return 0;
+    return utty_sh_vas[win_id];
+}
+
 int utty_win_open(uint32_t w, uint32_t h, const char *title,
                   uint32_t *win_id, uint32_t *cpp)
 {
     wm_win_open_arg_t arg;
-    arg.w     = w;
-    arg.h     = h;
-    arg.title = title;
+    arg.w      = w;
+    arg.h      = h;
+    arg.title  = title;
+    arg.want_sh = 1;               //разделяемый канвас (фаза А)
     arg.win_id = 0;
     arg.cpp    = 0;
+    arg.sh_va  = 0;
     int ret = utty_ioctl(WM_OP_WIN_OPEN, &arg, sizeof(arg));
     if (ret == WM_OK)
     {
         if (win_id) *win_id = arg.win_id;
         if (cpp)    *cpp    = arg.cpp;
+        if (arg.win_id >= 1 && arg.win_id <= WM_GUI_MAX)
+        {
+            utty_sh_vas[arg.win_id] = arg.sh_va;
+        }
     }
     return ret;
 }
 
 int utty_win_close(uint32_t win_id)
 {
+    if (win_id >= 1 && win_id <= WM_GUI_MAX)
+    {
+        utty_sh_vas[win_id] = 0;
+    }
     wm_win_pix_arg_t arg;
     arg.win_id = win_id;
     arg.x = arg.y = arg.w = arg.h = arg.pitch = 0;
@@ -166,6 +188,38 @@ int utty_win_close(uint32_t win_id)
 int utty_win_put(uint32_t win_id, uint32_t x, uint32_t y,
                  uint32_t w, uint32_t h, uint32_t pitch, const void *pix)
 {
+    //Разделяемый канвас: копируем регион в свою отображенную копию и взводим
+    //bbox/поколение в шапке сами - ядро пиксели не видит (0 syscall).
+    //Шапка мертва (слот закрылся, страницы переиспользованы) - сбрасываем
+    //базу и падаем в syscall, как старый бинарник
+    if (win_id >= 1 && win_id <= WM_GUI_MAX && utty_sh_vas[win_id] != 0)
+    {
+        wm_gui_shdr_t *sh = (wm_gui_shdr_t *)utty_sh_vas[win_id];
+        if (sh->magic == WM_GUI_SH_MAGIC && sh->cpp != 0 &&
+                sh->w != 0 && sh->h != 0)
+        {
+            uint32_t cw = w, ch = h, cx = x, cy = y;
+            if (cx >= sh->w || cy >= sh->h) return WM_ERR_BADARG;
+            if (cx + cw > sh->w) cw = sh->w - cx;
+            if (cy + ch > sh->h) ch = sh->h - cy;
+            if (cw == 0 || ch == 0 || pitch < w * sh->cpp) return WM_ERR_BADARG;
+
+            uint8_t *dst = (uint8_t *)(utty_sh_vas[win_id] + WM_GUI_SH_CANVAS_OFF);
+            uint32_t rowbytes = cw * sh->cpp;
+            uint32_t sx = cx * sh->cpp;
+            const uint8_t *s = (const uint8_t *)pix;
+            for (uint32_t rr = 0; rr < ch; rr++)
+            {
+                memcpy(dst + (size_t)(cy + rr) * sh->w * sh->cpp + sx,
+                       s + (size_t)(y + rr) * pitch + sx,
+                       rowbytes);
+            }
+            utty_sh_mark(utty_sh_vas[win_id], cx, cy, cw, ch);
+            return WM_OK;
+        }
+        utty_sh_vas[win_id] = 0;
+    }
+
     wm_win_pix_arg_t arg;
     arg.win_id = win_id;
     arg.x = x;
@@ -211,6 +265,23 @@ int utty_win_push_events(uint32_t win_id, const uint32_t *events, uint32_t count
 
 int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max)
 {
+    //Разделяемый канвас: читаем ринг шапки сами (0 syscall)
+    if (win_id >= 1 && win_id <= WM_GUI_MAX && utty_sh_vas[win_id] != 0)
+    {
+        wm_gui_shdr_t *sh = (wm_gui_shdr_t *)utty_sh_vas[win_id];
+        if (sh->magic == WM_GUI_SH_MAGIC)
+        {
+            uint32_t n = 0;
+            while (n < max && sh->ev_tail != sh->ev_head)
+            {
+                events[n++] = sh->ev[sh->ev_tail];
+                sh->ev_tail = (sh->ev_tail + 1) % WM_GUI_EV_RING;
+            }
+            return (int)n;
+        }
+        utty_sh_vas[win_id] = 0;
+    }
+
     wm_win_ev_arg_t arg;
     arg.win_id = win_id;
     arg.count  = 0;

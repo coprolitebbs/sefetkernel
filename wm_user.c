@@ -27,6 +27,7 @@
 #include "include-kernel/kconsole.h"
 #include "include-kernel/kernel_heap.h"
 #include "include-kernel/lib.h"
+#include "include-kernel/pmm.h"
 #include "include-kernel/drv_user.h"
 #include "include-kernel/comdebug.h"
 #include "include-kernel/graphic_layer.h"
@@ -60,23 +61,105 @@ static uint32_t wm_hotkey_count = 0;
 //(WIN_PUT), WM забирает пиксели (WIN_GET) и композирует.
 //Буфер - в native формате экрана, поэтому WM копирует строки без перекодировки.
 //События (мышь в координатах контента, фокус) WM кладет в кольцо слота.
+//
+//Фаза А: у слота два режима хранения контента.
+//legacy - буфер в kernel heap (старые бинарники, полный syscall-путь);
+//shared - физические страницы (шапка wm_gui_shdr_t + канвас), замапленные
+//         в каталоги клиента и WM в одно и то же окно VA.
+//         Пиксели и bbox клиент кладет сам (utty_win_put), WM читает напрямую, события
+//         ходят через ринг шапки. Ядро остается механизмом:
+//         Выделить, отобразить, освободить; syscall-операции PUT/GET/PUSH/GET_EVENTS
+//         продолжают обслуживать старые бинарники через отображение
+//         текущей задачи (клиент видит окно слота в своем каталоге, WM - в своем; VA один и тот же).
 typedef struct
 {
     bool     used;
+    bool     shared;           //канвас в разделяемой памяти (frames+ctl), pix == NULL
     uint32_t owner_pid;
     uint32_t owner_tty;            //tty клиента (для маршрутизации фокуса клавиатуры)
     uint32_t w, h;                 //размер контента в пикселях
     uint32_t cpp;                  //байт на пиксель (native формат экрана)
-    uint8_t *pix;                  //буфер w*h*cpp (kernel heap)
-    uint32_t dirty_generation;     //растет при каждом WIN_PUT
+    uint8_t *pix;                  //legacy: буфер w*h*cpp (kernel heap); shared: NULL
+    uint32_t dirty_generation;     //растет при каждом изменении канваса (зеркало ядра)
     bool     dirty_any;
     uint32_t bbox_x0, bbox_y0, bbox_x1, bbox_y1;   //включительно
     char     title[32];
-    uint32_t ev[WM_GUI_EV_RING];   //кольцо событий окна
+    uint32_t ev[WM_GUI_EV_RING];   //legacy: кольцо событий окна; shared: ринг в шапке
     uint32_t ev_head, ev_tail;     //head - позиция записи, tail - чтения
+    //=== Разделяемый канвас ===
+    uint32_t ctl_phys;                     //физическая страница шапки
+    uint32_t nframes;                      //страниц канваса
+    uint32_t frames[WM_GUI_MAX_FRAMES];    //физические страницы канваса
+    uint32_t npark;                        //парковка кадров после ресайза
+    uint32_t park[WM_GUI_MAX_FRAMES];      //(устаревшие переводы TLB клиентов)
 } wm_gui_win_t;
 
 static wm_gui_win_t wm_gui_wins[WM_GUI_MAX];
+
+//Поиск задачи по pid (определение ниже, нужно разделяемой механике)
+static task_t *wm_find_task(uint32_t pid);
+
+//=== Могильник разделяемых страниц ===
+//TLB другой задачи может держать устаревший перевод снятой страницы до ближайшей
+//смены CR3.
+//Страницы закрывшихся слотов лежат здесь до следующего WIN_OPEN - к тому
+//моменту каждая задача прошла через смену CR3, и переиспользование безопасно
+static uint32_t wm_gui_grave[512];
+static uint32_t wm_gui_grave_n = 0;
+
+static void wm_gui_grave_push(uint32_t phys)
+{
+    if (phys == 0) return;
+    if (wm_gui_grave_n < sizeof(wm_gui_grave) / sizeof(wm_gui_grave[0]))
+    {
+        wm_gui_grave[wm_gui_grave_n++] = phys;
+    }
+    else
+    {
+        pmm_free_page((void *)phys);   //переполнение - риск принимаем
+    }
+}
+
+static void wm_gui_grave_flush(void)
+{
+    for (uint32_t i = 0; i < wm_gui_grave_n; i++)
+    {
+        pmm_free_page((void *)wm_gui_grave[i]);
+    }
+    wm_gui_grave_n = 0;
+}
+
+//=== VA разделяемого слота ===
+//База окна слота в Ring 3 - одна и та же для клиента и WM (каждый мапит ее
+//в своем каталоге). Ядро обращается к ней только когда текущая задача -
+//владелец или WM (иначе окно слота в активном CR3 отсутствует)
+
+//База окна слота (idx - 0..WM_GUI_MAX-1)
+static uint32_t wm_gui_sh_base(uint32_t idx)
+{
+    return WM_GUI_SH_VA_BASE + idx * WM_GUI_SH_SLOT_STEP;
+}
+
+//Шапка слота в активном адресном пространстве
+static wm_gui_shdr_t *wm_gui_shdr(uint32_t idx)
+{
+    return (wm_gui_shdr_t *)wm_gui_sh_base(idx);
+}
+
+//Замаплено ли окно слота в каталог текущей задачи.
+//Ядро обращается к шапке/канвасу через VA слота активного CR3 - без этой
+//проверки обращение из чужого контекста (например, смена WM) уронило бы ядро
+static bool wm_gui_sh_mapped(uint32_t idx)
+{
+    if (!current_task) return false;
+    return vmm_get_phys_addr(current_task->page_dir, wm_gui_sh_base(idx)) != 0;
+}
+
+//Канвас слота в активном адресном пространстве
+static uint8_t *wm_gui_sh_canvas(uint32_t idx)
+{
+    return (uint8_t *)(wm_gui_sh_base(idx) + WM_GUI_SH_CANVAS_OFF);
+}
 
 //Формат экрана: cpp активного режима (0 - графика недоступна)
 static uint32_t wm_gui_fb_mode(gr_mode_info_t *out)
@@ -90,11 +173,30 @@ static uint32_t wm_gui_fb_mode(gr_mode_info_t *out)
     return 0;
 }
 
-//Освободить слот (pix в kernel heap, kfree со спинлоком - безопасно из cleanup_tasks)
+//Освободить слот.
+//legacy: pix в kernel heap, kfree со спинлоком - безопасно из cleanup_tasks.
+//shared: Страницы шапки/канваса/парковки - в могильник.
+//Отображения владельца и WM не снимаются
 static void wm_gui_reset(uint32_t idx)
 {
     wm_gui_win_t *g = &wm_gui_wins[idx];
-    if (g->pix)
+    if (g->shared)
+    {
+        //Шапку гасим - но только если окно слота точно замаплено в активном
+        //каталоге (пишем через VA слота, он один для владельца и WM)
+        if (current_task && (current_task->pid == g->owner_pid ||
+                             current_task->pid == wm_reg.owner_pid) &&
+                wm_gui_sh_mapped(idx))
+        {
+            wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+            if (sh->magic == WM_GUI_SH_MAGIC) sh->magic = 0;
+        }
+        //Контент - в могильник (шапка, канвас, парковка ресайза)
+        wm_gui_grave_push(g->ctl_phys);
+        for (uint32_t i = 0; i < g->nframes; i++) wm_gui_grave_push(g->frames[i]);
+        for (uint32_t i = 0; i < g->npark; i++) wm_gui_grave_push(g->park[i]);
+    }
+    else if (g->pix)
     {
         kfree(g->pix);
         g->pix = NULL;
@@ -229,6 +331,318 @@ static bool wm_gui_rect_ok(const wm_gui_win_t *g, const wm_win_pix_arg_t *a)
     return true;
 }
 
+//=== Разделяемый канвас: Механика ===
+
+//Замапить диапазон физических страниц в каталог задачи.
+//false - не хватило физической страницы под таблицу (частично замапленный
+//диапазон откатывает вызывающий)
+static bool wm_gui_map_range(page_directory_t *dir, uint32_t va,
+                             const uint32_t *phys, uint32_t count)
+{
+    uint32_t flags = PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        vmm_map_page(dir, va + i * PAGE_SIZE, phys[i], flags);
+        if (vmm_get_phys_addr(dir, va + i * PAGE_SIZE) != (phys[i] & 0xFFFFF000))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+//Снять отображение диапазона
+static void wm_gui_unmap_range(page_directory_t *dir, uint32_t va, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++)
+    {
+        vmm_unmap_page(dir, va + i * PAGE_SIZE);
+    }
+}
+
+//Отметить регион измененным в шапке разделяемого слота (и в зеркале ядра).
+//Зовется, когда текущая задача - владелец или WM (определяется правами
+//операции).
+//Порядок seqlock: Пиксели (записал вызвавший) -> bbox -> поколение
+static void wm_gui_sh_mark(wm_gui_win_t *g, uint32_t idx,
+                           uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    wm_gui_mark(g, x, y, w, h);   //зеркало ядра
+    wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+    sh->bbox_x = g->bbox_x0;
+    sh->bbox_y = g->bbox_y0;
+    sh->bbox_w = g->bbox_x1 - g->bbox_x0 + 1;
+    sh->bbox_h = g->bbox_y1 - g->bbox_y0 + 1;
+    sh->dirty_generation = g->dirty_generation;   //последним
+}
+
+//Кольцо событий шапки: Запись (сторона WM - сама или через ядро)
+static uint32_t wm_gui_sh_ev_push(uint32_t idx, const uint32_t *events, uint32_t count)
+{
+    wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+    uint32_t pushed = 0;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        uint32_t next = (sh->ev_head + 1) % WM_GUI_EV_RING;
+        if (next == sh->ev_tail) break;   //Кольцо полное - лишнее отбрасывается
+        sh->ev[sh->ev_head] = events[i];
+        sh->ev_head = next;
+        pushed++;
+    }
+    return pushed;
+}
+
+//Кольцо событий шапки: чтение (сторона клиента)
+static uint32_t wm_gui_sh_ev_pop(uint32_t idx, uint32_t *out, uint32_t max)
+{
+    wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+    uint32_t n = 0;
+    while (n < max && sh->ev_tail != sh->ev_head)
+    {
+        out[n++] = sh->ev[sh->ev_tail];
+        sh->ev_tail = (sh->ev_tail + 1) % WM_GUI_EV_RING;
+    }
+    return n;
+}
+
+//Освежить зеркало ядра живыми значениями шапки (seqlock-чтение bbox).
+//Зовется из WIN_QUERY, когда текущая задача - владелец или WM.
+//Возвращает 0, если шапка не выглядит живой (magic/геометрия чужие)
+static bool wm_gui_sh_refresh(wm_gui_win_t *g, uint32_t idx)
+{
+    wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+    if (sh->magic != WM_GUI_SH_MAGIC) return false;
+    if (sh->cpp != g->cpp || sh->w != g->w || sh->h != g->h) return false;
+
+    uint32_t gen1 = sh->dirty_generation;
+    uint32_t bx = sh->bbox_x, by = sh->bbox_y;
+    uint32_t bw = sh->bbox_w, bh = sh->bbox_h;
+    uint32_t gen2 = sh->dirty_generation;
+    if (gen1 != gen2)
+    {
+        //Шапка меняется на ходу: целостный bbox неизвестен - берем весь контент
+        bx = 0;
+        by = 0;
+        bw = g->w;
+        bh = g->h;
+        gen2 = gen1;
+    }
+    g->dirty_generation = gen2;
+    if (bw != 0 && bh != 0)
+    {
+        g->bbox_x0 = bx;
+        g->bbox_y0 = by;
+        g->bbox_x1 = bx + bw - 1;
+        g->bbox_y1 = by + bh - 1;
+        g->dirty_any = true;
+    }
+    else
+    {
+        g->dirty_any = false;
+    }
+    return true;
+}
+
+//Открыть слот с разделяемым канвасом. Физические страницы шапки и канваса
+//мапятся в каталог клиента (текущая задача) и каталог WM.
+//0 = успех, -1 = отказ (слот остается чистым, вызовющий уходит в legacy)
+static int wm_gui_open_shared(wm_gui_win_t *g, uint32_t idx, uint32_t w, uint32_t h)
+{
+    uint32_t bytes = w * h * g->cpp;
+    uint32_t nframes = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+
+    uint32_t ctl_phys = (uint32_t)pmm_alloc_page();
+    if (!ctl_phys) return -1;
+    for (uint32_t i = 0; i < nframes; i++)
+    {
+        g->frames[i] = (uint32_t)pmm_alloc_page();
+        if (!g->frames[i])
+        {
+            for (uint32_t j = 0; j < i; j++) pmm_free_page((void *)g->frames[j]);
+            pmm_free_page((void *)ctl_phys);
+            return -1;
+        }
+    }
+
+    task_t *wm_task = wm_find_task(wm_reg.owner_pid);
+    if (!wm_task)
+    {
+        for (uint32_t i = 0; i < nframes; i++) pmm_free_page((void *)g->frames[i]);
+        pmm_free_page((void *)ctl_phys);
+        return -1;
+    }
+
+    uint32_t flags = PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
+    uint32_t base = wm_gui_sh_base(idx);
+    bool ok = true;
+    //Клиент (текущая задача): Шапка + канвас
+    vmm_map_page(current_task->page_dir, base, ctl_phys, flags);
+    if (vmm_get_phys_addr(current_task->page_dir, base) != (ctl_phys & 0xFFFFF000))
+    {
+        ok = false;
+    }
+    if (ok && !wm_gui_map_range(current_task->page_dir,
+                                base + WM_GUI_SH_CANVAS_OFF, g->frames, nframes))
+    {
+        ok = false;
+    }
+    //WM: та же шапка и тот же канвас в его каталоге
+    if (ok)
+    {
+        vmm_map_page(wm_task->page_dir, base, ctl_phys, flags);
+        if (vmm_get_phys_addr(wm_task->page_dir, base) != (ctl_phys & 0xFFFFF000))
+        {
+            ok = false;
+        }
+    }
+    if (ok && !wm_gui_map_range(wm_task->page_dir,
+                                base + WM_GUI_SH_CANVAS_OFF, g->frames, nframes))
+    {
+        ok = false;
+    }
+    if (!ok)
+    {
+        //Откат: снять что замапилось у обеих сторон, вернуть страницы в PMM
+        wm_gui_unmap_range(current_task->page_dir, base + WM_GUI_SH_CANVAS_OFF, nframes);
+        vmm_unmap_page(current_task->page_dir, base);
+        wm_gui_unmap_range(wm_task->page_dir, base + WM_GUI_SH_CANVAS_OFF, nframes);
+        vmm_unmap_page(wm_task->page_dir, base);
+        for (uint32_t i = 0; i < nframes; i++) pmm_free_page((void *)g->frames[i]);
+        pmm_free_page((void *)ctl_phys);
+        return -1;
+    }
+
+    g->shared   = true;
+    g->ctl_phys = ctl_phys;
+    g->nframes  = nframes;
+    g->npark    = 0;
+    g->pix      = NULL;
+
+    //Шапка и лицо канваса - через отображение клиента (он текущая задача).
+    //bbox = весь контент, поколение = 1: WM заберет канвас при первом проходе
+    wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+    memset(sh, 0, sizeof(*sh));
+    sh->magic = WM_GUI_SH_MAGIC;
+    sh->w   = w;
+    sh->h   = h;
+    sh->cpp = g->cpp;
+    sh->dirty_generation = 1;
+    sh->bbox_x = 0;
+    sh->bbox_y = 0;
+    sh->bbox_w = w;
+    sh->bbox_h = h;
+    wm_gui_fill_face(wm_gui_sh_canvas(idx), w, h, g->cpp);
+    return 0;
+}
+
+//Ресайз разделяемого слота (зывается только WM - WM в активном CR3).
+//Новые кадры мапятся в буфер ресайза (TEMP_OFF), туда переносятся лицо и
+//пересечение старого контента, затем PTE канваса у WM и клиента
+//переворачиваются на новые кадры (без окна "нет страницы": каждый PTE
+//атомарно переходит старый кадр -> новый). Старые кадры - в парковку
+//(TLB клиента может держать старые переводы до ближайшей смены CR3),
+//из парковки - в могильник при закрытии слота или следующем ресайзе
+static int wm_gui_resize_shared(wm_gui_win_t *g, uint32_t idx, uint32_t w, uint32_t h)
+{
+    uint32_t bytes = w * h * g->cpp;
+    uint32_t nnew = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+
+    uint32_t *nf = (uint32_t *)kmalloc(nnew * sizeof(uint32_t));
+    if (!nf) return WM_ERR_NOMEM;
+    for (uint32_t i = 0; i < nnew; i++)
+    {
+        nf[i] = (uint32_t)pmm_alloc_page();
+        if (!nf[i])
+        {
+            for (uint32_t j = 0; j < i; j++) pmm_free_page((void *)nf[j]);
+            kfree(nf);
+            return WM_ERR_NOMEM;
+        }
+    }
+
+    uint32_t flags = PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
+    uint32_t canvas = wm_gui_sh_base(idx) + WM_GUI_SH_CANVAS_OFF;
+    uint32_t tmp = wm_gui_sh_base(idx) + WM_GUI_SH_TEMP_OFF;
+    page_directory_t *dir = current_task->page_dir;   //WM - текущая задача
+
+    //1) Буфер ресайза: лицо + пересечение старого контента (активный CR3)
+    if (!wm_gui_map_range(dir, tmp, nf, nnew))
+    {
+        wm_gui_unmap_range(dir, tmp, nnew);
+        for (uint32_t i = 0; i < nnew; i++) pmm_free_page((void *)nf[i]);
+        kfree(nf);
+        return WM_ERR_NOMEM;
+    }
+    wm_gui_fill_face((uint8_t *)tmp, w, h, g->cpp);
+    uint32_t cw = (w < g->w) ? w : g->w;
+    uint32_t ch = (h < g->h) ? h : g->h;
+    const uint8_t *oldc = wm_gui_sh_canvas(idx);
+    for (uint32_t rr = 0; rr < ch; rr++)
+    {
+        memcpy((uint8_t *)tmp + (size_t)rr * w * g->cpp,
+               oldc + (size_t)rr * g->w * g->cpp,
+               (size_t)cw * g->cpp);
+    }
+
+    //2) Переворот PTE канваса у WM (активный CR3 - invlpg внутри vmm_map_page):
+    //лишние старые PTE (сжатие) снимаются
+    for (uint32_t i = 0; i < nnew; i++)
+    {
+        vmm_map_page(dir, canvas + i * PAGE_SIZE, nf[i], flags);
+    }
+    if (g->nframes > nnew)
+    {
+        wm_gui_unmap_range(dir, canvas + nnew * PAGE_SIZE, g->nframes - nnew);
+    }
+    //3) Буфер ресайза чистим
+    wm_gui_unmap_range(dir, tmp, nnew);
+
+    //4) Клиент (неактивный каталог): Старый диапазон -> новые кадры.
+    //TLB клиента может держать старые переводы до ближайшей смены CR3 - внутри
+    //этого кванта его запись уходит в старый (паркованный) кадр и просто
+    //теряется, дальше переводы свежие, порчи памяти нет
+    task_t *own = wm_find_task(g->owner_pid);
+    if (own)
+    {
+        if (g->nframes > nnew)
+        {
+            wm_gui_unmap_range(own->page_dir, canvas + nnew * PAGE_SIZE,
+                               g->nframes - nnew);
+        }
+        for (uint32_t i = 0; i < nnew; i++)
+        {
+            vmm_map_page(own->page_dir, canvas + i * PAGE_SIZE, nf[i], flags);
+        }
+    }
+
+    //5) Старые кадры - в парковку, прежняя парковка - в могильник
+    for (uint32_t i = 0; i < g->npark; i++) wm_gui_grave_push(g->park[i]);
+    memcpy(g->park, g->frames, g->nframes * sizeof(uint32_t));
+    g->npark = g->nframes;
+    memcpy(g->frames, nf, nnew * sizeof(uint32_t));
+    g->nframes = nnew;
+    kfree(nf);
+
+    //6) Метаданные: ядро и шапка. Порядок seqlock: Геометрия, bbox, итерация
+    g->w = w;
+    g->h = h;
+    g->bbox_x0 = 0;
+    g->bbox_y0 = 0;
+    g->bbox_x1 = w - 1;
+    g->bbox_y1 = h - 1;
+    g->dirty_any = true;
+    g->dirty_generation++;
+    wm_gui_shdr_t *sh = wm_gui_shdr(idx);
+    sh->w   = w;
+    sh->h   = h;
+    sh->bbox_x = 0;
+    sh->bbox_y = 0;
+    sh->bbox_w = w;
+    sh->bbox_h = h;
+    sh->dirty_generation = g->dirty_generation;
+    return WM_OK;
+}
+
 void wm_user_init(void)
 {
     memset(&wm_reg, 0, sizeof(wm_reg));
@@ -237,6 +651,7 @@ void wm_user_init(void)
         memset(&wm_gui_wins[i], 0, sizeof(wm_gui_wins[i]));
     }
     wm_hotkey_count = 0;
+    wm_gui_grave_n = 0;
 }
 
 //Делегированный режим: Экран принадлежит процессу-WM.
@@ -433,6 +848,18 @@ void systemcall_wm_ioctl(struct regs *r)
         }
         kbd_focus_tty = 0;
         kconsole_set_delegated(true);
+        //Живые разделяемые слоты клиентов переживают смену WM: новому WM
+        //нужны отображения их шапок и канвасов в его каталоге
+        for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+        {
+            wm_gui_win_t *g = &wm_gui_wins[i];
+            if (!g->used || !g->shared) continue;
+            uint32_t base = wm_gui_sh_base(i);
+            uint32_t pflags = PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
+            vmm_map_page(current_task->page_dir, base, g->ctl_phys, pflags);
+            wm_gui_map_range(current_task->page_dir,
+                             base + WM_GUI_SH_CANVAS_OFF, g->frames, g->nframes);
+        }
         com_puts("[WM] registered, pid=");
         com_puthex(wm_reg.owner_pid);
         com_puts("\n");
@@ -440,7 +867,7 @@ void systemcall_wm_ioctl(struct regs *r)
         return;
     }
 
-    //=== GUI-слоты: клиентские операции ===
+    //=== GUI-слоты: Клиентские операции ===
     //WIN_OPEN/CLOSE/PUT/QUERY/GET_EVENTS - любому залогиненному клиенту;
     //WIN_GET (15) и WIN_PUSH_EVENTS (17) лежат внутри диапазона 12..18, но
     //предназначены только WM
@@ -458,13 +885,16 @@ void systemcall_wm_ioctl(struct regs *r)
         {
         case WM_OP_WIN_OPEN:
         {
-            if (!uarg || size < sizeof(wm_win_open_arg_t) ||
-                    !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_open_arg_t)))
+            //arg двух размеров: новый (want_sh/sh_va) и старый (до фазы А) -
+            //старые бинарники шлют короткую структуру, получая ядерный буфер
+            if (!uarg || size < WM_WIN_OPEN_ARG_V1_SIZE ||
+                    !drv_user_check_ptr((uint32_t)uarg, size))
             {
                 r->eax = (uint32_t)WM_ERR_BADARG;
                 return;
             }
             wm_win_open_arg_t *a = (wm_win_open_arg_t *)uarg;
+            bool want_sh = (size >= sizeof(wm_win_open_arg_t)) && (a->want_sh != 0);
 
             //Композировать некому: Прямые fb-сисколлы и так свободны
             if (!wm_reg.registered)
@@ -497,13 +927,10 @@ void systemcall_wm_ioctl(struct regs *r)
                 r->eax = (uint32_t)WM_ERR_STATE;   //Свободных слотов нет
                 return;
             }
-            uint8_t *buf = (uint8_t *)kmalloc(a->w * a->h * cpp);
-            if (!buf)
-            {
-                r->eax = (uint32_t)WM_ERR_NOMEM;
-                return;
-            }
-            wm_gui_fill_face(buf, a->w, a->h, cpp);
+            //Могильник: Страницы прошлых закрытий слотов. К этому моменту все
+            //задачи много раз сменили CR3 - устаревших переводов TLB больше нет
+            wm_gui_grave_flush();
+
             wm_gui_win_t *g = &wm_gui_wins[slot];
             memset(g, 0, sizeof(*g));
             g->used      = true;
@@ -513,13 +940,34 @@ void systemcall_wm_ioctl(struct regs *r)
             g->w   = a->w;
             g->h   = a->h;
             g->cpp = cpp;
-            g->pix = buf;
             g->dirty_generation = 1;
             g->bbox_x0 = 0;
             g->bbox_y0 = 0;
             g->bbox_x1 = a->w - 1;
             g->bbox_y1 = a->h - 1;
             g->dirty_any = true;
+
+            //Разделяемый канвас: Шапка + канвас мапятся клиенту и WM, ядро
+            //пиксели не хранит и не копирует.
+            //Не вышло (нет страниц/памяти под таблицы/WM умирает) - фолбэк на ядерный буфер
+            bool shared = false;
+            if (want_sh)
+            {
+                shared = (wm_gui_open_shared(g, (uint32_t)slot, a->w, a->h) == 0);
+            }
+            if (!shared)
+            {
+                uint8_t *buf = (uint8_t *)kmalloc(a->w * a->h * cpp);
+                if (!buf)
+                {
+                    memset(g, 0, sizeof(*g));
+                    r->eax = (uint32_t)WM_ERR_NOMEM;
+                    return;
+                }
+                wm_gui_fill_face(buf, a->w, a->h, cpp);
+                g->pix = buf;
+            }
+
             //Заголовок титлбара от клиента, иначе имя процесса
             if (a->title && wm_copy_user_str(a->title, g->title, sizeof(g->title)) != WM_OK)
             {
@@ -536,19 +984,24 @@ void systemcall_wm_ioctl(struct regs *r)
             }
             a->win_id = (uint32_t)slot + 1;
             a->cpp    = cpp;
+            if (size >= sizeof(wm_win_open_arg_t))
+            {
+                a->sh_va = shared ? wm_gui_sh_base((uint32_t)slot) : 0;
+            }
             com_puts("[WM] gui slot opened, id=");
             com_puthex(a->win_id);
             com_puts(" pid=");
             com_puthex(g->owner_pid);
-            com_puts("\n");
+            com_puts(shared ? " shared\n" : " kernbuf\n");
             r->eax = WM_OK;
             return;
         }
 
         case WM_OP_WIN_QUERY:
         {
-            if (!uarg || size < sizeof(wm_win_info_arg_t) ||
-                    !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_win_info_arg_t)))
+            //arg двух размеров: новый (sh_va) и старый (до фазы А)
+            if (!uarg || size < WM_WIN_INFO_ARG_V1_SIZE ||
+                    !drv_user_check_ptr((uint32_t)uarg, size))
             {
                 r->eax = (uint32_t)WM_ERR_BADARG;
                 return;
@@ -569,6 +1022,22 @@ void systemcall_wm_ioctl(struct regs *r)
             a->owner_pid = g->owner_pid;
             a->owner_tty = g->owner_tty;
             for (uint32_t i = 0; i < sizeof(a->title); i++) a->title[i] = g->title[i];
+
+            //Разделяемый слот: У ядра нет своего буфера, живые значения - в шапке.
+            //Освежаем зеркало, если окно слота замаплено в активном
+            //каталоге (владелец или WM - третья задача шапку не видит)
+            bool can_ctl = false;
+            if (g->shared)
+            {
+                can_ctl = (current_task->pid == g->owner_pid ||
+                           current_task->pid == wm_reg.owner_pid) &&
+                          wm_gui_sh_mapped(a->win_id - 1);
+                if (can_ctl)
+                {
+                    wm_gui_sh_refresh(g, a->win_id - 1);
+                }
+            }
+
             a->dirty_generation = g->dirty_generation;
             if (g->dirty_any)
             {
@@ -584,7 +1053,25 @@ void systemcall_wm_ioctl(struct regs *r)
                 a->bbox_w = 0;
                 a->bbox_h = 0;
             }
-            if (a->reset_bbox) g->dirty_any = false;
+            //Сброс прямоугольника перерисовки: legacy - любому, shared - тому,
+            //кто видит шапку (иначе сброс не доходит до канваса)
+            if (a->reset_bbox && (!g->shared || can_ctl))
+            {
+                g->dirty_any = false;
+                if (g->shared && can_ctl)
+                {
+                    wm_gui_shdr_t *sh = wm_gui_shdr(a->win_id - 1);
+                    if (sh->magic == WM_GUI_SH_MAGIC)
+                    {
+                        sh->bbox_w = 0;
+                        sh->bbox_h = 0;
+                    }
+                }
+            }
+            if (size >= sizeof(wm_win_info_arg_t))
+            {
+                a->sh_va = g->shared ? wm_gui_sh_base(a->win_id - 1) : 0;
+            }
             r->eax = WM_OK;
             return;
         }
@@ -620,6 +1107,15 @@ void systemcall_wm_ioctl(struct regs *r)
             //Клиент отдает весь канвас с pitch, строка региона rr лежит в строке канваса (a->y + rr)
             uint32_t rowbytes = a->w * g->cpp;
             uint32_t sx = a->x * g->cpp;
+            //Разделяемый слот: Приемник - окно слота в каталоге клиента
+            //(владелец текущий, окно замаплено).
+            //Новые клиенты сюда не приходят - utty_win_put копирует сам, без syscall
+            if (g->shared && !wm_gui_sh_mapped(a->win_id - 1))
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;
+                return;
+            }
+            uint8_t *dst = g->shared ? wm_gui_sh_canvas(a->win_id - 1) : g->pix;
             for (uint32_t rr = 0; rr < a->h; rr++)
             {
                 const uint8_t *srow = (const uint8_t *)a->pix
@@ -629,10 +1125,17 @@ void systemcall_wm_ioctl(struct regs *r)
                     r->eax = (uint32_t)WM_ERR_BADARG;
                     return;
                 }
-                memcpy(g->pix + ((size_t)(a->y + rr) * g->w + a->x) * g->cpp,
+                memcpy(dst + ((size_t)(a->y + rr) * g->w + a->x) * g->cpp,
                        srow, rowbytes);
             }
-            wm_gui_mark(g, a->x, a->y, a->w, a->h);
+            if (g->shared)
+            {
+                wm_gui_sh_mark(g, a->win_id - 1, a->x, a->y, a->w, a->h);
+            }
+            else
+            {
+                wm_gui_mark(g, a->x, a->y, a->w, a->h);
+            }
             r->eax = WM_OK;
             return;
         }
@@ -693,6 +1196,18 @@ void systemcall_wm_ioctl(struct regs *r)
                     !drv_user_check_ptr((uint32_t)a->events, a->max * sizeof(uint32_t)))
             {
                 r->eax = (uint32_t)WM_ERR_BADARG;
+                return;
+            }
+            //Разделяемый слот: Кольцо в шапке (владелец текущий - окно замаплено).
+            //новые клиенты читают шапку сами
+            if (g->shared)
+            {
+                if (!wm_gui_sh_mapped(a->win_id - 1))
+                {
+                    r->eax = (uint32_t)WM_ERR_STATE;
+                    return;
+                }
+                r->eax = wm_gui_sh_ev_pop(a->win_id - 1, a->events, a->max);
                 return;
             }
             r->eax = wm_gui_ev_pop(g, a->events, a->max);
@@ -1054,6 +1569,14 @@ void systemcall_wm_ioctl(struct regs *r)
             r->eax = (uint32_t)WM_ERR_BADARG;
             return;
         }
+        //Разделяемый слот: источник - окно слота в каталоге WM (WM текущ,
+        //окно замаплено); новый chorus читает пиксели напрямую, без syscall
+        if (g->shared && !wm_gui_sh_mapped(a->win_id - 1))
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;
+            return;
+        }
+        const uint8_t *src = g->shared ? wm_gui_sh_canvas(a->win_id - 1) : g->pix;
         //Построчная копия в буфер WM:
         //Каждая строка приемника обязана быть замаплена у WM (page fault в ядре недопустим).
         //В приемнике учитывается y региона: Cтрока региона rr лежит
@@ -1062,7 +1585,7 @@ void systemcall_wm_ioctl(struct regs *r)
         uint32_t sx = a->x * g->cpp;
         for (uint32_t rr = 0; rr < a->h; rr++)
         {
-            const uint8_t *srow = g->pix + ((size_t)(a->y + rr) * g->w + a->x) * g->cpp;
+            const uint8_t *srow = src + ((size_t)(a->y + rr) * g->w + a->x) * g->cpp;
             uint8_t *drow = (uint8_t *)a->pix + (size_t)(a->y + rr) * a->pitch + sx;
             if (!drv_user_check_ptr((uint32_t)drow, rowbytes))
             {
@@ -1099,6 +1622,18 @@ void systemcall_wm_ioctl(struct regs *r)
                 !drv_user_check_ptr((uint32_t)a->events, a->count * sizeof(uint32_t)))
         {
             r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        //Разделяемый слот: ринг в шапке (WM текущ - окно замаплено);
+        //новый chorus пишет события в шапку сам, без syscall
+        if (g->shared)
+        {
+            if (!wm_gui_sh_mapped(a->win_id - 1))
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;
+                return;
+            }
+            r->eax = wm_gui_sh_ev_push(a->win_id - 1, a->events, a->count);
             return;
         }
         r->eax = wm_gui_ev_push(g, a->events, a->count);
@@ -1139,6 +1674,16 @@ void systemcall_wm_ioctl(struct regs *r)
         if (a->w == g->w && a->h == g->h)
         {
             r->eax = WM_OK;   //размер не меняется
+            return;
+        }
+        if (g->shared)
+        {
+            if (!wm_gui_sh_mapped(a->win_id - 1))
+            {
+                r->eax = (uint32_t)WM_ERR_STATE;   //WM не имеет отображения слота
+                return;
+            }
+            r->eax = wm_gui_resize_shared(g, a->win_id - 1, a->w, a->h);
             return;
         }
         uint8_t *nb = (uint8_t *)kmalloc(a->w * a->h * cpp);
@@ -1247,6 +1792,13 @@ void systemcall_wm_ioctl(struct regs *r)
                 rec->bbox_x = rec->bbox_y = rec->bbox_w = rec->bbox_h = 0;
                 continue;
             }
+            //Разделяемый слот: живые значения - в шапке (клиент кладет их туда
+            //напрямую, минуя ядро). WIN_SCAN зовет WM - окно слота замаплено
+            //в его каталоге, освежаем зеркало из шапки, как делает WIN_QUERY
+            if (g->shared && wm_gui_sh_mapped(i))
+            {
+                wm_gui_sh_refresh(g, i);
+            }
             rec->state = 1;
             rec->w   = g->w;
             rec->h   = g->h;
@@ -1270,10 +1822,21 @@ void systemcall_wm_ioctl(struct regs *r)
         if (a->reset_bbox)
         {
             //Поглотить прямоугольники перерисовки всех открытых слотов
-            //(копия сводки уже снята выше)
+            //(копия сводки уже снята выше). У разделяемых слотов bbox живет
+            //и в шапке - гасим его там же, как делает WIN_QUERY
             for (uint32_t i = 0; i < WM_GUI_MAX; i++)
             {
-                if (wm_gui_wins[i].used) wm_gui_wins[i].dirty_any = false;
+                if (!wm_gui_wins[i].used) continue;
+                wm_gui_wins[i].dirty_any = false;
+                if (wm_gui_wins[i].shared && wm_gui_sh_mapped(i))
+                {
+                    wm_gui_shdr_t *sh = wm_gui_shdr(i);
+                    if (sh->magic == WM_GUI_SH_MAGIC)
+                    {
+                        sh->bbox_w = 0;
+                        sh->bbox_h = 0;
+                    }
+                }
             }
         }
         r->eax = WM_OK;
