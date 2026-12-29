@@ -137,6 +137,13 @@ int utty_win_scan(uint32_t reset_bbox, wm_win_scan_arg_t *out);
 //0 = успех
 int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows);
 
+//Прямой LFB (фаза B): Видеопамять текущего режима в Ring 3 (использует WM).
+//out: va (0 = отображения нет - вывод через SYS_FB_BLIT), pitch, w, h, cpp.
+//После успешного va != 0 WM пишет регионы в LFB сам (строки адресуются
+//pitch'ом), SYS_FB_BLIT больше не нужен. Повторный вызов переотображает
+//окно под текущий режим. 0 = вызов прошел (va может быть 0 - фолбэк)
+int utty_fb_map(wm_fb_map_arg_t *out);
+
 //Упаковка/распаковка событий окна (см. wm_ioctl_op.h)
 static inline uint32_t utty_win_ev_mouse(int32_t x, int32_t y, uint32_t buttons)
 {

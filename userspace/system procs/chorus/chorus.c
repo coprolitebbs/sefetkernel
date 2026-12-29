@@ -195,6 +195,15 @@ static uint32_t          scr_w = 1024, scr_h = 768;
 static uint8_t          *wp_buf = NULL;        //обои в формате канваса
 static uint32_t          wp_pitch = 0;
 
+//Прямой LFB (фаза B): Видеопамять, замапленная ядром в Ring 3
+//(WM_OP_FB_MAP после регистрации). Не NULL - композитинг пишется в LFB
+//напрямую (0 syscall на кадр, ядро пиксели не копирует);
+//NULL - фолбэк: вывод регионов через SYS_FB_BLIT (старое ядро /
+//не замапилось). Строки LFB адресуются fb_pitch (xres_virtual может
+//быть шире видимого)
+static uint8_t          *fb_va = NULL;
+static uint32_t          fb_pitch = 0;
+
 static uint32_t          cfg_desktop_bg = 0x00183048;
 //Фон под прозрачными ячейками сетки терминала:
 //дефолт - /config/boot/boot.cfg {console} bgcolor (цвет системной консоли,
@@ -430,6 +439,27 @@ static void rub_xor_rect(int32_t x, int32_t y, int32_t w, int32_t h)
     }
 }
 
+//Выложить регион канваса на экран.
+//Прямой LFB (фаза B): Построчный memcpy в видеопамять - ядро пиксели
+//не видит. pitch LFB может отличаться от канваса; границы уже обрезаны
+//вызывающим (region всегда внутри экрана).
+//Иначе (фолбэк) - ugui_blit_region (SYS_FB_BLIT)
+static void ch_screen_blit(int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    if (w <= 0 || h <= 0) return;
+    if (fb_va)
+    {
+        for (int32_t yy = 0; yy < h; yy++)
+        {
+            memcpy(fb_va + (size_t)(y + yy) * fb_pitch + (size_t)x * cnv.cpp,
+                   cnv.pix + ((size_t)(y + yy) * cnv.w + (size_t)x) * cnv.cpp,
+                   (size_t)w * cnv.cpp);
+        }
+        return;
+    }
+    ugui_blit_region(&cnv, x, y, w, h);
+}
+
 //Выложить регион на экран с обрезкой по границам
 //(ugui_blit_region отказывается от регионов вне канваса, а контур может выходить за экран)
 static void rub_blit(int32_t x, int32_t y, int32_t w, int32_t h)
@@ -439,7 +469,7 @@ static void rub_blit(int32_t x, int32_t y, int32_t w, int32_t h)
     if (x + w > (int32_t)scr_w) w = (int32_t)scr_w - x;
     if (y + h > (int32_t)scr_h) h = (int32_t)scr_h - y;
     if (w <= 0 || h <= 0) return;
-    ugui_blit_region(&cnv, x, y, w, h);
+    ch_screen_blit(x, y, w, h);
 }
 
 //Выложить на экран периметр прямоугольника (рамка 2px)
@@ -1672,7 +1702,7 @@ static void composite_region(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         ugui_cursor_paint(&cnv, &cursors, cur_cursor, mouse_x, mouse_y);
     }
 
-    ugui_blit_region(&cnv, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    ch_screen_blit(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 
 //--- Ввод: мышь ---
@@ -2416,6 +2446,18 @@ int main(int argc, char *argv[])
         printf("chorus: Регистрация не удалась (уже запущен другой WM? вход не выполнен?)\n");
         return 1;
     }
+
+    //Прямой LFB (фаза B): Видеопамять в Ring 3 - композитинг без SYS_FB_BLIT.
+    //Не замапилось (старое ядро, параметры не сошлись) - останемся на
+    //SYS_FB_BLIT: вывод идет через ch_screen_blit одинаково в обоих случаях
+    wm_fb_map_arg_t fbm;
+    if (utty_fb_map(&fbm) == WM_OK && fbm.va != 0 &&
+            fbm.w == cnv.w && fbm.h == cnv.h && fbm.cpp == cnv.cpp)
+    {
+        fb_va    = (uint8_t *)fbm.va;
+        fb_pitch = fbm.pitch;
+    }
+    ch_dbg(fb_va ? "chorus: fb mapped direct\n" : "chorus: fb via SYS_FB_BLIT\n");
 
     ch_dbg("chorus: started\n");
 

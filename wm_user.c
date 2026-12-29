@@ -96,6 +96,15 @@ typedef struct
 
 static wm_gui_win_t wm_gui_wins[WM_GUI_MAX];
 
+//=== Прямой LFB WM (фаза B) ===
+//Видеопамять текущего режима отображается в каталог WM (WM_FB_VA_BASE):
+//WM композитит в LFB сам, ядро перестает копировать пиксели
+//SYS_FB_BLIT'ом на каждый кадр. Страницы не выделяются (device memory) -
+//учитывается только число замапленных PTE для снятия при UNREGISTER.
+//При смерти WM каталог задачи уничтожается вместе с ним;
+//новому WM REGISTER обнуляет счетчик
+static uint32_t wm_fb_pages = 0;   //страниц, замапленных на WM_FB_VA_BASE у WM
+
 //Поиск задачи по pid (определение ниже, нужно разделяемой механике)
 static task_t *wm_find_task(uint32_t pid);
 
@@ -676,6 +685,7 @@ void wm_user_on_task_death(uint32_t pid)
     //kill процессов окон, закрытие слотов, консольный режим, респавн shell из boot.cfg
     wm_reg.registered = false;
     wm_hotkey_count = 0;
+    wm_fb_pages = 0;   //каталог WM уничтожается вместе с задачей
     kernel_wm_respawn_req = 1;
     com_puts("[WM] window manager died, console fallback requested\n");
 }
@@ -839,6 +849,9 @@ void systemcall_wm_ioctl(struct regs *r)
         wm_reg.owner_gid  = current_task->gid;
         wm_reg.owner_su   = current_task->su;
         wm_hotkey_count   = 0;
+        //Новый WM - новый каталог: Прямой LFB еще не отображен
+        //(старый каталог умершего WM уже развален)
+        wm_fb_pages = 0;
         //Делегированный режим:
         //Экран рисует WM.
         //Все слоты помечаем изменёнными - WM заберет сетки при первом проходе
@@ -1233,7 +1246,18 @@ void systemcall_wm_ioctl(struct regs *r)
     {
         //Чистое завершение:
         //Открытые слоты окон закрываются (WM обязан был убить их процессы),
-        //хоткеи сбрасываются, экран возвращается ядру
+        //хоткеи сбрасываются, экран возвращается ядру.
+        //Прямой LFB снимаем: WM больше не хозяин экрана - рисовать в
+        //видеопамять он права не имеет (WM текущ - invlpg внутри vmm_unmap_page)
+        if (wm_fb_pages > 0)
+        {
+            for (uint32_t i = 0; i < wm_fb_pages; i++)
+            {
+                vmm_unmap_page(current_task->page_dir,
+                               WM_FB_VA_BASE + i * PAGE_SIZE);
+            }
+            wm_fb_pages = 0;
+        }
         for (uint32_t i = 1; i < TTY_TERMINALS_COUNT; i++)
         {
             if (tty_terminals[i].wm_open) tty_wm_close_slot(i);
@@ -1839,6 +1863,88 @@ void systemcall_wm_ioctl(struct regs *r)
                 }
             }
         }
+        r->eax = WM_OK;
+        return;
+    }
+
+    case WM_OP_FB_MAP:
+    {
+        //Прямой LFB (фаза B): Видеопамять текущего режима в каталог WM.
+        //Страницы не выделяются и никуда не копируются - строятся только
+        //PTE. WM становится единственным, кто пишет в LFB из Ring 3
+        //(остальным процессам прямые fb-сисколлы запрещены делегированным
+        //режимом). Идемпотентно: Повторный вызов (смена разрешения)
+        //переотображает окно под новые параметры
+        if (!uarg || size < sizeof(wm_fb_map_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_fb_map_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_fb_map_arg_t *a = (wm_fb_map_arg_t *)uarg;
+        a->va = 0;
+        gr_mode_info_t m;
+        uint32_t cpp = wm_gui_fb_mode(&m);
+        if (cpp == 0 || m.lfb == 0)
+        {
+            r->eax = (uint32_t)WM_ERR_STATE;   //графика недоступна
+            return;
+        }
+        uint32_t pitch = (m.pitch != 0) ? m.pitch : m.xres * cpp;
+        //LFB может быть невыровнен на страницу: Окно VA строится от
+        //выровненной физической базы, сдвиг возвращается клиенту в va
+        uint32_t phys = m.lfb & ~(PAGE_SIZE - 1);
+        uint32_t off  = m.lfb & (PAGE_SIZE - 1);
+        uint32_t need = (off + pitch * m.yres + PAGE_SIZE - 1) / PAGE_SIZE;
+
+        //Отображение прошлого режима: PTE снимаем (WM текущ - invlpg
+        //внутри vmm_unmap_page; слот VA один на всю систему)
+        if (wm_fb_pages > 0)
+        {
+            for (uint32_t i = 0; i < wm_fb_pages; i++)
+            {
+                vmm_unmap_page(current_task->page_dir,
+                               WM_FB_VA_BASE + i * PAGE_SIZE);
+            }
+            wm_fb_pages = 0;
+        }
+
+        uint32_t flags = PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
+        for (uint32_t i = 0; i < need; i++)
+        {
+            vmm_map_page(current_task->page_dir,
+                         WM_FB_VA_BASE + i * PAGE_SIZE,
+                         phys + i * PAGE_SIZE, flags);
+            if (vmm_get_phys_addr(current_task->page_dir,
+                                  WM_FB_VA_BASE + i * PAGE_SIZE) !=
+                    ((phys + i * PAGE_SIZE) & 0xFFFFF000))
+            {
+                //Не хватило страницы под таблицу PTE - откат.
+                //Половина окна не оставляется: Без полного окна WM мог бы
+                //писать в чужую память под видом нижних строк экрана
+                for (uint32_t j = 0; j <= i; j++)
+                {
+                    vmm_unmap_page(current_task->page_dir,
+                                   WM_FB_VA_BASE + j * PAGE_SIZE);
+                }
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+        }
+        wm_fb_pages = need;
+
+        a->va    = WM_FB_VA_BASE + off;
+        a->pitch = pitch;
+        a->w     = m.xres;
+        a->h     = m.yres;
+        a->cpp   = cpp;
+        com_puts("[WM] fb mapped, va=");
+        com_puthex(a->va);
+        com_puts(" pitch=");
+        com_puthex(pitch);
+        com_puts(" pages=");
+        com_puthex(need);
+        com_puts("\n");
         r->eax = WM_OK;
         return;
     }

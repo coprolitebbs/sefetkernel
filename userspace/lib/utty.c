@@ -314,3 +314,12 @@ int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows)
     arg.rows   = rows;
     return utty_ioctl(WM_OP_TTY_RESIZE, &arg, sizeof(arg));
 }
+
+//=== Прямой LFB (фаза B) ===
+
+int utty_fb_map(wm_fb_map_arg_t *out)
+{
+    if (!out) return WM_ERR_BADARG;
+    out->va = 0;
+    return utty_ioctl(WM_OP_FB_MAP, out, sizeof(*out));
+}
