@@ -126,7 +126,7 @@ int utty_tty_get_cells(uint32_t tty_id, uint32_t row, uint32_t col,
     return utty_ioctl(WM_OP_TTY_GET_CELLS, &arg, sizeof(arg));
 }
 
-//=== Разделяемая сетка терминала (фаза C) ===
+//=== Разделяемая сетка терминала ===
 
 //Шапка слота: NULL - разделяемой сетки нет / магия не сошлась
 const wm_tty_shdr_t *utty_tty_shdr(uint32_t sh_va)
@@ -155,8 +155,8 @@ int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline)
 //=== GUI-слоты: Канал канвасов "клиент -> WM" ===
 
 //Базы разделяемых окон слотов этой задачи (0 = ядерный буфер / слот не открыт).
-//Заполняются utty_win_open, гасятся utty_win_close; после смерти владельца
-//слот закрывается ядром, и живость контролируется magic шапки
+//Заполняются utty_win_open, гасятся utty_win_close,
+//после смерти владельца слот закрывается ядром, и живость контролируется через magic шапки
 static uint32_t utty_sh_vas[WM_GUI_MAX + 1];
 
 uint32_t utty_win_sh_va(uint32_t win_id)
@@ -205,8 +205,9 @@ int utty_win_close(uint32_t win_id)
 int utty_win_put(uint32_t win_id, uint32_t x, uint32_t y,
                  uint32_t w, uint32_t h, uint32_t pitch, const void *pix)
 {
-    //Разделяемый канвас: копируем регион в свою отображенную копию и взводим
-    //bbox/поколение в шапке сами - ядро пиксели не видит (0 syscall).
+    //Разделяемый канвас:
+    //Копируем регион в свою отображенную копию и взводим bbox/итерацию в шапке сами -
+    //ядро пиксели не видит (0 syscall).
     //Шапка мертва (слот закрылся, страницы переиспользованы) - сбрасываем
     //базу и падаем в syscall, как старый бинарник
     if (win_id >= 1 && win_id <= WM_GUI_MAX && utty_sh_vas[win_id] != 0)
@@ -332,7 +333,7 @@ int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows)
     return utty_ioctl(WM_OP_TTY_RESIZE, &arg, sizeof(arg));
 }
 
-//=== Прямой LFB (фаза B) ===
+//=== Прямой LFB ===
 
 int utty_fb_map(wm_fb_map_arg_t *out)
 {
@@ -341,7 +342,7 @@ int utty_fb_map(wm_fb_map_arg_t *out)
     return utty_ioctl(WM_OP_FB_MAP, out, sizeof(*out));
 }
 
-//Разделяемая мышь (фаза D): страница состояния курсора (использует WM)
+//Разделяемая мышь: Страница состояния курсора (использует WM)
 int utty_mouse_map(wm_mouse_map_arg_t *out)
 {
     if (!out) return WM_ERR_BADARG;

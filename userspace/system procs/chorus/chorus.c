@@ -27,20 +27,20 @@
 //Каждое окно chorus - терминал (слот tty 1..N-1):
 //- консольные приложения (sekhmet, arcom, cat...) пишут в свой tty обычным образом
 //  и не знают про WM, размер консоли окна задается при открытии слота
-//  (utty_tty_open_sized, 80x25 для ярлыков) - приложения видят ее через SYS_GET_CONSOLE_GEOMETRY;
-//- chorus забирает ячейки сетки (WM_OP_TTY_GET_CELLS) и растеризует их в канвас шрифтом
+//  (utty_tty_open_sized, 80x25 для ярлыков) - приложения видят ее через SYS_GET_CONSOLE_GEOMETRY.
+//- chorus забирает ячейки сетки (фолбэк - WM_OP_TTY_GET_CELLS) и растеризует их в канвас шрифтом
 //  vga-8x8 (тот же модуль font_data, что у ядра)
 
 //GUI-окна (канал клиент -> WM, WM_OP_WIN_*):
-//- клиент (skelapp и т.п.) рисует лицо окна в собственный канвас и выкладывает его
+//- клиент (skelapp и т.п.) рисует клиентскую область окна в собственный канвас и выкладывает его
 //  в ядерный буфер GUI-слота (WIN_PUT), chorus находит слоты (WIN_QUERY),
-//  забирает пиксели (WIN_GET) и композирует вокруг них стандартный декор (титлбар/кнопки).
+//  забирает пиксели (WIN_GET) и композирует вокруг них стандартный декор (заголовок/кнопки).
 //- события мыши (координаты контента) и фокуса chorus кладет в кольцо слота
-//  (WIN_PUSH_EVENTS), клавиатура идет в tty клиента (фокус -> owner_tty);
+//  (WIN_PUSH_EVENTS), клавиатура идет в tty клиента (фокус -> owner_tty).
 //- смерть клиента закрывает слот в ядре - chorus закрывает окно
 
-//Мышь: Клик в окно - поднять наверх и фокус (TTY_SET_FOCUS), перетаскивание за титлбар,
-//кнопки close/max в титлбаре, двойной клик по ярлыку - запуск.
+//Мышь: Клик в окно - поднять наверх и фокус (TTY_SET_FOCUS), перетаскивание за заголовок окна,
+//кнопки close/max в заголовке, двойной клик по ярлыку - запуск.
 //Клавиатура WM - в raw:
 //Глобальные хоткеи из таблицы ядра:
 //  F2 - новое окно "Терминал" (первый ярлык), F3 - закрыть окно, F5 - фокус по кругу.
@@ -52,8 +52,8 @@
 //Обои и атласы: /config/wm/config.cfg (ключи wallpaper/wallpaper_flag/atlas/
 //cursors/shell + desktop_bg/term_bg/outline_drag).
 //Фон терминалов: /config/boot/boot.cfg {console} bgcolor - тот же цвет, что ядро грузит в
-//console_bgcolor (терминальное окно выглядит как консоль ядра);
-//ключ term_bg в /config/wm/config.cfg перекрывает его (тема WM).
+//console_bgcolor (терминальное окно выглядит как консоль ядра).
+//параметр term_bg в /config/wm/config.cfg перекрывает его (тема WM).
 
 #include "../../include/ustd.h"
 #include "../../include/umemory.h"
@@ -83,7 +83,7 @@
 //Декор окна (как в ugui.c)
 #define CH_TITLE_H         18
 #define CH_WBTN_SIZE       14
-//Тело окна: 1px рамка + титлбар + 3px бевел PANEL сверху, 3px+1px снизу
+//Тело окна: 1px рамка + заголовок + 3px фаска PANEL сверху, 3px+1px снизу
 #define CH_BODY_TOP        (1 + CH_TITLE_H + 3)
 #define CH_BODY_BOTTOM     4
 #define CH_BODY_LEFT       4
@@ -123,38 +123,38 @@ typedef struct
     int      used;
     uint32_t tty_id;
     uint32_t pid;
-    char     name[32];              //заголовок титлбара
+    char     name[32];              //заголовок окна
     //Геометрия (пиксели экрана)
     int32_t  x, y, w, h;
     int32_t  rest_x, rest_y, rest_w, rest_h;   //геометрия до maximize
     int      maximized;
     //Терминал окна
-    uint32_t last_gen;             //последняя обработанная итерация изменений сетки
+    uint32_t last_gen;             //последняя обработанная версия изменений сетки
     uint32_t view_cols, view_rows; //размер консоли окна (из WM_OP_TTY_QUERY)
     uint32_t cell_w, cell_h;
     wm_cell_t *cells;              //буфер сетки Ring 3 (view_cols*view_rows ячеек)
     uint32_t cells_cap;
-    uint32_t tty_sh_va;            //разделяемая сетка (фаза C): база окна шапки+сетки
-                                   //в Ring 3 (0 - нет, ячейки через TTY_GET_CELLS);
-                                   //ячейки/курсор/поколение читаются из памяти напрямую
+    uint32_t tty_sh_va;            //разделяемая сетка: база окна заголовка+сетки
+                                   //в Ring 3 (0 - нет, ячейки через TTY_GET_CELLS),
+                                   //ячейки/курсор/версия читаются из памяти напрямую
     int32_t  grid_x, grid_y;       //левый верх сетки в канвасе (после последней отрисовки)
     //GUI-окно (канал клиент -> WM): gui != 0, tty_id = tty клиента (фокус клавиатуры)
     int      gui;
     uint32_t win_id;               //GUI-слот (1..WM_GUI_MAX)
     uint32_t gui_w, gui_h;         //размер контента
     uint32_t gui_cpp;
-    uint8_t *gui_buf;              //Ring 3 копия контента (gui_w*gui_h*gui_cpp);
+    uint8_t *gui_buf;              //Ring 3 копия контента (gui_w*gui_h*gui_cpp),
                                    //разделяемый канвас - NULL, читаем слот напрямую
     uint32_t sh_va;                //база разделяемого окна слота (0 = ядерный буфер,
                                    //контент только через WIN_GET)
-    uint32_t gui_gen_src;          //итерация из последнего WIN_QUERY (скан)
-    uint32_t gui_gen_copied;       //итерация, скопированное в gui_buf (0 = никогда)
+    uint32_t gui_gen_src;          //версия из последнего скана (WIN_SCAN)
+    uint32_t gui_gen_copied;       //версия, скопированная в gui_buf (0 = никогда)
     int      gui_have;             //контент уже копировался
     uint32_t gui_dmg_x, gui_dmg_y, gui_dmg_w, gui_dmg_h;   //bbox слота (координаты контента)
     int32_t  ev_mx, ev_my;         //последнее запушенное событие мыши (не дублировать)
     uint32_t ev_btn;
     int      ev_focus;             //последнее запушенное состояние фокуса (-1 неизвестно)
-    //Кнопки титлбара (после отрисовки декора)
+    //Кнопки заголовка (после отрисовки декора)
     ugui_rect_t btn_close, btn_max;
     int      btn_hover;            //-1 нет, 0 close, 1 max
     int      btn_press;            //-1 нет (пока удерживается клик)
@@ -174,7 +174,8 @@ typedef struct
 } chorus_shortcut_t;
 
 //Скрытые процессы GUI-ярлыков: Слот tty выделен, но окна у него нет
-//(окно откроется, когда клиент объявит GUI-слот. Процесс помер - слот закрывается)
+//(окно откроется, когда клиент объявит GUI-слот.
+//Процесс помер - слот закрывается)
 typedef struct
 {
     int      used;
@@ -198,32 +199,29 @@ static uint32_t          scr_w = 1024, scr_h = 768;
 static uint8_t          *wp_buf = NULL;        //обои в формате канваса
 static uint32_t          wp_pitch = 0;
 
-//Прямой LFB (фаза B): Видеопамять, замапленная ядром в Ring 3
+//Прямой вывод в Linear FrameBuffer: Видеопамять, замапленная ядром в Ring 3
 //(WM_OP_FB_MAP после регистрации). Не NULL - композитинг пишется в LFB
-//напрямую (0 syscall на кадр, ядро пиксели не копирует);
-//NULL - фолбэк: вывод регионов через SYS_FB_BLIT (старое ядро /
-//не замапилось). Строки LFB адресуются fb_pitch (xres_virtual может
-//быть шире видимого)
+//напрямую,
+//Если фоллбеком вернулся NULL, отрисовка пойдет через вывод регионов через SYS_FB_BLIT (если не замапилось).
+//Строки LFB адресуются fb_pitch (xres_virtual может быть шире видимого)
 static uint8_t          *fb_va = NULL;
 static uint32_t          fb_pitch = 0;
 
-//Разделяемая мышь (фаза D): страница состояния курсора, замапленная ядром
-//(WM_OP_MOUSE_MAP после регистрации). Не NULL - x/y/buttons читаются из
-//шапки без syscall (0 syscall на ввод); NULL - фолбэк: SYS_MOUSE_POLL
-//каждый кадр, как до фазы D (старое ядро / не замапилось).
-//volatile: страница правится ядром по тику таймера - поколение до/после
-//чтения обязано реально перечитываться
+//Разделяемая мышь: Страница состояния курсора, замапленная ядром (WM_OP_MOUSE_MAP после регистрации).
+//Не NULL - x/y/buttons читаются из заголовка,
+//Если фоллбеком вернулся NULL, SYS_MOUSE_POLL каждый кадр (очевидно, не замапилось).
+//Страница правится ядром по тику таймера - версия до/после чтения обязана реально перечитаться
 static const volatile wm_mouse_shdr_t *mouse_sh = NULL;
 
 static uint32_t          cfg_desktop_bg = 0x00183048;
 //Фон под прозрачными ячейками сетки терминала:
 //дефолт - /config/boot/boot.cfg {console} bgcolor (цвет системной консоли,
-//загружается в load_config;
+//загружается в load_config,
 //0x00101820 - фолбэк, если boot.cfg не найден),
-//ключ term_bg в /config/wm/config.cfg перекрывает его
+//параметр term_bg в /config/wm/config.cfg перекрывает его
 static uint32_t          cfg_term_bg    = 0x00101820;
-//Контурный режим перетаскивания/ресайза: Пока окно тащат или меняют размер,
-//рисуется только его рамка - окно целиком не перерисовывается.
+//Контурный режим перетаскивания/ресайза:
+//Пока окно тащат или меняют размер, рисуется только его рамка - окно целиком не перерисовывается.
 //Ключ [wm] outline_drag в /config/wm/config.cfg (1 = вкл)
 static int               cfg_outline_drag = 1;
 static char              cfg_shell[128];
@@ -241,15 +239,15 @@ static uint8_t           last_buttons = 0;
 static int               drag_win = -1;
 static int32_t           drag_ox, drag_oy;
 
-//Клип кнопок титлбара
+//Клип кнопок заголовка
 static int               press_win = -1;
 static int               press_btn = -1;
 
-//GUI-окно, в котором началось удержание кнопки мыши (доставка событий
-//продолжается, пока курсор вне окна, сбрасывается при отпускании)
+//GUI-окно, в котором началось удержание кнопки мыши
+//(доставка событий продолжается, пока курсор вне окна, сбрасывается при отпускании)
 static int               gui_grab = -1;
 
-//Ресайз окна за грип (правый нижний угол):
+//Ресайз окна за уголок (правый нижний угол):
 static int               rsz_win = -1;
 static int32_t           rsz_dx, rsz_dy;       //Смещение курсора от правого/нижнего края
 
@@ -269,10 +267,10 @@ static uint32_t          rub_rsz_cw, rub_rsz_chh;   //размер контен�
 static uint32_t          rub_rsz_cols, rub_rsz_rows;//размер консоли терминала
 static int               rub_rsz_have = 0;
 
-//Окно с подсвеченным грипом (курсор над углом)
+//Окно с подсвеченным уголком (курсор над углом)
 static int               grip_hover = -1;
 
-//Шаг ресайза GUI-окна за грип в пикселях:
+//Шаг ресайза GUI-окна за уголок в пикселях:
 //Каждый шаг ресайза - перевыделение буфера слота в ядре,
 //перевыделение канваса клиента и его полная перерисовка,
 //поэтому двигаем окно квантами, а не на каждый пиксель курсора
@@ -451,9 +449,8 @@ static void rub_xor_rect(int32_t x, int32_t y, int32_t w, int32_t h)
 }
 
 //Выложить регион канваса на экран.
-//Прямой LFB (фаза B): Построчный memcpy в видеопамять - ядро пиксели
-//не видит. pitch LFB может отличаться от канваса; границы уже обрезаны
-//вызывающим (region всегда внутри экрана).
+//Прямой LFB: Построчный memcpy в видеопамять - ядро пиксели не видит.
+//pitch LFB может отличаться от канваса, границы уже обрезаны вызывающим (region всегда внутри экрана).
 //Иначе (фолбэк) - ugui_blit_region (SYS_FB_BLIT)
 static void ch_screen_blit(int32_t x, int32_t y, int32_t w, int32_t h)
 {
@@ -583,7 +580,7 @@ static img_loading_struct_t ch_loading =
 
 //--- Отладочный лог в файл (включается ключом debug_log в config.cfg,
 //по умолчанию выключен: Записи в файл на горячем пути мыши/ресайза -
-//это файловые сисколлы на каждый клик) ---
+//это файловые системные вызовы на каждый клик) ---
 
 static int ch_dbg_fd = -1;
 
@@ -770,19 +767,10 @@ static int win_ensure_cells(chorus_win_t *w, uint32_t cols, uint32_t rows)
     return 0;
 }
 
-//=== Разделяемая сетка терминала (фаза C) ===
+//=== Разделяемая сетка терминала ===
 
-//Шапка сетки окна: NULL - разделяемой сетки нет / магия не сошлась
-//(слот мог переехать) - тогда весь тракт идет через syscalls
-static const wm_tty_shdr_t *win_tty_shdr(const chorus_win_t *w)
-{
-    if (!w->tty_sh_va) return NULL;
-    const wm_tty_shdr_t *h = (const wm_tty_shdr_t *)(uintptr_t)w->tty_sh_va;
-    return (h->magic == WM_TTY_SH_MAGIC) ? h : NULL;
-}
-
-//Срез состояния терминала из шапки (для кадров без изменений сетки):
-//курсор/мигание/цвета WM читает напрямую, syscall не нужен
+//Срез состояния терминала из заголовка (для кадров без изменений сетки):
+//курсор/мигание/цвета WM читает напрямую
 static void tty_info_from_shdr(const wm_tty_shdr_t *h, wm_tty_info_t *out)
 {
     out->state             = 1;
@@ -838,7 +826,7 @@ static int win_btn_at(const chorus_win_t *w, int32_t mx, int32_t my)
     return -1;
 }
 
-//Зона ресайза: правый нижний угол окна (грип 11x11 внутри рамки)
+//Зона ресайза: Правый нижний угол окна (уголок 11x11 внутри рамки)
 static bool win_rsz_at(const chorus_win_t *w, int32_t mx, int32_t my)
 {
     return (mx >= w->x + w->w - 13 && mx < w->x + w->w - 1 &&
@@ -847,7 +835,7 @@ static bool win_rsz_at(const chorus_win_t *w, int32_t mx, int32_t my)
 
 //--- GUI-окна (канал клиент -> WM) ---
 
-//Левый верх контента GUI-окна в канвасе (лицо PANEL, контент центрируется)
+//Левый верх контента GUI-окна в канвасе (клиентская область PANEL, контент центрируется)
 static void gui_face_origin(const chorus_win_t *w, int32_t *gx, int32_t *gy)
 {
     int32_t fx = w->x + CH_BODY_LEFT;
@@ -867,7 +855,7 @@ static void gui_face_origin(const chorus_win_t *w, int32_t *gx, int32_t *gy)
 }
 
 //Событие фокуса GUI-окну (если слот жив).
-//Разделяемый канвас: Кольцо шапки пишем сами, без syscall
+//Разделяемый канвас: Кольцо заголовка пишем сами
 static void gui_push_focus(chorus_win_t *w, int focused)
 {
     if (!w->gui || w->win_id == 0) return;
@@ -880,7 +868,7 @@ static void gui_push_focus(chorus_win_t *w, int focused)
         }
         else
         {
-            w->sh_va = 0;   //слот мертв/переиспользован - дальше через WIN_QUERY
+            w->sh_va = 0;   //Слот мертв/переиспользован - дальше через WIN_QUERY
         }
         return;
     }
@@ -892,7 +880,7 @@ static void gui_push_focus(chorus_win_t *w, int focused)
 
 //Фокус клавиатуры и события FOCUS по текущему z-порядку.
 //Клавиатура GUI-окна идет в tty его клиента (owner_tty - терминал, из которого
-//клиент запущен, шелл этого терминала в этот момент ждет ребенка и кольцо не читает)
+//клиент запущен, шелл этого терминала в этот момент ждет дочерний процесс и кольцо не читает)
 static void gui_focus_sync(void)
 {
     if (z_count > 0)
@@ -912,7 +900,7 @@ static void gui_focus_sync(void)
     }
 }
 
-//Забрать свежий контент GUI-окна из слота в Ring 3 буфер (если итерация росла).
+//Забрать свежий контент GUI-окна из слота в Ring 3 буфер (если версия выросла).
 //Первое чтение - весь контент, дальше - только прямоугольник повреждения слота
 //(ядро WIN_GET кладет регион по тем же координатам, что и в слоте),
 //мигание каретки и частичные перерисовки клиента не гоняют весь канвас.
@@ -944,9 +932,7 @@ static void gui_window_fetch(chorus_win_t *w)
 }
 
 //Контент GUI-окна в канвас:
-//Копия строк из Ring 3 буфера или напрямую из разделяемого слота (фаза А -
-//без промежуточной копии gui_buf), ограниченная регионом перерисовки
-//(native формат экрана у слота и канваса совпадает)
+//Копия строк из Ring 3 буфера или напрямую из разделяемого слота
 static void gui_window_blit(chorus_win_t *w,
                             int32_t bx0, int32_t by0, int32_t bx1, int32_t by1)
 {
@@ -998,7 +984,7 @@ static int win_by_gui_id(uint32_t win_id)
 }
 
 //Открыть окно по GUI-слоту клиента (найден в gui_scan).
-//Геометрия = контент + декор; титлбар/рамка/кнопки рисует chorus, клиент - лицо
+//Геометрия = контент + декор, заголовок/рамку/кнопки рисует chorus, клиент - клиентскую область
 static int open_gui_window(const wm_win_info_arg_t *wi)
 {
     int idx = -1;
@@ -1042,7 +1028,7 @@ static int open_gui_window(const wm_win_info_arg_t *wi)
     w->btn_hover = -1;
     w->btn_press = -1;   //без этого кнопка close рисуется нажатой (0 = индекс кнопки!)
 
-    //Размер окна: контент + декор. Экран клампит (контент может обрезаться)
+    //Размер окна: Контент + декор. Экран обрезает изображение (контент может обрезаться)
     int32_t ww = (int32_t)w->gui_w + CH_BODY_LEFT + CH_BODY_RIGHT;
     int32_t wh = (int32_t)w->gui_h + CH_BODY_TOP + CH_BODY_BOTTOM;
     if (ww > (int32_t)scr_w) ww = (int32_t)scr_w;
@@ -1151,8 +1137,8 @@ static int open_window(chorus_shortcut_t *sc)
         w->view_rows = info.rows ? info.rows : 25;
         w->cell_w    = info.cell_w ? info.cell_w : 8;
         w->cell_h    = info.cell_h ? info.cell_h : 8;
-        //Разделяемая сетка (фаза C): ячейки/курсор/поколение - из памяти слота.
-        //0 (старое ядро, слот 0, не хватило страниц) - тракт через syscalls
+        //Разделяемая сетка: ячейки/курсор/версия - из памяти слота.
+        //Если 0 (старое ядро, слот 0, не хватило страниц) - тракт через syscalls
         w->tty_sh_va = info.sh_va;
     }
     else
@@ -1168,7 +1154,7 @@ static int open_window(chorus_shortcut_t *sc)
     w->cells = (wm_cell_t *)malloc(w->cells_cap * sizeof(wm_cell_t));
     if (!w->cells) w->cells_cap = 0;
 
-    //Размер окна: Сетка + декор. Экран клампит (сетка может обрезаться)
+    //Размер окна: Сетка + декор. Экран обрезает изображение (сетка может обрезаться)
     int32_t ww = (int32_t)(w->view_cols * w->cell_w) + CH_BODY_LEFT + CH_BODY_RIGHT;
     int32_t wh = (int32_t)(w->view_rows * w->cell_h) + CH_BODY_TOP + CH_BODY_BOTTOM;
     if (ww > (int32_t)scr_w) ww = (int32_t)scr_w;
@@ -1331,7 +1317,7 @@ static void toggle_max(int idx)
 
         if (w->gui)
         {
-            //Контент = все лицо окна (в пределах лимита пикселей слота),
+            //Контент = вся клиентская область окна (в пределах лимита пикселей слота),
             //при отказе контент останется прежним - центрируется в лице
             int32_t cw = (int32_t)scr_w - CH_BODY_LEFT - CH_BODY_RIGHT;
             int32_t chh = (int32_t)scr_h - CH_BODY_TOP - CH_BODY_BOTTOM;
@@ -1350,7 +1336,7 @@ static void toggle_max(int idx)
         }
         else
         {
-            //Сетка на все лицо окна (целые знакоместа), видимый размер меняет ядро
+            //Сетка на всю клиентскую область окна (целые знакоместа), видимый размер меняет ядро
             uint32_t cw_ = w->cell_w ? w->cell_w : 8;
             uint32_t ch_ = w->cell_h ? w->cell_h : 8;
             int32_t cols = ((int32_t)scr_w - CH_BODY_LEFT - CH_BODY_RIGHT) / (int32_t)cw_;
@@ -1380,7 +1366,7 @@ static void toggle_max(int idx)
 
         if (w->gui)
         {
-            //Контент обратно под размер лица
+            //Контент обратно под размер клиентской области
             int32_t cw = w->rest_w - CH_BODY_LEFT - CH_BODY_RIGHT;
             int32_t chh = w->rest_h - CH_BODY_TOP - CH_BODY_BOTTOM;
             if (cw < CH_GUI_MIN_W) cw = CH_GUI_MIN_W;
@@ -1476,7 +1462,7 @@ static void gui_scan(void)
                 dmg_rect(gw->x, gw->y, gw->w, gw->h);
             }
 
-            //Новый контент (поколение выросло при WIN_PUT/WIN_RESIZE клиента):
+            //Новый контент (версия выросла при WIN_PUT/WIN_RESIZE клиента):
             //В зону идет прямоугольник повреждения слота в координатах окна
             if (gw->gui_gen_src != rec->dirty_generation)
             {
@@ -1510,7 +1496,7 @@ static void gui_scan(void)
 
 //--- Отрисовка окна ---
 
-//Перерисовать кнопку титлбара в состоянии state (UGUI_STATE_*)
+//Перерисовать кнопку заголовка в состоянии state (UGUI_STATE_*)
 static void draw_winbtn(chorus_win_t *w, int which, int state)
 {
     const ugui_rect_t *r = (which == 0) ? &w->btn_close : &w->btn_max;
@@ -1519,13 +1505,13 @@ static void draw_winbtn(chorus_win_t *w, int which, int state)
     ugui_tile(&cnv, &atlas, ax, 38 + 14 * state, CH_WBTN_SIZE, CH_WBTN_SIZE, r->x, r->y);
 }
 
-//Грип ресайза: Диагональные штрихи в правом нижнем углу тела окна
+//Угол ресайза: Диагональные штрихи в правом нижнем углу тела окна
 //(перпендикулярны диагонали угла, как в классических WM).
 //Для терминалов перекрывает угол последней ячейки - рамка WM важнее
 static void draw_grip(const chorus_win_t *w, int hover)
 {
-    if (w->maximized) return;   //развернутому окну грип не нужен
-    int32_t x0 = w->x + w->w - 12;   //зона грипа 10x10 внутри рамки
+    if (w->maximized) return;   //развернутому окну уголок не нужен
+    int32_t x0 = w->x + w->w - 12;   //зона уголка 10x10 внутри рамки
     int32_t y0 = w->y + w->h - 12;
     uint32_t c_dark  = hover ? 0x00245878 : 0x002A2E34;   //тень штриха
     uint32_t c_light = hover ? 0x006898B8 : 0x00ECECEC;   //светлая грань
@@ -1553,7 +1539,7 @@ static void draw_grip(const chorus_win_t *w, int hover)
 static void draw_window(chorus_win_t *w, int is_top,
                         int32_t bx0, int32_t by0, int32_t bx1, int32_t by1)
 {
-    //Декор: Рамка + титлбар + кнопки + тело PANEL
+    //Декор: Рамка + заголовок + кнопки + тело PANEL
     ugui_rect_t btns[3];
     ugui_window(&cnv, &atlas, w->x, w->y, w->w, w->h, w->name,
                 UGUI_BTN_CLOSE | UGUI_BTN_MAX, is_top, btns);
@@ -1577,8 +1563,8 @@ static void draw_window(chorus_win_t *w, int is_top,
                     bx0 <= grx + 9 && grx <= bx1 &&
                     by0 <= gry + 9 && gry <= by1);
 
-    //GUI-окно: Декор рисует chorus, лицо - клиент (канал клиент -> WM).
-    //Контент забирается из слота при росте поколения (весь или bbox)
+    //GUI-окно: Декор рисует chorus, клиентскую область - клиент (канал клиент -> WM).
+    //Контент забирается из слота при росте версии (весь или bbox)
     if (w->gui)
     {
         gui_window_fetch(w);
@@ -1598,7 +1584,7 @@ static void draw_window(chorus_win_t *w, int is_top,
     //Разделяемая сетка (фаза C) читается напрямую - Ring 3 буфер не нужен
     if (!w->tty_sh_va && (!w->cells || w->cells_cap < cols * rows)) return;
 
-    //Геометрия сетки (левый верх лица + центрирование) - запоминаем для курсора
+    //Геометрия сетки (левый верх клиентской области + центрирование) - запоминаем для курсора
     int32_t gx, gy;
     term_grid_origin(w, &gx, &gy);
     w->grid_x = gx;
@@ -1626,13 +1612,13 @@ static void draw_window(chorus_win_t *w, int is_top,
     ugui_fill_rect(&cnv, gx, gy + r0 * (int32_t)w->cell_h, gw,
                    (r1 - r0 + 1) * (int32_t)w->cell_h, cfg_term_bg);
 
-    //Свежие ячейки региона: разделяемая сетка (фаза C) - строки читаются
-    //из окна слота напрямую (0 копирования); иначе - одним вызовом
+    //Свежие ячейки региона: разделяемая сетка - строки читаются
+    //из окна слота напрямую (0 копирования), иначе - одним вызовом
     //TTY_GET_CELLS (строки r0..r1, столбцы все)
     uint32_t nr = (uint32_t)(r1 - r0 + 1);
     const wm_cell_t *sh_rows = NULL;
     uint32_t sh_stride = 0;
-    const wm_tty_shdr_t *sh = win_tty_shdr(w);
+    const wm_tty_shdr_t *sh = utty_tty_shdr(w->tty_sh_va);
     if (sh)
     {
         sh_rows  = utty_tty_sh_cells(w->tty_sh_va);
@@ -1819,7 +1805,7 @@ static void handle_press(int16_t mx, int16_t my)
             }
             else if (my < w->y + 1 + CH_TITLE_H && !w->maximized)
             {
-                //Титлбар: Перетаскивание
+                //Заголовок: Перетаскивание
                 drag_win = idx;
                 drag_ox = (int32_t)mx - w->x;
                 drag_oy = (int32_t)my - w->y;
@@ -1879,7 +1865,7 @@ static void handle_press(int16_t mx, int16_t my)
     }
 }
 
-//Удержание кнопки: Визуальное нажатие кнопки титлбара только внутри нее
+//Удержание кнопки: Визуальное нажатие кнопки заголовка только внутри нее
 static void handle_hold(int16_t mx, int16_t my)
 {
     if (press_win < 0) return;
@@ -1955,8 +1941,7 @@ static void update_btn_hover(void)
         }
     }
 
-    //Подсветка грипа верхнего окна: Прямоугольник грипа - в зону при смене состояния
-    //(частичная перерисовка не перерисовывает все окно)
+    //Подсветка уголка верхнего окна
     int gh = (!w->maximized && win_rsz_at(w, mouse_x, mouse_y)) ? idx : -1;
     if (gh != grip_hover)
     {
@@ -2022,7 +2007,7 @@ static void gui_push_mouse_events(void)
     w->ev_btn = btn;
 
     uint32_t ev = utty_win_ev_mouse(cx, cy, btn);
-    //Разделяемый канвас: ринг шапки пишем сами, без syscall
+    //Разделяемый канвас: Кольцо заголовка пишем сами
     if (w->sh_va)
     {
         if (utty_sh_alive(w->sh_va, w->gui_w, w->gui_h, w->gui_cpp))
@@ -2031,7 +2016,7 @@ static void gui_push_mouse_events(void)
         }
         else
         {
-            w->sh_va = 0;   //слот мертв - следующий кадр идет через WIN_QUERY
+            w->sh_va = 0;   //Слот мертв - следующий кадр идет через WIN_QUERY
         }
         return;
     }
@@ -2072,11 +2057,10 @@ static void handle_mouse(void)
     u_mouse_state_t ms;
     if (mouse_sh)
     {
-        //Разделяемая мышь (фаза D): срез состояния страницы, 0 syscall.
-        //Seqlock: поколение до/после чтения полей - тик ядра посреди среза
-        //(страница обновляется 100 Гц и только при изменении состояния,
-        //коллизия редка) - перечитываем; после 4 попыток берем как есть
-        //(сдвиг координат на тик - косметика кадра)
+        //Разделяемая мышь: Срез состояния страницы.
+        //Seqlock: Версия до/после чтения полей - тик ядра посреди среза
+        //(страница обновляется 100 Гц и только при изменении состояния, коллизия редка) -
+        //перечитываем, после 4 попыток берем как есть (сдвиг координат на тик - косметика кадра)
         for (int tries = 0; tries < 4; tries++)
         {
             uint32_t gen = mouse_sh->dirty_generation;
@@ -2087,12 +2071,12 @@ static void handle_mouse(void)
             if (gen == mouse_sh->dirty_generation) break;
         }
         //Мыши нет (драйвер не поднялся) либо первый тик еще не прошел:
-        //состояния нет - курсор не трогаем (как до первой успешной poll)
+        //состояния нет - курсор не трогаем (как до первого успешного прилета poll)
         if (ms.device_count == 0) return;
     }
     else
     {
-        //Фолбэк: опрос через syscall, как до фазы D
+        //Фолбэк: Опрос через syscall
         if (u_mouse_poll(&ms) != 0) return;
     }
     have_mouse = 1;
@@ -2208,8 +2192,6 @@ static void handle_mouse(void)
         else
         {
             //Новый размер: Правый/нижний край следует за курсором.
-            //GUI-контент квантуется: Каждый шаг ресайза - перевыделение буферов WM и клиента
-            //+ полная перерисовка клиента, поэтому без квантования ресайз за грип заметно тормозит
             int32_t nw = (int32_t)mouse_x - rsz_dx - w->x;
             int32_t nh = (int32_t)mouse_y - rsz_dy - w->y;
 
@@ -2238,7 +2220,7 @@ static void handle_mouse(void)
                     if (utty_win_resize(w->win_id, (uint32_t)cw, (uint32_t)chh) == WM_OK)
                     {
                         //Размер окна подгоняется под контент точно.
-                        //gui_w/gui_h/gui_buf обновит gui_scan (новая итерация)
+                        //gui_w/gui_h/gui_buf обновит gui_scan
                         dmg_rect(w->x, w->y, w->w, w->h);
                         w->w = cw + CH_BODY_LEFT + CH_BODY_RIGHT;
                         w->h = chh + CH_BODY_TOP + CH_BODY_BOTTOM;
@@ -2426,7 +2408,11 @@ static void update_cursor_state(chorus_win_t *w, const wm_tty_info_t *info)
 #define CH_TASK_TERMINATED   3
 
 #define CH_PROCS_MAX         64
+#define CH_PROCS_SCAN_TICKS  8
 static wm_proc_info_t    ch_procs[CH_PROCS_MAX];
+//Скан списка процессов: раз в CH_PROCS_SCAN_TICKS тиков >
+static uint32_t          proc_scan_at = 0;
+static int               proc_scan_ok = 0;
 
 //Жив ли процесс по списку PROC_OP_LIST (1 = жив, 0 = завершился/умирает).
 //Задача в состоянии TASK_TERMINATED еще стоит в кольце готовых, но уже умирает -
@@ -2457,7 +2443,7 @@ static void load_config(void)
     //Дефолтный фон терминалов - дефолтный bgcolor консоли ядра:
     //{console} bgcolor из boot.cfg, то же значение ядро грузит в console_bgcolor
     //(kconsole_reconfigure).
-    //Ключ term_bg в config.cfg перекрывает его
+    //Параметр term_bg в config.cfg перекрывает его
     cfg_file_t *bcfg = cfg_open(BOOT_CFG_PATH, FS_OPEN_READ, true);
     if (bcfg)
     {
@@ -2535,9 +2521,9 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    //Прямой LFB (фаза B): Видеопамять в Ring 3 - композитинг без SYS_FB_BLIT.
-    //Не замапилось (старое ядро, параметры не сошлись) - останемся на
-    //SYS_FB_BLIT: вывод идет через ch_screen_blit одинаково в обоих случаях
+    //Прямой LFB: Видеопамять в Ring 3 - композитинг без SYS_FB_BLIT.
+    //Не замапилось (параметры не сошлись) - останемся на SYS_FB_BLIT:
+    //Вывод пойдет через ch_screen_blit одинаково в обоих случаях
     wm_fb_map_arg_t fbm;
     if (utty_fb_map(&fbm) == WM_OK && fbm.va != 0 &&
             fbm.w == cnv.w && fbm.h == cnv.h && fbm.cpp == cnv.cpp)
@@ -2545,19 +2531,18 @@ int main(int argc, char *argv[])
         fb_va    = (uint8_t *)fbm.va;
         fb_pitch = fbm.pitch;
     }
-    ch_dbg(fb_va ? "chorus: fb mapped direct\n" : "chorus: fb via SYS_FB_BLIT\n");
+    ch_dbg(fb_va ? "chorus: Framebuffer замаплен напрямую\n" : "chorus: Framebuffer через SYS_FB_BLIT\n");
 
-    //Разделяемая мышь (фаза D): страница состояния курсора - опрос без
-    //syscall. Не замапилось (старое ядро, не хватило страниц) - останемся
-    //на SYS_MOUSE_POLL: обработка мыши одинакова в обоих случаях
+    //Разделяемая мышь: Cтраница состояния курсора. Не замапилось (не хватило страниц) -
+    //останемся на SYS_MOUSE_POLL: Обработка мыши одинакова в обоих случаях
     wm_mouse_map_arg_t mm;
     if (utty_mouse_map(&mm) == WM_OK && mm.sh_va != 0)
     {
         mouse_sh = (const volatile wm_mouse_shdr_t *)mm.sh_va;
     }
-    ch_dbg(mouse_sh ? "chorus: mouse mapped direct\n" : "chorus: mouse via SYS_MOUSE_POLL\n");
+    ch_dbg(mouse_sh ? "chorus: Мышь замаплена напрямую\n" : "chorus: Мышь через SYS_MOUSE_POLL\n");
 
-    ch_dbg("chorus: started\n");
+    ch_dbg("chorus: Запущен\n");
 
     //stdin WM - в raw: Глобальные хоткеи читаем сами
     u_tty_set_flags(TTY_KBD_RAW, TTY_KBD_RAW);
@@ -2589,50 +2574,56 @@ int main(int argc, char *argv[])
         //3) Мышь (фокус/перетаскивание/кнопки/ярлыки + события GUI-окнам)
         handle_mouse();
 
-        //4) Завершенные дети-процессы: Приложение завершилось - окно закрывается
+        //4) Завершенные дочерние процессы: Приложение завершилось - окно закрывается.
+        //Список - раз в CH_PROCS_SCAN_TICKS тиков, сбой - пропуск проверки
         uint32_t nprocs = 0;
-        if (uproc_list(ch_procs, CH_PROCS_MAX, &nprocs) != WM_OK)
+        uint32_t now = get_ticks();
+        if (!proc_scan_ok || now - proc_scan_at >= CH_PROCS_SCAN_TICKS)
         {
-            nprocs = 0;   //сбой списка - пропускаем проверку, повторим на следующем проходе
+            proc_scan_at = now;
+            proc_scan_ok = (uproc_list(ch_procs, CH_PROCS_MAX, &nprocs) == WM_OK);
         }
-        for (int i = 0; i < WM_MAX_WINDOWS; i++)
+        if (proc_scan_ok)
         {
-            if (wins[i].used && !ch_proc_alive(nprocs, wins[i].pid))
+            for (int i = 0; i < WM_MAX_WINDOWS; i++)
             {
-                close_window(i);
+                if (wins[i].used && !ch_proc_alive(nprocs, wins[i].pid))
+                {
+                    close_window(i);
+                }
             }
-        }
 
-        //4b) Умершие процессы GUI-ярлыков: Окно уже закрыто gui_scan по слоту,
-        //здесь освобождаем сам слот tty (окна у него не было)
-        for (int i = 0; i < SHORTCUTS_MAX; i++)
-        {
-            if (bgprocs[i].used && !ch_proc_alive(nprocs, bgprocs[i].pid))
+            //4b) Умершие процессы GUI-ярлыков: Окно уже закрыто gui_scan по слоту,
+            //здесь освобождаем сам слот tty (окна у него не было)
+            for (int i = 0; i < SHORTCUTS_MAX; i++)
             {
-                utty_tty_close(bgprocs[i].slot);
-                bgprocs[i].used = 0;
+                if (bgprocs[i].used && !ch_proc_alive(nprocs, bgprocs[i].pid))
+                {
+                    utty_tty_close(bgprocs[i].slot);
+                    bgprocs[i].used = 0;
+                }
             }
         }
 
         //5) Состояние терминалов: Изменения сетки + курсор верхнего окна.
-        //Разделяемая сетка (фаза C): поколение/курсор читаются из шапки слота,
-        //TTY_QUERY - только при смене поколения (bbox, свежие значения);
-        //пока терминал молчит, окно обходится без syscalls
+        //Разделяемая сетка:
+        //Версия/курсор читаются из заголовка слота, TTY_QUERY - только при смене версии
+        //(bbox, свежие значения), пока терминал молчит, окно обходится без системных вызовов
         for (int zi = 0; zi < z_count; zi++)
         {
             int idx = z_order[zi];
             chorus_win_t *w = &wins[idx];
             if (w->gui) continue;   //GUI-окна не читают tty (иначе сбивают
-                                    //bbox/поколение терминала того же слота)
+                                    //bbox/версию терминала того же слота)
             wm_tty_info_t info;
             int have_info = 0;
-            const wm_tty_shdr_t *sh = win_tty_shdr(w);
+            const wm_tty_shdr_t *sh = utty_tty_shdr(w->tty_sh_va);
             if (sh)
             {
                 if (sh->dirty_generation != w->last_gen)
                 {
-                    //Смена сетки: запрос ядру - bbox и самый свежий срез
-                    //состояния (ядро заодно освежает шапку)
+                    //Смена сетки: Запрос ядру - bbox и самый свежий срез
+                    //состояния (ядро заодно освежает заголовок)
                     if (utty_tty_query(w->tty_id, 1, &info) == WM_OK)
                     {
                         have_info = 1;
@@ -2646,7 +2637,7 @@ int main(int argc, char *argv[])
             }
             else if (utty_tty_query(w->tty_id, 1, &info) == WM_OK)
             {
-                have_info = 1;   //старый тракт: запрос каждый кадр
+                have_info = 1;   //Запрос каждый кадр
             }
             if (!have_info) continue;
 

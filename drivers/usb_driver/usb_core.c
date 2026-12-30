@@ -23,7 +23,7 @@
  * уникальный dev_addr 1..USB_ADDR_MAX. Перед SET_ADDRESS порт переживает
  * hard reset (PED=0): выключенный порт не участвует в расписании HC,
  * устройство гарантированно отвечает только на адрес 0, а TD уже
- * enumerated устройств (адреса 1..N) его не трогают.
+ * энумерирует устройства (адреса 1..N).
  */
 
 #include "include/usb_core.h"
@@ -134,7 +134,7 @@ static int usb_set_address(usb_hc_t *hc, uint8_t new_addr)
 int usb_get_config_desc(usb_hc_t *hc, uint8_t addr, void *buf,
                         uint16_t want_len, uint16_t max_pkt)
 {
-    //9-байтовая шапка конфига — узнаём wTotalLength
+    //9-байтовый заголовок конфига — узнаём wTotalLength
     usb_config_desc_t hdr;
     memset(&hdr, 0, sizeof(hdr));
     if (usb_get_descriptor(hc, addr, USB_DESC_CONFIG, 0,
@@ -252,8 +252,8 @@ int usb_hub_port_reset(usb_hc_t *hc, uint8_t hub_addr, uint8_t port,
     if (hub_class_ctrl(hc, hub_addr, 0x23, HUB_REQ_SET_FEAT,
                        HUB_FEAT_PORT_RESET, port, NULL, 0) != 0) return -1;
 
-    //Ждём окончания сброса: снимется RESET в статусе или появится C_RESET.
-    //Спека: до 20 мс; даём 30 тиков (300 мс) запаса.
+    //Ждём окончания сброса: Снимется RESET в статусе или появится C_RESET.
+    //Спека: до 20 мс, даём 30 тиков (300 мс) запаса.
     uint32_t t0 = (api_ptr && api_ptr->get_ticks) ? api_ptr->get_ticks() : 0;
     uint16_t wst = 0;
     for (;;)
@@ -388,16 +388,16 @@ int usb_enumerate(usb_port_path_t *path, uint8_t want_addr,
             //Поля PSPD (bits 27:26) не читать:
             //QEMU их выставляет (=2 для HS), а реальный кремний (ICH6/CF-18)
             //держит PSPD=0 даже для включённого HS-порта.
-            //По EHCI spec: включённый порт EHCI — всегда HS.
+            //По EHCI spec: Включённый порт EHCI — всегда HS.
             speed = (ps & 0x4u) ? 2 : 0;
             is_ls = 0;
         }
 
-        //Recovery после сброса порта (USB 2.0 §7.1.7.5: >=10 мс до первой
-        //транзакции). QEMU прощает отсутствие паузы, реальное устройство
-        //после chirp/reset ещё не готово отвечать — первый SETUP без паузы
-        //ловит XactErr. 2 тика = 20 мс (1 тик = 10 мс), safety-net — на случай
-        //если тики ещё не тикают.
+        //Recovery после сброса порта
+        //(USB 2.0 §7.1.7.5: >=10 мс до первой транзакции).
+        //QEMU прощает отсутствие паузы, реальное устройство после chirp/reset ещё не готово
+        //отвечать — первый SETUP без паузы ловит XactErr. 2 тика = 20 мс (1 тик = 10 мс),
+        //проверка на случай, если тики ещё не тикают.
         {
             uint32_t t0r = (api_ptr && api_ptr->get_ticks) ? api_ptr->get_ticks() : 0;
             uint32_t safety = 1000000;
@@ -440,8 +440,8 @@ int usb_enumerate(usb_port_path_t *path, uint8_t want_addr,
     if (usb_set_address(&path->hc, want_addr) != 0) return -13;
 
     //Пауза >= 2 мс после SET_ADDRESS. Используем тики (1 тик = 10 мс),
-    //чтобы время было одинаковым на любой частоте CPU. Safety-net
-    //по итерациям — на случай если тики ещё не тикают.
+    //чтобы время было одинаковым на любой частоте CPU.
+    //Проверка по итерациям на случай, если тики ещё не тикают.
     {
         uint32_t t0 = (api_ptr && api_ptr->get_ticks) ? api_ptr->get_ticks() : 0;
         uint32_t safety = 1000000;
@@ -462,7 +462,7 @@ int usb_enumerate(usb_port_path_t *path, uint8_t want_addr,
 }
 
 
-// Диагностика: найти все USB-контроллеры (UHCI/EHCI) и вывести их на экран.
+// Диагностика: Найти все USB-контроллеры (UHCI/EHCI) и вывести их на экран.
 // Ничего не инициализирует, только читает PCI-конфигурацию.
 void usb_scan_pci_controllers(void)
 {
@@ -495,7 +495,7 @@ void usb_scan_pci_controllers(void)
                         "USB %s: %x:%x.%x prog_if=%x BAR0=%x BAR4=%x",
                         type, bus, dev, func, prog_if, bar0, bar4);
 
-                    //Диагностика портов UHCI: покажет, на каком именно
+                    //Диагностика портов UHCI: Покажет, на каком именно
                     //UHCI-контроллере висит устройство. На ICH6 три UHCI,
                     //и флешка может быть на #2 или #3, а не на #1.
                     if (prog_if == PCI_PROGIF_UHCI && (bar4 & 0x01))
@@ -514,7 +514,7 @@ void usb_scan_pci_controllers(void)
 }
 
 
-// Путь 2: вернуть физические порты от EHCI к UHCI.
+// Путь 2: Вернуть физические порты от EHCI к UHCI.
 // Ищем EHCI (prog_if = 0x20), включаем MMIO, читаем CONFIGFLAG.
 // Если CF=1 — записываем 0. Это глобально переводит все порты на companion-контроллеры (UHCI).
 // EHCI при этом не запускаем (USBCMD.RS=0), расписание не трогаем.
@@ -590,15 +590,15 @@ int ehci_route_ports_to_uhci(void)
                     {
                         // CF = 1, порты у EHCI. Сбрасываем — все порты -> UHCI.
                         *config_flag = 0;
-                        // Спека: после сброса CF маршрутизация применяется
+                        // Спека: После сброса CF маршрутизация применяется
                         // не мгновенно. Ждём до 10 мс, чтобы изменения устоялись.
                         for (volatile int i = 0; i < 20000; i++) inw(0x80);
                     }
 
                     // Проверяем PortOwner (бит 13) в PORTSC каждого порта.
                     // Если после сброса CF у порта PortOwner=1 — он уже принадлежит
-                    // companion-контроллеру (UHCI). Если 0 — EHCI не отдал его,
-                    // и UHCI его не увидит.
+                    // companion-контроллеру (UHCI).
+                    // Если 0 — EHCI не отдал его, и UHCI его не увидит.
                     // PORTSC портов: op_base + 0x44 + (port-1)*4 для port=1..N.
                     // Количество портов (N_PORTS) — в HCSPARAMS (offset 0x04 от MMIO base),
                     // биты 3..0.

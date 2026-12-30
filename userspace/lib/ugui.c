@@ -42,6 +42,23 @@ int ugui_canvas_init(ugui_canvas_t *c, uint32_t w, uint32_t h, uint32_t cpp)
         return -1;
     }
     memset(c->pix, 0, (size_t)w * h * cpp);
+    c->owns_pix = 1;
+    ugui_reset_clip(c);   //клип по умолчанию - весь канвас
+    return 0;
+}
+
+int ugui_canvas_attach(ugui_canvas_t *c, uint32_t w, uint32_t h,
+                       uint32_t cpp, uint8_t *pix)
+{
+    if (!c || !pix || w == 0 || h == 0 || (cpp != 4 && cpp != 3 && cpp != 2))
+    {
+        return -1;
+    }
+    c->w = w;
+    c->h = h;
+    c->cpp = cpp;
+    c->pix = pix;
+    c->owns_pix = 0;   //общая память GUI-слота - освобождает ядро (WIN_CLOSE)
     ugui_reset_clip(c);   //клип по умолчанию - весь канвас
     return 0;
 }
@@ -49,7 +66,7 @@ int ugui_canvas_init(ugui_canvas_t *c, uint32_t w, uint32_t h, uint32_t cpp)
 void ugui_canvas_free(ugui_canvas_t *c)
 {
     if (!c) return;
-    free(c->pix);
+    if (c->owns_pix) free(c->pix);
     c->pix = 0;
     c->w = c->h = 0;
 }
@@ -644,7 +661,7 @@ void ugui_window(ugui_canvas_t *c, const ugui_atlas_img_t *atlas,
     ugui_fill_rect(c, x, y, 1, h, UGUI_C_OUTLINE);
     ugui_fill_rect(c, x + w - 1, y, 1, h, UGUI_C_OUTLINE);
 
-    //Титлбар: Внутренняя полоса титлбар-тайла (строки 1..18, столбцы 1..22) тайлится
+    //Заголовок окна: Внутренняя полоса тайла заголовка (строки 1..18, столбцы 1..22) тайлится
     //по горизонтали, синяя полоса с тёмной нижней кромкой (J) получается сама
     ugui_tile_fill(c, atlas, 1, 1, 22, UGUI_TITLE_H, x + 1, y + 1, w - 2, UGUI_TITLE_H);
 
@@ -687,7 +704,7 @@ void ugui_window(ugui_canvas_t *c, const ugui_atlas_img_t *atlas,
         }
     }
 
-    //Тело окна: PANEL 9-slice (рамка 3px тайла: outline + бевел + лицо)
+    //Тело окна: PANEL 9-slice (рамка 3px тайла: outline + фаска + клиентская область)
     ugui_nine(c, atlas, 0, 80, 16, 16, 3, x + 1, y + 1 + UGUI_TITLE_H, w - 2, h - 2 - UGUI_TITLE_H);
 }
 

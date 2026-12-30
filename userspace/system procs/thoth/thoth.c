@@ -1091,7 +1091,7 @@ static void draw_scrollbar_col(uint32_t row_in_view)
 
     if (row_in_view >= thumb_top && row_in_view < thumb_top + thumb_h)
     {
-        //Бегунок белый на синем — тот же стиль, что у шапки.
+        //Бегунок белый на синем — тот же стиль, что у полосы заголовка.
         esc_color(37, 44);
         out_byte(' ');
         esc_reset();

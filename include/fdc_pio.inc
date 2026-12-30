@@ -111,7 +111,7 @@ BITS 16
 FDC_DOR     equ 0x3F2           ; Digital Output Register
 FDC_MSR     equ 0x3F4           ; Main Status Register (чтение)
                                 ; (запись в 0x3F4 = DSR — ЗАПРЕЩЕНА,
-                                ;  см. шапку)
+                                ;  см. заголовок файла)
 FDC_FIFO    equ 0x3F5           ; FIFO / данные
 FDC_CCR     equ 0x3F7           ; скорость передачи (запись)
 

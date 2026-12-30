@@ -97,8 +97,8 @@ static void build_pct_string(uint32_t pct, char *out) {
 
 // ============ Art ============
 //
-// Эмблемы рисуются построчно, каждая строка своим цветом VGA-палитры
-// консоли. Позиционирование — \x1B[r;cH.
+// Эмблемы рисуются построчно, каждая строка своим цветом VGA-палитры консоли.
+// Позиционирование — \x1B[r;cH.
 // Два варианта:
 //   arfetch        — хопеш
 //   arfetch cat    — кошка Бастет
@@ -256,10 +256,10 @@ static char lowc(char c) {
 
 // ============ Домен из /config/network/global.cfg ============
 
-//Домен для шапки "user@domain".
+//Домен для заголовка "user@domain".
 //Конфиг /config/network/global.cfg добавлен под сетевые настройки.
-//Своя мини-обработка строк вместо библиотеки uconfig
-//нет файла или ключа - оставляем пустую строку (подставит "unknown")
+//Для минимизации и ускорения - своя мини-обработка строк вместо библиотеки uconfig
+//нет файла или параметра - оставляем пустую строку (подставит "unknown")
 
 //Срезает пробелы/табы по краям строки
 static void trim_spaces(char *s) {
@@ -345,8 +345,7 @@ static void read_domain_cfg(char *out, int cap) {
 }
 
 // Причёсывает название CPU, чтобы строка гарантированно влезла в 80 колонок:
-// Выбрасывает короткие скобки "(R)"/"(TM)"/"(C)", слова processor/CPU,
-// схлопывает пробелы.
+// Выбрасывает короткие скобки "(R)"/"(TM)"/"(C)", слова processor/CPU, схлопывает пробелы.
 static void tidy_cpu(const char *src, char *dst, int cap) {
     int i = 0, j = 0;
     while (src[i] != '\0' && j < cap) {
@@ -471,7 +470,7 @@ int main(int argc, char *argv[]) {
     }
 
     // Домен: /config/network/global.cfg ({global} domain=).
-    //Нет файла или ключа — тоже "unknown"
+    //Нет файла или параметра — тоже "unknown"
     char domain_buf[32];
     read_domain_cfg(domain_buf, (int)sizeof(domain_buf));
     const char *domain_str = (domain_buf[0] != '\0') ? domain_buf : "unknown";

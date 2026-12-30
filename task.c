@@ -168,8 +168,8 @@ void schedule(struct regs *r)
     {
         mouse_state_t ms;
         mouse_driver_api->poll(&ms);
-        //Разделяемая мышь (фаза D): зеркало курсора в страницу WM
-        //(страница не выделена - no-op; WM читает x/y/buttons без syscall)
+        //Разделяемая мышь: Зеркало курсора в страницу WM
+        //(страница не выделена - не работаем, WM читает x/y/buttons без syscall)
         wm_mouse_sh_publish(ms.x, ms.y, ms.buttons, ms.device_count);
     }
 
@@ -330,7 +330,7 @@ static void task_init_creds(task_t *task, task_t *parent)
 //Родитель - пользовательский процесс: ppid = его pid, tty наследуется (вся
 //иерархия процессов окна работает в одном терминале).
 //Родитель - ядро/драйвер (TASK_DRIVER): ppid = 0, tty 0 (системная консоль).
-//Имя: первый токен cmdline, иначе basename пути; обрезается до 15 символов
+//Имя: первый токен cmdline, иначе basename пути, обрезается до 15 символов
 static void task_init_family(task_t *task, const char *cmdline, const char *path)
 {
     if (current_task && current_task->pid != 0 && current_task->type != TASK_DRIVER)

@@ -59,7 +59,7 @@ start:
     mov es, ax
     mov ss, ax
     mov sp, 0x7C00
-    ;Номер диска сохраняем ДО sti: после sti обработчик IRQ (BIOS)
+    ;Номер диска сохраняем до sti: после sti обработчик IRQ (BIOS)
     ;может испортить DL (на QEMU — DL=0xFC)
     mov [drive], dl
     sti
@@ -71,15 +71,15 @@ start:
     ; DOR константа: на части чипсетов (в т.ч. CS5530) порт 0x3F2
     ; не читается, и read-modify-write записывает мусор
     mov dx, 0x3F2           ; DOR
-    mov al, 0x1C            ; drive 0, RESET# снят, DMA+IRQ разрешены, мотор0
+    mov al, 0x1C            ; drive 0, RESET# снят, DMA+IRQ разрешены
     out dx, al
 
     ;Ждём раскрутку мотора по тикам BIOS — не зависит от частоты CPU
     mov ax, 10
     call wait_ticks
 
-    ;Сброс контроллера через BIOS (провал не фатален: чтения в disk.inc
-    ;сами делают сброс между попытками)
+    ;Сброс контроллера через BIOS (провал не фатален:
+    ;Чтения в disk.inc сами делают сброс между попытками)
     mov ah, 0x00
     mov dl, [cs:drive]
     int 0x13
@@ -111,7 +111,7 @@ start:
     jc disk_error
     DEBUG 'R'
 
-    ;РЕД. 33: вытеснение кэша перед поиском (см. шапку)
+    ;РЕД. 33: вытеснение кэша перед поиском (см. заголовок файла)
     call evict_cache
 
     ; ---- Поиск F12.LD ----
@@ -174,7 +174,7 @@ found:
     call disk_read_sectors
     jc disk_error
     DEBUG 'L'
-    call evict_cache        ;свежий fetch stage2 (см. шапку)
+    call evict_cache        ;свежий fetch stage2 (см. заголовок файла)
     DEBUG 'S'
 
     mov dl, [drive]

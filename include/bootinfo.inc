@@ -76,7 +76,7 @@ VBE_MODES_ADDR       equ 0x5400
 VBE_MODES_MAX        equ 64
 VBE_TABLE_MAGIC      equ 0x4D534256      ;"VBSM"
 
-;шапка таблицы
+;заголовок таблицы
 VBE_TBL_MAGIC        equ 0
 VBE_TBL_VERSION      equ 4
 VBE_TBL_COUNT        equ 6

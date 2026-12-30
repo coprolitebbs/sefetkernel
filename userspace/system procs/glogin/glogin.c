@@ -153,8 +153,8 @@ typedef struct
     uint32_t msg_color;
     int      attempts_left;
     bool     dirty;                           //полная перерисовка канваса (редко)
-    bool     dirty_ed[2];                     //частичная: перерисовать edit-поле (мигание/ввод/фокус)
-    bool     dirty_btn;                       //частичная: перерисовать кнопку "Войти"
+    bool     dirty_ed[2];                     //частичная: Перерисовать edit-поле (мигание/ввод/фокус)
+    bool     dirty_btn;                       //частичная: Перерисовать кнопку "Войти"
     bool     have_mouse;                      //мышь уже отдавала координаты
 } glogin_ui_t;
 
@@ -198,7 +198,7 @@ static void glogin_render(void)
     //Градиент из палитры загрузочного экрана (kload_screen.h)
     ugui_fill_gradient_v(c, C_BG_TOP, C_BG_BOTTOM);
 
-    //Окно входа: Титлбар без кнопок окна (закрывать нечего)
+    //Окно входа: Заголовок окна без кнопок окна (закрывать нечего)
     ugui_window(c, atlas, ui.win_x, ui.win_y, ui.win_w, ui.win_h,
                 "Сефет ОС - вход", 0, 1, NULL);
 
@@ -708,7 +708,7 @@ int main(int argc, char *argv[])
             if (ui.focus != FOCUS_OKBTN) ui.dirty_ed[ui.focus] = 1;
         }
 
-        //6) Отрисовка. Полный кадр - только по ui.dirty (старт/сообщения);
+        //6) Отрисовка. Полный кадр - только по ui.dirty (старт/сообщения),
         //мигание/ввод/кнопка - частичные регионы, остальное - только курсор
         if (ui.dirty)
         {

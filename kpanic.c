@@ -40,7 +40,7 @@ static void panic_screen_dims(uint32_t *w, uint32_t *h)
 
 
 
-//Рисует по центру экрана окошко "Kernel Panic" с тенью, рамкой, красной шапкой и списком пар "LABEL: 0xXXXXXXXX"
+//Рисует по центру экрана окошко "Kernel Panic" с тенью, рамкой, красной полосой заголовка и списком пар "LABEL: 0xXXXXXXXX"
 //Работает и через fb-драйвер, и через boot_info LFB (на ранних стадиях, если драйвер видео не подгрузился)
 void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t count)
 {
@@ -52,7 +52,7 @@ void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t 
 
     const uint32_t cell_w  = 8;    //шаг шрифта kernel_draw_string / draw_hex_dword
     const uint32_t line_h  = 12;   //межстрочный интервал
-    const uint32_t title_h = 22;   //высота цветной шапки
+    const uint32_t title_h = 22;   //высота цветной полосы заголовка
     const uint32_t pad_x   = 20;
     const uint32_t pad_y   = 12;
     const uint32_t footer_h = 18;
@@ -94,18 +94,18 @@ void draw_kernel_panic(const char *title, const panic_field_t *fields, uint32_t 
     uint32_t c_shadow    = 0x00000000;   //чёрная тень
     uint32_t c_border    = 0x00CCCCCC;   //светло-серая рамка
     uint32_t c_bg        = 0x00100030;   //тёмно-синий фон
-    uint32_t c_title_bg  = 0x00A00000;   //красная шапка
+    uint32_t c_title_bg  = 0x00A00000;   //красная полоса заголовка
     uint32_t c_title_fg  = 0x00FFFF00;   //жёлтый заголовок
     uint32_t c_body_fg   = 0x00FFFFFF;   //белые поля
     uint32_t c_footer_fg = 0x00888888;   //серый футер
 
-    //Тень → рамка → фон → шапка
+    //Тень → рамка → фон → полоса заголовка
     kernel_fill_rect(box_x + 4, box_y + 4, box_w, box_h, c_shadow);
     kernel_fill_rect(box_x,     box_y,     box_w, box_h, c_border);
     kernel_fill_rect(box_x + 1, box_y + 1, box_w - 2, box_h - 2, c_bg);
     kernel_fill_rect(box_x + 1, box_y + 1, box_w - 2, title_h - 1, c_title_bg);
 
-    //Текст заголовка по центру шапки
+    //Текст заголовка по центру полосы заголовка
     uint32_t t_x = box_x + (box_w - title_text_len * cell_w) / 2;
     uint32_t t_y = box_y + 1 + (title_h - 8) / 2;
     kernel_draw_string(t_x,                t_y, " [!] ", c_title_fg);
@@ -153,12 +153,12 @@ void draw_shutdown_window(const char *title, const char *const *lines, uint32_t 
 
     const uint32_t cell_w   = 8;    //шаг шрифта kernel_draw_string
     const uint32_t line_h   = 14;   //межстрочный интервал
-    const uint32_t title_h  = 22;   //высота цветной шапки
+    const uint32_t title_h  = 22;   //высота цветной полосы заголовка
     const uint32_t pad_x    = 20;
     const uint32_t pad_y    = 12;
     const uint32_t footer_h = 20;   //высота полосы финальной надписи
 
-    //Заголовок шапки (длина в глифах, не в байтах - кириллица в UTF-8 двухбайтная)
+    //Заголовок окна (длина в глифах, не в байтах - кириллица в UTF-8 двухбайтная)
     uint32_t title_text_len = utf8_strlen(title);
 
     //Ширина окна - по самой длинной строке статуса или футера
@@ -190,20 +190,20 @@ void draw_shutdown_window(const char *title, const char *const *lines, uint32_t 
     uint32_t c_shadow    = 0x00283848;   //мягкая сине-серая тень
     uint32_t c_border    = 0x00558BC4;   //голубая рамка
     uint32_t c_bg        = 0x00F2F8FF;   //белый фон с голубым отливом
-    uint32_t c_title_bg  = 0x002E6FB0;   //синяя шапка
+    uint32_t c_title_bg  = 0x002E6FB0;   //синяя полоса заголовка
     uint32_t c_title_fg  = 0x00FFFFFF;   //белый заголовок
     uint32_t c_body_fg   = 0x001C4470;   //тёмно-синие строки статуса
     uint32_t c_foot_bg   = 0x00DDEBFA;   //бледно-голубая полоса футера
     uint32_t c_foot_fg   = 0x001C4470;   //тёмно-синий текст футера
 
-    //Тень -> рамка -> фон -> шапка -> полоса футера
+    //Тень -> рамка -> фон -> полоса заголовка -> полоса футера
     kernel_fill_rect(box_x + 4, box_y + 4, box_w, box_h, c_shadow);
     kernel_fill_rect(box_x,     box_y,     box_w, box_h, c_border);
     kernel_fill_rect(box_x + 1, box_y + 1, box_w - 2, box_h - 2, c_bg);
     kernel_fill_rect(box_x + 1, box_y + 1, box_w - 2, title_h - 1, c_title_bg);
     kernel_fill_rect(box_x + 1, box_y + box_h - 1 - footer_h, box_w - 2, footer_h, c_foot_bg);
 
-    //Текст заголовка по центру шапки
+    //Текст заголовка по центру полосы заголовка
     uint32_t t_x = box_x + (box_w - title_text_len * cell_w) / 2;
     uint32_t t_y = box_y + 1 + (title_h - 8) / 2;
     kernel_draw_string(t_x, t_y, title, c_title_fg);

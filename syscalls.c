@@ -66,9 +66,9 @@ void syscall_handler(struct regs *r)
 }
 
 //Терминал текущей задачи (controlling terminal).
-//fd 0/1/2, ANSI, геометрия и курсор консоли приложения резолвятся в tty
-//задачи (task->tty_id), а не в глобальный отображаемый current_tty:
-//вся иерархия процессов окна пишет и читает свой терминал.
+//fd 0/1/2, ANSI, геометрия и курсор консоли приложения резолвятся в tty задачи
+//(task->tty_id), а не в глобальный отображаемый current_tty:
+//Вся иерархия процессов окна пишет и читает свой терминал.
 //Пока оконного менеджера нет, все задачи живут в tty 0 - поведение прежнее
 static tty_t *task_tty(void)
 {
@@ -132,8 +132,8 @@ void systemcall_draw_string(struct regs *r)
         r->eax = -1;
         return;
     }
-    //Вызываем UTF-8 обёртку отрисовки строк через ядро, которая безопасно перенаправит указатель в драйвер
-    //kernel_draw_string(x, y, user_str, color);
+    //Вызываем UTF-8 обёртку отрисовки строк через ядро, которая безопасно перенаправит
+    //указатель в драйвер kernel_draw_string(x, y, user_str, color);
     char buf[256];
     int i = 0;
     while (i < 255 && user_str[i])
@@ -324,7 +324,7 @@ void systemcall_file_open(struct regs *r)
         return;
     }
     memset(kernel_path, 0, VFS_PATH_MAX);
-    //Маршалим строку из пространства пользователя в кучу ядра
+    //Маршрутизируем строку из пространства пользователя в кучу ядра
     for (int i = 0; i < (VFS_PATH_MAX - 1) && user_path[i] != '\0'; i++)
     {
         kernel_path[i] = user_path[i];
@@ -727,7 +727,7 @@ void systemcall_file_read(struct regs *r)
             return;
         }
 
-        //2) Старт новой строки: привязка - текущая позиция текстового курсора ядра
+        //2) Старт новой строки: Привязка - текущая позиция текстового курсора ядра
         if (!tty->kernel_line_active && tty->copied_bytes == 0)
         {
             tty->input_start_x      = tty->cursor_x;
@@ -748,7 +748,7 @@ void systemcall_file_read(struct regs *r)
             cooked_sync_cursor(tty, 0, echo);
         }
 
-        //3) Разбор накопившихся событий клавиатуры (из очереди СВОЕГО tty)
+        //3) Разбор накопившихся событий клавиатуры (из очереди своего tty)
         uint32_t packed = 0;
         while (kconsole_kbd_pop(tty, &packed))
         {
@@ -773,7 +773,7 @@ void systemcall_file_read(struct regs *r)
             //Отпускания клавиш редактору не интересны
             if (type == 0) continue;
 
-            //--- Ctrl+C: отмена ввода строки ---
+            //--- Ctrl+C: Отмена ввода строки ---
             if (tty->kernel_ctrl_down && sc == 0x2E)
             {
                 if (echo)
@@ -892,7 +892,7 @@ void systemcall_file_read(struct regs *r)
                 continue;
             }
 
-            //Печатные символы: вставка кодпойнта в позицию курсора
+            //Печатные символы: Вставка кодпойнта в позицию курсора
             if (cp >= 0x20 && cp != 0x7F)
             {
                 uint8_t utf8[4];
@@ -901,7 +901,7 @@ void systemcall_file_read(struct regs *r)
                 {
                     if (pos < len)
                     {
-                        //Вставка в середину: сдвиг хвоста вправо и перерисовка
+                        //Вставка в середину: Сдвиг хвоста вправо и перерисовка
                         int32_t row, col;
                         //Ячейку pos считаем до модификации
                         cooked_calc_cursor_cell(tty, pos, &row, &col);
@@ -920,7 +920,7 @@ void systemcall_file_read(struct regs *r)
                     }
                     else
                     {
-                        //Дописывание в конец: сначала буфер, потом эхо
+                        //Дописывание в конец: Сначала буфер, потом эхо
                         for (int k = 0; k < step; k++)
                         {
                             tty->line_buffer[len + k] = (char)utf8[k];
@@ -930,8 +930,7 @@ void systemcall_file_read(struct regs *r)
                         if (echo)
                         {
                             //Текстовый курсор ядра мог остаться где угодно (после вставки в середину строки или стрелок) -
-                            //сначала ставим его в первую свободную ячейку за строкой и только затем печатаем символ. Иначе
-                            //символ ложится поверх середины строки
+                            //сначала ставим его в первую свободную ячейку за строкой и только затем печатаем символ.
                             cooked_emit_cup(tty, tty->kernel_end_row, tty->kernel_end_col);
                             kernel_stdout_write_codepoint_to(tty, cp, tty->fgcolor);
                             //Конец строки - где курсор сразу после печати
@@ -942,8 +941,7 @@ void systemcall_file_read(struct regs *r)
                 }
                 continue;
             }
-            //Прочие управляющие коды игнорируем (например '\t': он занимает
-            //4 ячейки, но один кодпойнт - сломал бы расчёт позиций)
+            //Прочие управляющие коды игнорируем
         }
 
         //4) Если во время разбора нажали Enter - сразу отдаём начало строки
@@ -1022,7 +1020,7 @@ void systemcall_file_write(struct regs *r)
         return;
     }
 
-    //Копируем данные через нативный memcpy, это гарантирует корректный маршалинг страниц Ring 3 текущего процесса
+    //Копируем данные через нативный memcpy, это гарантирует корректную маршрутизацию страниц Ring 3 текущего процесса
     memcpy(kernel_buf_wr, user_src, count_wr);
     kernel_buf_wr[count_wr] = '\0';
 
@@ -1249,13 +1247,8 @@ void systemcall_spawn_process(struct regs *r)
 
     //Блокируем вытеснение на время спавна:
     //1) task_spawn_elf/builtin переключают CR3 на каталог новой задачи и обратно
-    //   Если посреди этого окна придёт таймер, schedule() уйдёт с CR3=new-PD,
-    //   а вернётся в продолжение спавна с CR3=родителя - и оставшаяся часть спавна
-    //   (memcpy сегментов ELF в user-VA нового процесса, argv push на его стек)
-    //   молча запишет в чужую память
     //2) spawn - самый глубокий syscall, вложенный IRQ0+schedule()+cleanup_tasks()
     //   на том же kernel stack лишний раз съедают его запас
-    //Если спавн запущен из контекста, где блокировка уже была выставлена, наружу выйдет с тем же значением.
     uint8_t saved_sched_lock = kernel_schedule_lock;
     kernel_schedule_lock = 1;
 
@@ -1317,8 +1310,8 @@ void systemcall_spawn_process(struct regs *r)
         k_cmdline[end_space--] = '\0';
     }
 
-    //Unix DAC: запуск программы - exec-право на файл (только для абсолютных путей;
-    //относительные оставлены для совместимости со старыми вызовами)
+    //Unix DAC: запуск программы - exec-право на файл
+    //(только для абсолютных путей, относительные оставлены для совместимости со старыми вызовами)
     if (k_path[0] == '/')
     {
         int exec_res = vfs_check_perm(k_path, VFS_PERM_EXEC);
@@ -1782,7 +1775,7 @@ void systemcall_tty_get_flags(struct regs *r)
 //SYS_LOGIN (ebx = uid, ecx = gid, edx = su):
 //Завершить вход на текущем терминале.
 //Разрешён только задачам с uid = UID_NOBODY - до логина userspace-задач, кроме login,
-//не существует, а после логина все дети наследуют реальный uid.
+//не существует, а после логина все дочерние процессы наследуют реальный uid.
 //Пароли проверяет login в Ring 3 (SHA-256 от /config/boot/users.cfg),
 //ядро только фиксирует креды, назначенные login'ом
 void systemcall_login(struct regs *r)
@@ -1988,7 +1981,7 @@ void systemcall_chuser(struct regs *r)
 
     //--- salt || password -> SHA-256 -> сравнение с записью hash ---
     //Схема целиком в ksha256.c - общем модуле с login (ksha256_password_verify):
-    //hex-соль, склейка salt||password, хэш и сравнение без учёта регистра
+    //hex-salt, склейка salt||password, хэш и сравнение без учёта регистра
     if (!ksha256_password_verify(salt_hex, kpass, hash_hex))
     {
         //Пауза при неверном пароле - замедляем перебор из Ring 3
@@ -2000,7 +1993,7 @@ void systemcall_chuser(struct regs *r)
     //Членство в superuser определяет флаг su
     uint32_t su = sys_chuser_is_superuser(kname);
 
-    //Креды: Вызвавшей задаче (дети унаследуют) и сессии текущего терминала
+    //Креды: Вызвавшей задаче (дочерние процессы унаследуют) и сессии текущего терминала
     t->uid = (uint32_t)uid_val;
     t->gid = (uint32_t)gid_val;
     t->su  = su;
@@ -2134,7 +2127,8 @@ void systemcall_chmod(struct regs *r)
 }
 
 //SYS_CHOWN (ebx = const char *path, ecx = uid, edx = gid):
-//Смена владельца/группы пути (Unix DAC). CHOWN_KEEP = поле не менять.
+//Смена владельца/группы пути (Unix DAC).
+//CHOWN_KEEP = поле не менять.
 //Только su (потоки ядра - как su). ext2 хранит 16-битные uid/gid -
 //значения выше 0xFFFF отвергает vfs_chown
 void systemcall_chown(struct regs *r)
@@ -2182,7 +2176,8 @@ void systemcall_tty_set_flags(struct regs *r)
 }
 
 
-//Получить индекс активной раскладки в пуле локалей, 0 = первая зарегистрированная (en),
+//Получить индекс активной раскладки в пуле локалей,
+//0 = первая зарегистрированная (en),
 //1 = вторая (ru), и т. д.
 //Возвращает -1, если пул пуст или что-то пошло не так
 void systemcall_locale_get(struct regs *r)
@@ -2215,7 +2210,7 @@ void systemcall_locale_get_keymap(struct regs *r)
         r->eax = -1;
         return;
     }
-    //Та же защита, что в draw_string: не даём писать в ядерное пространство
+    //Та же защита, что в draw_string: Не даём писать в ядерное пространство
     if ((uint32_t)user_buf < 0x40000000)
     {
         r->eax = -1;
@@ -2229,8 +2224,8 @@ void systemcall_locale_get_keymap(struct regs *r)
         return;
     }
 
-    //Собираем таблицу в локальный буфер ядра (1 КБ на стеке - многовато,
-    //лучше через kmalloc, чтобы не рисковать переполнением kernel stack)
+    //Собираем таблицу в локальный буфер ядра
+    //(1 КБ на стеке - многовато, лучше через kmalloc, чтобы не рисковать переполнением kernel stack)
     locale_keymap_t *kmap = (locale_keymap_t *)kmalloc(sizeof(locale_keymap_t));
     if (!kmap)
     {
@@ -2255,7 +2250,7 @@ void systemcall_locale_get_keymap(struct regs *r)
 //eax = cols, ebx = rows, ecx = cell_w, edx = cell_h
 void systemcall_get_console_geometry(struct regs *r)
 {
-    //Геометрия - терминала ЗАДАЧИ (размер его окна, когда появится WM)
+    //Геометрия - терминала задачи (размер его окна, когда появится WM)
     tty_t *tty = task_tty();
     if (!tty)
     {
@@ -2314,8 +2309,8 @@ void systemcall_scroll_rect(struct regs *r)
         r->eax = -1;
         return;
     }
-    //границы берем из активного режима слоя, а не из bootinfo:
-    //после смены разрешения bootinfo описывает несуществующий режим и валидные скроллы отбрасывались бы как "выходящие за экран"
+    //Границы берем из активного режима слоя, а не из bootinfo:
+    //После смены разрешения bootinfo описывает несуществующий режим и валидные скроллы отбрасывались бы как "выходящие за экран"
     uint32_t scr_w = 0, scr_h = 0;
     gr_sys_screen_dims(&scr_w, &scr_h);
     if (x + w > (int32_t)scr_w)
@@ -2380,7 +2375,7 @@ void systemcall_fb_blit(struct regs *r)
         r->eax = -1;
         return;
     }
-    //границы из активного режима слоя
+    //Границы из активного режима слоя
     uint32_t scr_w = 0, scr_h = 0;
     gr_sys_screen_dims(&scr_w, &scr_h);
     if (x + w > (int32_t)scr_w)
@@ -2403,7 +2398,7 @@ void systemcall_clipboard(struct regs *r)
     uint8_t *buf  = (uint8_t *)r->ecx;
     uint32_t size = r->edx;
 
-    //защита от user-указателей ниже user-base (кроме GET_SIZE)
+    //Защита от user-указателей ниже user-base (кроме GET_SIZE)
     if (op != CLIP_OP_GET_SIZE && buf && (uint32_t)buf < 0x40000000)
     {
         r->eax = -1;
@@ -2700,7 +2695,7 @@ void systemcall_get_mount_info(struct regs *r)
 
 //Проверки совпадения layout пользовательских зеркал ugraph.h со структурами
 //графического слоя:
-//Маршалинг в systemcall_graph_info идет побайтово
+//Разбор в systemcall_graph_info идет побайтово
 _Static_assert(sizeof(u_gr_mode_info_t) == sizeof(gr_mode_info_t),
                "u_gr_mode_info_t layout mismatch");
 _Static_assert(sizeof(u_gr_fix_info_t) == sizeof(gr_fix_info_t),
@@ -2721,7 +2716,8 @@ void systemcall_graph_info(struct regs *r)
     uint32_t user_ptr = (op == GRAPH_INFO_MODE) ? r->edx : r->ecx;
 
     //Указатель Ring 3 обязан лежать в пользовательском диапазоне VA (процессы с 0x40000000, ядро с 0xC0000000)
-    //SET_MODE указателя не передает: в ecx лежит индекс целевого режима, проверка диапазона к нему не применяется
+    //SET_MODE указателя не передает:
+    //В ecx лежит индекс целевого режима, проверка диапазона к нему не применяется
     if (op != GRAPH_INFO_SET_MODE &&
             (user_ptr < 0x40000000 || user_ptr >= 0xC0000000))
     {
@@ -2783,7 +2779,7 @@ void systemcall_graph_info(struct regs *r)
         break;
     }
 
-    //Неизменяемая часть: имя, размеры видеопамяти, визуальный класс
+    //Неизменяемая часть: Имя, размеры видеопамяти, визуальный класс
     case GRAPH_INFO_FIX:
     {
         gr_fix_info_t fix;
@@ -2821,7 +2817,7 @@ void systemcall_graph_info(struct regs *r)
             r->eax = (uint32_t)rc;
             return;
         }
-        //геометрия консолей привязана к разрешению:
+        //Геометрия консолей привязана к разрешению:
         //Пересчитываем окна TTY под новый режим и очищаем экран
         kconsole_mode_changed();
         kernel_schedule_lock = saved_sched_lock;
@@ -2845,7 +2841,8 @@ void systemcall_graph_info(struct regs *r)
 //eax = SYS_GR_PRIM, ebx = op (GR_PRIM_*), ecx = указатель задачи на int32[6] с параметрами (раскладка в userspace/include/syscall.h)
 void systemcall_gr_prim(struct regs *r)
 {
-    //параметры читаются из памяти задачи: указатель обязан быть из пространства Ring-3 (та же защита, что в fb_blit/draw_string)
+    //Параметры читаются из памяти задачи:
+    //Указатель обязан быть из пространства Ring-3 (та же защита, что в fb_blit/draw_string)
     if ((uint32_t)r->ecx < 0x40000000)
     {
         r->eax = -1;
@@ -3009,7 +3006,7 @@ void syscalls_table_init(void)
     syscalls_table[SYS_GETSU].func  = &systemcall_get_su;
     //Номер управляющего терминала текущей задачи (оконный фундамент)
     syscalls_table[SYS_GET_TTY_ID].func = &systemcall_get_tty_id;
-    //Оконная подсистема: оп-протокол WM и управление процессами (wm_user.c)
+    //Оконная подсистема: функции ддля работы с WM и управление процессами (wm_user.c)
     syscalls_table[SYS_WM_IOCTL].func = &systemcall_wm_ioctl;
     syscalls_table[SYS_PROC].func     = &systemcall_proc;
 }

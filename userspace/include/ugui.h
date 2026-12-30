@@ -31,8 +31,8 @@
 //  в пользовательской памяти.
 
 //Раскладка атласа элементов (wmatlas.png, 80x178) - фиксирована:
-//  TITLEBAR    (0,0)    24x19   синяя полоса титлбара (стиль IRIX)
-//  GRIP        (0,19)   24x19   грип-ручка изменения размера (пустой центр)
+//  TITLEBAR    (0,0)    24x19   синяя полоса заголовка окна (стиль как в IRIX)
+//  GRIP        (0,19)   24x19   уголок-ручка изменения размера (пустой центр)
 //  BTN_CLOSE   (0,38)   14x14   кнопка окна close, 3 состояния
 //  BTN_MIN     (14,38)  14x14   кнопка окна minimize, 3 состояния
 //  BTN_MAX     (28,38)  14x14   кнопка окна maximize, 3 состояния
@@ -71,7 +71,7 @@
 #define UGUI_C_TITLE_SHAD 0x001C2838  //тень заголовка (kload_screen.h C_TITLE_SHAD)
 
 //Размеры декора окна
-#define UGUI_TITLE_H     18           //полоса титлбара (строки 1..18 тайла)
+#define UGUI_TITLE_H     18           //полоса заголовка окна (строки 1..18 тайла)
 #define UGUI_WBTN_SIZE   14           //кнопки окна 14x14
 
 
@@ -87,11 +87,17 @@ typedef struct
 {
     uint32_t w, h;
     uint32_t cpp;                //байт на пиксель: 4 (32bpp), 3 (24bpp) или 2 (16bpp)
-    uint8_t *pix;                //malloc(w*h*cpp)
+    uint8_t *pix;                //malloc(w*h*cpp) или внешняя память (attach)
+    int      owns_pix;           //1 = pix выделен malloc'ом (free в canvas_free),
+                                 //0 = внешняя память (общая память GUI-слота)
 } ugui_canvas_t;
 
 //Создать/уничтожить канвас. cpp = 4 (32bpp), 3 (24bpp) или 2 (16bpp). 0 = успех
 int  ugui_canvas_init(ugui_canvas_t *c, uint32_t w, uint32_t h, uint32_t cpp);
+//Привязать канвас к внешней памяти (общая память GUI-слота, utty_win_shm):
+//ugui рисует прямо в нее, canvas_free пиксели не освобождает.
+//0 = успех
+int  ugui_canvas_attach(ugui_canvas_t *c, uint32_t w, uint32_t h,uint32_t cpp, uint8_t *pix);
 void ugui_canvas_free(ugui_canvas_t *c);
 
 //Прямоугольник клипа канваса (все примитивы его учитывают).
@@ -179,10 +185,10 @@ typedef struct
 #define UGUI_STATE_HOVER  1
 #define UGUI_STATE_PRESS  2
 
-//Окно с титлбаром в стиле IRIX:
-//Рамка 1px, титлбар из атласа (18px),
+//Окно с заголовком в стиле IRIX:
+//Рамка 1px, заголовок из атласа (18px),
 //тело - PANEL 9-slice.
-//title - UTF-8 строка в титлбаре (или NULL).
+//title - UTF-8 строка в заголовке (или NULL).
 //btns - массив на 3 прямоугольника (close/min/max), заполняется для включенных флагов,
 //для выключенных - нули. Может быть NULL.
 //focused управляет цветом текста заголовка (синий атлас один и тот же,

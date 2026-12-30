@@ -120,7 +120,7 @@ typedef struct boot_info
     //boot device
     uint32_t boot_drive;
     //VBE: таблица режимов, собранная загрузчиком (vbe.inc)
-    uint32_t vbe_modes;       //физический адрес шапки таблицы (VBE_MODES_ADDR)
+    uint32_t vbe_modes;       //физический адрес заголовка таблицы (VBE_MODES_ADDR)
     uint32_t vbe_mode_count;
     uint32_t vbe_version;     //версия VBE контроллера, BCD
     uint32_t vbe_current;     //индекс текущего режима в таблице, 0xFFFF = нет
@@ -134,13 +134,13 @@ void bootinfo_init(boot_info_t *info);
 
 //================= таблица режимов VBE =================
 //Строится загрузчиком (include/vbe.inc) в младшей памяти по адресу
-//VBE_MODES_ADDR и переживает весь старт ядра: pmm никогда не раздаёт
-//память ниже 1 МБ, identity-map накрывает её целиком.
+//VBE_MODES_ADDR и переживает весь старт ядра:
+//pmm никогда не раздаёт память ниже 1 МБ, identity-map накрывает её целиком.
 #define VBE_MODES_ADDR    0x5400
 #define VBE_MODES_MAX     64
 #define VBE_TABLE_MAGIC   0x4D534256   //"VBSM"
 
-//шапка таблицы, 12 байт (см. include/bootinfo.inc)
+//заголовок таблицы, 12 байт (см. include/bootinfo.inc)
 typedef struct vbe_table_hdr
 {
     uint32_t magic;      //VBE_TABLE_MAGIC

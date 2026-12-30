@@ -54,7 +54,7 @@ int utty_tty_close(uint32_t tty_id);
 //Фокус ввода (слот окна или 0)
 int utty_tty_set_focus(uint32_t tty_id);
 
-//Задать таблицу глобальных хоткеев (count <= WM_HOTKEY_MAX; 0 = очистить).
+//Задать таблицу глобальных хоткеев (count <= WM_HOTKEY_MAX, 0 = очистить).
 //Совпавшие события ядро кладет в stdin WM (читать в TTY_KBD_RAW через u_read_scancode)
 int utty_hotkey_set(const uint32_t *events, uint32_t count);
 
@@ -63,7 +63,7 @@ int utty_tty_blit(uint32_t tty_id, uint32_t row, uint32_t col,
                   uint32_t rows, uint32_t cols,
                   uint32_t x, uint32_t y, uint32_t fill_color);
 
-//Состояние терминала (геометрия, курсор, поколение и прямоугольник перерисовки).
+//Состояние терминала (геометрия, курсор, версия и прямоугольник перерисовки).
 //reset_bbox != 0 — сбросить прямоугольник перерисовки после чтения.
 //0 = успех
 int utty_tty_query(uint32_t tty_id, uint32_t reset_bbox, wm_tty_info_t *out);
@@ -75,40 +75,37 @@ int utty_tty_get_cells(uint32_t tty_id, uint32_t row, uint32_t col,
                        uint32_t rows, uint32_t cols,
                        wm_cell_t *cells, uint32_t max_cells);
 
-//=== Разделяемая сетка терминала (фаза C) ===
-//wm_tty_info_t.sh_va (из utty_tty_query, заполнено в новом размере arg'а):
-//база окна шапки+сетки в Ring 3, замаплена ядром только для чтения в каталог WM.
+//=== Разделяемая сетка терминала ===
+//wm_tty_info_t.sh_va (из utty_tty_query):
+//база окна заголовка+сетки в Ring 3, замаплена ядром только для чтения в каталог WM.
 //0 - разделяемой сетки нет (старое ядро / слот 0 / не хватило страниц):
-//ячейки - через utty_tty_get_cells, состояние - через utty_tty_query
-//Шапка слота (магия, геометрия, курсор, тик, поколение)
+//Ячейки - через utty_tty_get_cells, состояние - через utty_tty_query
+//Заголовок сетки слота (магия, геометрия, курсор, тик, версия)
 const wm_tty_shdr_t *utty_tty_shdr(uint32_t sh_va);
 
-//Ячейки сетки (шапка + WM_TTY_SH_PAGE); строка r - r * shdr->stride ячеек,
-//читать видимые [0..cols) - ячейки за видимой геометрией не определены
+//Ячейки сетки (заголовок + WM_TTY_SH_PAGE), строка r - r * shdr->stride ячеек,
+//читать видимые [0..cols] - ячейки за видимой геометрией не определены
 const wm_cell_t *utty_tty_sh_cells(uint32_t sh_va);
 
 //Запуск процесса в терминале окна. >= 0 = pid, < 0 = WM_ERR_*
 int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline);
 
 //=== GUI-слоты: Канал канвасов "клиент -> WM" ===
-//Клиент рисует окно в собственный канвас (ugui) и выкладывает его в GUI-слот;
+//Клиент рисует окно в собственный канвас (ugui) и выкладывает его в GUI-слот.
 //chorus композирует слоты как окна. Работает только под зарегистрированным WM.
 //
-//Разделяемый канвас (фаза А): слот открывается с want_sh, и ядро мапит
-//окно слота (шапка wm_gui_shdr_t + канвас) в адресное пространство задачи -
-//клиенту и WM в одно и то же VA (utty_win_open/utty_win_query отдают sh_va).
+//Разделяемый канвас:
+//Cлот открывается с want_sh, и ядро мапит окно слота (заголовок wm_gui_shdr_t + канвас)
+//в адресное пространство задачи-клиенту и WM в одно и то же VA
+//(utty_win_open/utty_win_query отдают sh_va).
 //- utty_win_put копирует регион канваса в отображенную копию и взводит
-//  bbox/поколение в шапке (ядерный WIN_PUT остался для старых бинарников);
-//- utty_win_get_events читает ринг шапки;
-//- WM (chorus) читает канвас и пишет события напрямую
-//  (utty_sh_canvas / utty_sh_hdr / utty_sh_ev_push).
+//  bbox/версию в заголовке (ядерный WIN_PUT остался фолбэком для ядерного буфера).
+//- utty_win_get_events читает ринг заголовка.
+//- WM (chorus) читает канвас и пишет события напрямую (utty_sh_canvas / utty_sh_ev_push, отметка изменений - utty_sh_mark).
 
-//База разделяемого окна слота (0 = ядерный буфер или win_id не открыт задачей)
-uint32_t utty_win_sh_va(uint32_t win_id);
-
-//Открыть GUI-слот (контент w x h пикселей). title - заголовок титлбара
-//(NULL = имя процесса).
-//На выходе win_id и cpp (байт на пиксель, native формат экрана - канвас клиента обязан совпадать с ним). 0 = успех
+//Открыть GUI-слот (контент w x h пикселей). title - заголовок окна (NULL = имя процесса).
+//На выходе win_id и cpp (байт на пиксель, native формат экрана - канвас клиента обязан совпадать с ним).
+//0 = успех
 int utty_win_open(uint32_t w, uint32_t h, const char *title,
                   uint32_t *win_id, uint32_t *cpp);
 
@@ -120,12 +117,13 @@ int utty_win_close(uint32_t win_id);
 int utty_win_put(uint32_t win_id, uint32_t x, uint32_t y,
                  uint32_t w, uint32_t h, uint32_t pitch, const void *pix);
 
-//Копия региона контента слота в буфер (использует WM). 0 = успех
+//Копия региона контента слота в буфер (использует WM).
+//0 = успех
 int utty_win_get(uint32_t win_id, uint32_t x, uint32_t y,
                  uint32_t w, uint32_t h, uint32_t pitch, void *pix);
 
 //Состояние GUI-слота. reset_bbox - сбросить bbox после чтения (для WM).
-//0 = успех (out->state = 1, слот открыт; 0 - слота нет)
+//0 = успех (out->state = 1, слот открыт, 0 - слота нет)
 int utty_win_query(uint32_t win_id, uint32_t reset_bbox, wm_win_info_arg_t *out);
 
 //Положить события в кольцо окна (использует WM). >= 0 = сколько положено
@@ -134,8 +132,8 @@ int utty_win_push_events(uint32_t win_id, const uint32_t *events, uint32_t count
 //Прочитать события окна. >= 0 = сколько прочитано
 int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max);
 
-//Изменить размер контента GUI-слота (использует WM; клиент узнает размер
-//через utty_win_query). 0 = успех
+//Изменить размер контента GUI-слота (использует WM, клиент узнает размер через utty_win_query).
+//0 = успех
 int utty_win_resize(uint32_t win_id, uint32_t w, uint32_t h);
 
 //Сводка всех GUI-слотов одним вызовом (использует WM).
@@ -144,22 +142,23 @@ int utty_win_resize(uint32_t win_id, uint32_t w, uint32_t h);
 //0 = успех
 int utty_win_scan(uint32_t reset_bbox, wm_win_scan_arg_t *out);
 
-//Изменить размер консоли терминала окна в знакоместах (использует WM;
+//Изменить размер консоли терминала окна в знакоместах (использует WM,
 //матрица всегда CONSOLE_COLS x CONSOLE_ROWS - меняется видимый размер).
 //0 = успех
 int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows);
 
 //Прямой LFB (фаза B): Видеопамять текущего режима в Ring 3 (использует WM).
 //out: va (0 = отображения нет - вывод через SYS_FB_BLIT), pitch, w, h, cpp.
-//После успешного va != 0 WM пишет регионы в LFB сам (строки адресуются
-//pitch'ом), SYS_FB_BLIT больше не нужен. Повторный вызов переотображает
-//окно под текущий режим. 0 = вызов прошел (va может быть 0 - фолбэк)
+//После успешного va != 0 WM пишет регионы в LFB сам
+//(строки адресуются pitch'ом), SYS_FB_BLIT больше не нужен.
+//Повторный вызов переотображает окно под текущий режим.
+//0 = вызов прошел (va может быть 0 - фолбэк)
 int utty_fb_map(wm_fb_map_arg_t *out);
 
 //Разделяемая мышь (фаза D): страница состояния курсора в Ring 3 (использует WM).
 //out: sh_va (0 = отображения нет - опрос через SYS_MOUSE_POLL, как до фазы D),
-//scr_w, scr_h. Ядро публикует x/y/buttons в шапку (wm_mouse_shdr_t) по тику
-//таймера - WM читает их без syscall (срез под seqlock: поколение до/после).
+//scr_w, scr_h.
+//Ядро публикует x/y/buttons в заголовок (wm_mouse_shdr_t) по тику таймера
 //0 = вызов прошел (sh_va может быть 0 - фолбэк)
 int utty_mouse_map(wm_mouse_map_arg_t *out);
 
@@ -208,11 +207,11 @@ static inline int utty_win_ev_focus_value(uint32_t ev)
     return (int)(ev & 1u);
 }
 
-//=== Разделяемый канвас: Помощники шапки ===
+//=== Разделяемый канвас: Хелперы заголовка ===
 //Жив ли слот (magic и геометрия совпадают)?
-//Вызывается до каждого прямого обращения к шапке/канвасу:
-//После закрытия слота его страницы лежат в ядерном могильнике и могут быть переиспользованы -
-//magic/геометрия отсеют
+//Вызывается до каждого прямого обращения к заголовку/канвасу:
+//После закрытия слота его страницы лежат в буфере отложенного освобождения ядра
+//и могут быть переиспользованы - magic/геометрия отсеют
 static inline int utty_sh_alive(uint32_t sh_va, uint32_t w, uint32_t h, uint32_t cpp)
 {
     wm_gui_shdr_t *sh = (wm_gui_shdr_t *)sh_va;
@@ -228,7 +227,7 @@ static inline uint8_t *utty_sh_canvas(uint32_t sh_va)
 }
 
 //Отметить регион измененным.
-//Порядок seqlock: пиксели (уже записаны в канвас), затем bbox, последним поколение
+//Порядок seqlock: пиксели (уже записаны в канвас), затем bbox, последним версия
 static inline void utty_sh_mark(uint32_t sh_va, uint32_t x, uint32_t y,
                                 uint32_t w, uint32_t h)
 {
@@ -260,7 +259,7 @@ static inline void utty_sh_mark(uint32_t sh_va, uint32_t x, uint32_t y,
     sh->dirty_generation++;
 }
 
-//Положить событие в ринг шапки (использует WM).
+//Положить событие в ринг заголовка (использует WM).
 //1 = положено,
 //0 = кольцо полно
 static inline int utty_sh_ev_push(uint32_t sh_va, uint32_t ev)

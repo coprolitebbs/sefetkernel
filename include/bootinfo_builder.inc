@@ -77,7 +77,7 @@ build_boot_info:
     mov al,[drive]
     mov [edi+BOOT_DRIVE],eax
 
-    ;VBE: адрес таблицы режимов, собранной vbe.inc, и её шапка
+    ;VBE: адрес таблицы режимов, собранной vbe.inc, и её заголовок
     mov dword [edi+BOOT_VBE_MODES],VBE_MODES_ADDR
     xor eax,eax
     mov ax,[VBE_MODES_ADDR+VBE_TBL_COUNT]

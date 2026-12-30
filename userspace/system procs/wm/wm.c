@@ -79,7 +79,7 @@ typedef struct
     uint32_t tty_id;
     uint32_t pid;
     char     name[16];
-    uint32_t last_gen;         //последняя итерация изменений сетки
+    uint32_t last_gen;         //последняя версия изменений сетки
     //Прямоугольник окна (пересчитывается recompute_layout)
     uint32_t x, y, w, h;
     uint32_t view_cols, view_rows;   //размер вьюпорта в ячейках
@@ -196,13 +196,13 @@ static void recompute_layout(void)
     }
 }
 
-//=== Композитинг ===
+//=== Композинг ===
 //Фон = wallpaper (SYS_FILL_SCREEN возвращает обои, если установлены) или цвет.
-//Поверх - содержимое окон (блит сеток: прозрачные ячейки возвращают обои) и рамки
+//Поверх - содержимое окон (блит сеток: Прозрачные ячейки возвращают обои) и рамки
 
 static void draw_window_content(const wm_win_t *w)
 {
-    //Сплошную заливку прямоугольника окна НЕ делаем (раньше здесь был
+    //Сплошную заливку прямоугольника окна не делаем (раньше здесь был
     //wm_fill_rect всего окна цветом cfg_color_fill - он затирал обои черным):
     //прозрачные ячейки blit сами возвращают обои (clear_tile ядра), а без обоев
     //заливаются cfg_color_fill. Вне вьюпорта (хвост окна, не кратный ячейке)
@@ -346,8 +346,8 @@ static void close_window(int idx)
 //=== Wallpaper: WM - хозяин tty 0, фон ставит он (см. правило обоев) ===
 
 //Загрузчик изображений требует структуру коллбэков прогресса.
-//WM не рисует прогресс загрузки обоев (экран еще консольный), поэтому
-//передаем заглушки. Но не memset(&loading, 0, ...):
+//WM не рисует прогресс загрузки обоев (экран еще консольный), поэтому передаем заглушки.
+//Но не memset(&loading, 0, ...):
 //Все три поля - указатели функций, и декодер PNG/TGA вызывает их напрямую
 static void wm_wp_start(uint32_t min_val, uint32_t max_val)
 {
@@ -400,7 +400,7 @@ static void wm_load_wallpaper(const char *file, const char *flag)
 
     if (file[0] == '\0')
     {
-        printf("wm: wallpaper not set in config, background stays solid\n");
+        printf("wm: Wallpaper not set in config, background stays solid\n");
         return;
     }
     if (u_getttyid() != 0) return;   //обои ставит только хозяин tty 0
@@ -413,7 +413,7 @@ static void wm_load_wallpaper(const char *file, const char *flag)
     get_fb_info(&pitch, &bpp, &w, &h);
     if (w == 0 || h == 0 || bpp == 0)
     {
-        printf("wm: no framebuffer info, wallpaper skipped\n");
+        printf("wm: No framebuffer info, wallpaper skipped\n");
         return;
     }
 
@@ -424,7 +424,7 @@ static void wm_load_wallpaper(const char *file, const char *flag)
     uint8_t *buf = load_image_to_buffer(file, w, h, bpp, pitch, mode, &loading);
     if (!buf)
     {
-        printf("wm: cannot load wallpaper %s\n", file);
+        printf("wm: Cannot load wallpaper %s\n", file);
         return;
     }
 
@@ -564,9 +564,8 @@ int main(int argc, char **argv)
             }
         }
 
-        //2) Умершие дети: shell сам завершился - окно закрывается.
-        //   (Сироты-потомки shell на текущем этапе не добиваем:
-        //   headless-процесс завершится сам)
+        //2) Умершие дочерние процессы: shell сам завершился - окно закрывается.
+        //   (Сироты-потомки shell на текущем этапе не добиваем - беззаголовочный процесс завершится сам)
         for (int i = 0; i < WM_MAX_WINDOWS; i++)
         {
             if (!wins[i].used) continue;
@@ -577,7 +576,7 @@ int main(int argc, char **argv)
             }
         }
 
-        //3) Перерисовка: Изменилась итерация - забираем прямоугольник
+        //3) Перерисовка: Изменилась версия - забираем прямоугольник
         //   перерисовки со сбросом и переносим регион в прямоугольник окна
         for (int i = 0; i < WM_MAX_WINDOWS; i++)
         {

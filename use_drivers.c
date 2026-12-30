@@ -783,10 +783,7 @@ static int automount_resolve_disk(uint32_t disk_num, uint32_t boot_disk_id,
 }
 
 //Раздел диска по DOS-номеру из спецификации "(diskN,partitionM)".
-//get_partition нумерует детей подряд по регистрации (не по DOS-номерам:
-//у диска с sda1+sda5 всего два ребёнка, и "пятого по счёту" не существует),
-//поэтому ищем ребёнка с нужным числом в хвосте имени: 5 -> "sda5"/"usb0p5".
-//part_num == 0 (диск целиком) обрабатывается до вызова
+//get_partition нумерует дочерние разделы подряд по регистрации
 static int automount_find_disk_partition(uint32_t disk_id, uint32_t part_num,
                                          uint32_t *out_id)
 {
