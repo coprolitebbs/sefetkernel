@@ -101,6 +101,18 @@ static uint8_t  ps2_pkt_idx   = 0;
 static int32_t  ps2_acc_dx    = 0;
 static int32_t  ps2_acc_dy    = 0;
 
+//Точный учет нажатий левой кнопки (ABI v3, общий для провайдеров):
+//накопительный счетчик растет на каждый переход bit0 из 0 в 1 между пакетами,
+//позиция - курсор в момент пакета нажатия.
+//Пакет нажатия либо пришел, либо нет - фаза опросов кольца
+//(тик ядра / SYS_MOUSE_* клиентов / вычитка пачкой после спавна) роли не играет,
+//клик любой длительности доходит до учета.
+//Позиция считается от позиции курсора на конец предыдущего опроса плюс накопленная
+//дельта пакетов до нажатия включительно
+static uint32_t press_total   = 0;
+static int16_t  press_lx      = 0;
+static int16_t  press_ly      = 0;
+
 //Баллистика: |d| <= порог — 1:1, свыше — порог + (|d|-порог)*множитель
 //
 //Формула как в Windows/X Window: Точное позиционирование на малых движениях,
@@ -333,6 +345,21 @@ done:
 //api.read_byte / api.drain_ptr, пришитые ядром после загрузки
 extern mouse_driver_api_t api;
 
+//Аккумулятор единого курсора (модель Windows).
+//Объявлен до провайдеров:
+//Провайдер PS/2 записывает позицию нажатия от текущего курса и своей накопленной дельты
+static int32_t cur_x = 0, cur_y = 0;
+static uint8_t cur_buttons = 0;
+static int32_t acc_dx = 0, acc_dy = 0;    //дельта с предыдущего api->poll()
+static uint32_t scr_w = 640, scr_h = 480;
+
+static int32_t clampi(int32_t v, int32_t lo, int32_t hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
 //poll_fn провайдера PS/2:
 //Забирает AUX-байты из ядерного кольца (их кладут обработчики IRQ1/IRQ12 в isr.c),
 //собирает 3-байтовые пакеты, накапливает дельту.
@@ -417,6 +444,19 @@ static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
 
         ps2_acc_dx += dx;
         ps2_acc_dy += dy;
+
+        //Нажатие левой кнопки:
+        //Переход bit0 из 0 в 1 между пакетами.
+        //ps2_last_btns до присваивания - кнопки предыдущего пакета
+        //(в том числе из прошлых опросов), граница опросов переход не теряет.
+        //Позиция нажатия: Курсор на конец прошлого опроса + дельта пакетов
+        //до нажатия включительно (обрезается границами экрана)
+        if (!(ps2_last_btns & 1u) && (ps2_pkt[0] & 1u))
+        {
+            press_total++;
+            press_lx = (int16_t)clampi(cur_x + ps2_acc_dx, 0, (int32_t)scr_w - 1);
+            press_ly = (int16_t)clampi(cur_y + ps2_acc_dy, 0, (int32_t)scr_h - 1);
+        }
         ps2_last_btns = ps2_pkt[0] & 0x07;      //bit0=L bit1=R bit2=M
         dbg_packets++;
     }
@@ -439,20 +479,6 @@ static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
 
 static mouse_dev_entry_t mouse_devices[MAX_POINT_DEVICES];
 static uint8_t mouse_dev_count = 0;
-
-//Аккумулятор единого курсора (модель Windows)
-
-static int32_t cur_x = 0, cur_y = 0;
-static uint8_t cur_buttons = 0;
-static int32_t acc_dx = 0, acc_dy = 0;    //дельта с предыдущего api->poll()
-static uint32_t scr_w = 640, scr_h = 480;
-
-static int32_t clampi(int32_t v, int32_t lo, int32_t hi)
-{
-    if (v < lo) return lo;
-    if (v > hi) return hi;
-    return v;
-}
 
 //Публичный API (mouse_driver_api_t)
 
@@ -528,6 +554,18 @@ static int mouse_api_set_pos(int16_t x, int16_t y)
 {
     cur_x = clampi(x, 0, (int32_t)scr_w - 1);
     cur_y = clampi(y, 0, (int32_t)scr_h - 1);
+    return 0;
+}
+
+//ABI v3: Срез накопительного счетчика нажатий левой кнопки.
+//Читает текущие значения, ничего не сбрасывает - несколько опросников
+//(тик ядра, SYS_MOUSE_* клиентов) не отбирают нажатия друг у друга,
+//ядро само ведет срез и считает дельту между опросами
+static int mouse_api_get_press_stats(uint32_t *total, int16_t *px, int16_t *py)
+{
+    if (total) *total = press_total;
+    if (px)    *px = press_lx;
+    if (py)    *py = press_ly;
     return 0;
 }
 
@@ -610,6 +648,7 @@ void driver_main(struct boot_info *boot)
     api.version = MOUSE_ABI_VERSION;
     api.poll = mouse_api_poll;
     api.set_pos = mouse_api_set_pos;
+    api.get_press_stats = mouse_api_get_press_stats;
     api.get_device_info = mouse_api_get_device_info;
     api.register_device = mouse_api_register_device;
     api.unregister_device = mouse_api_unregister_device;
