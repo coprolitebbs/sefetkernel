@@ -119,7 +119,7 @@
 #define DC_MS_DEFAULT      500
 #define DC_MS_MIN          30
 #define DC_MS_MAX          1500
-#define DC_DIST            12
+#define DC_DIST            16
 
 //--- Состояние ---
 
@@ -2066,6 +2066,7 @@ static void handle_mouse(void)
 {
     u_mouse_state_t ms;
     uint32_t press_seq = last_press_seq;
+    int16_t press_px = 0, press_py = 0;
     if (mouse_sh)
     {
         //Разделяемая мышь: Срез состояния страницы.
@@ -2080,6 +2081,8 @@ static void handle_mouse(void)
             ms.buttons      = (uint8_t)mouse_sh->buttons;
             ms.device_count = (uint8_t)mouse_sh->device_count;
             press_seq       = mouse_sh->press_seq;
+            press_px        = (int16_t)mouse_sh->press_x;
+            press_py        = (int16_t)mouse_sh->press_y;
             if (gen == mouse_sh->dirty_generation) break;
         }
         //Мыши нет (драйвер не поднялся) либо первый тик еще не прошел:
@@ -2347,16 +2350,23 @@ static void handle_mouse(void)
     if (mouse_sh) pressed = (press_delta != 0);
     else          pressed = ((btn & U_MOUSE_BTN_LEFT) && !(last_buttons & U_MOUSE_BTN_LEFT));
 
+    //Позиция нажатия:
+    //Страница отдает позицию курсора на момент перехода кнопки
+    //(замер делается ядром в тике нажатия, до движения курсора до очередного кадра),
+    //фолбэку остается позиция кадра, как раньше.
+    int16_t px = mouse_sh ? press_px : mouse_x;
+    int16_t py = mouse_sh ? press_py : mouse_y;
+
     if (btn & U_MOUSE_BTN_LEFT)
     {
-        if (pressed) handle_press(mouse_x, mouse_y, press_delta >= 2);
+        if (pressed) handle_press(px, py, press_delta >= 2);
         else         handle_hold(mouse_x, mouse_y);
     }
     else if (pressed)
     {
         //Клик целиком лег между опросами: кнопка уже отпущена,
         //обрабатываем нажатие и отпускание одной парой
-        handle_press(mouse_x, mouse_y, press_delta >= 2);
+        handle_press(px, py, press_delta >= 2);
         handle_release(mouse_x, mouse_y);
     }
     else if (last_buttons & U_MOUSE_BTN_LEFT)

@@ -857,15 +857,22 @@ static uint32_t wm_mouse_sh_phys = 0;
 //опросу mouse.drv в schedule(). Срез счетчика позволяет WM детектировать
 //нажатия, у которых фаза кнопки легла целиком между двумя опросами страницы
 //(клик короче периода опроса WM не пропадает)
+//Вместе со счетчиком запоминается позиция курсора в момент нажатия
+//(press_x/press_y страницы)
 static uint32_t wm_mouse_press_seq = 0;
 static uint32_t wm_mouse_prev_buttons = 0;
+static int32_t  wm_mouse_press_x = 0;
+static int32_t  wm_mouse_press_y = 0;
 
-//Учет нажатий левой кнопки (вызывается из schedule() после опроса mouse.drv)
-void wm_mouse_note_buttons(uint32_t buttons)
+//Учет нажатий левой кнопки (вызывается из schedule() после опроса mouse.drv).
+//x/y - позиция курсора, которую отдал опрос этого же тика
+void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
 {
     if (!(wm_mouse_prev_buttons & 1u) && (buttons & 1u))
     {
         wm_mouse_press_seq++;
+        wm_mouse_press_x = x;
+        wm_mouse_press_y = y;
     }
     wm_mouse_prev_buttons = buttons;
 }
@@ -884,6 +891,8 @@ void wm_mouse_sh_publish(int32_t x, int32_t y, uint32_t buttons, uint32_t device
     h->y            = (uint32_t)y;
     h->buttons      = buttons;
     h->device_count = device_count;
+    h->press_x      = (uint32_t)wm_mouse_press_x;
+    h->press_y      = (uint32_t)wm_mouse_press_y;
     h->press_seq    = wm_mouse_press_seq;
     h->tick_count   = tick_count;
     if (changed)

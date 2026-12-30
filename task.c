@@ -169,9 +169,9 @@ void schedule(struct regs *r)
         mouse_state_t ms;
         mouse_driver_api->poll(&ms);
         //Счетчик нажатий левой кнопки:
-        //Наращивается по переходу состояния на каждом тике,
-        //разделяемая страница публикует его вместе с координатами
-        wm_mouse_note_buttons(ms.buttons);
+        //Наращивается по переходу состояния на каждом тике, в момент нажатия
+        //запоминается позиция курсора, разделяемая страница публикует все вместе
+        wm_mouse_note_buttons(ms.x, ms.y, ms.buttons);
         //Разделяемая мышь: Зеркало курсора в страницу WM
         //(страница не выделена - не работаем, WM читает x/y/buttons без syscall)
         wm_mouse_sh_publish(ms.x, ms.y, ms.buttons, ms.device_count);
