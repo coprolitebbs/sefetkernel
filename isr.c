@@ -120,7 +120,7 @@ void idt_init(void)
         idt_set_gate(i, 0, 0, 0);
     }
 
-    //Исключения (0–31)
+    //Исключения (0-31)
     idt_set_gate(0,  (uint32_t)isr0,  0x08, 0x8E);
     idt_set_gate(1,  (uint32_t)isr1,  0x08, 0x8E);
     idt_set_gate(2,  (uint32_t)isr2,  0x08, 0x8E);
@@ -154,7 +154,7 @@ void idt_init(void)
     idt_set_gate(30, (uint32_t)isr30,  0x08, 0x8E);
     idt_set_gate(31, (uint32_t)isr31,  0x08, 0x8E);
 
-    //Аппаратные прерывания (32–47)
+    //Аппаратные прерывания (32-47)
     idt_set_gate(32, (uint32_t)irq0, 0x08, 0x8E);  //таймер
     idt_set_gate(33, (uint32_t)irq1, 0x08, 0x8E);  //клава
     idt_set_gate(34, (uint32_t)irq2, 0x08, 0x8E);
@@ -409,7 +409,7 @@ void isr_handler(struct regs *r)
         for(;;);
     }
 
-    //Исключения (0–31) - критическая ошибка
+    //Исключения (0-31) - критическая ошибка
     if (r->int_no < 32)
     {
         if (r->int_no == 14)
@@ -443,7 +443,7 @@ void isr_handler(struct regs *r)
         return;
     }
 
-    //Аппаратные прерывания (32–47)
+    //Аппаратные прерывания (32-47)
     if (r->int_no >= 32 && r->int_no < 48)
     {
         //Обработка конкретных IRQ

@@ -15,7 +15,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//uproc.c — библиотека процессов (Ring 3): обертки SYS_PROC.
+//uproc.c - библиотека процессов (Ring 3): обертки SYS_PROC.
 
 #include "../include/uproc.h"
 

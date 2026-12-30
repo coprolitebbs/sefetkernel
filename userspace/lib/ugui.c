@@ -15,7 +15,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//ugui.c — библиотека отрисовки оконного интерфейса SefetOS (подобие gtk).
+//ugui.c - библиотека отрисовки оконного интерфейса SefetOS (подобие gtk).
 //См. ugui.h: раскладка атласов, модель канваса, список виджетов.
 #include <stddef.h>
 #include "../include/ugui.h"

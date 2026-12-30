@@ -318,7 +318,7 @@ static void skel_render(void)
     char cnt[48];
     strcpy(cnt, "Нажатий: ");
     uitoa((unsigned int)ui.click_count, cnt + strlen(cnt), 10);
-    //на сером лице PANEL темныя, на темном градиенте в прямом режиме светлая
+    //на серой клиентской области PANEL цвет темный, на темном градиенте в прямом режиме светлый
     ugui_label(c, bx + 16, my + 14, cnt,
                ui.gui ? 0x002A3038 : 0x00C8D4E4);
 

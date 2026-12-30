@@ -15,7 +15,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//utty.c — библиотека оконного менеджера (Ring 3): обертки SYS_WM_IOCTL.
+//utty.c - библиотека оконного менеджера (Ring 3): обертки SYS_WM_IOCTL.
 
 #include "../include/utty.h"
 #include "../include/ustd.h"
@@ -128,7 +128,7 @@ int utty_tty_get_cells(uint32_t tty_id, uint32_t row, uint32_t col,
 
 //=== Разделяемая сетка терминала ===
 
-//Шапка слота: NULL - разделяемой сетки нет / магия не сошлась
+//Заголовок сетки слота: NULL - разделяемой сетки нет / магия не сошлась
 const wm_tty_shdr_t *utty_tty_shdr(uint32_t sh_va)
 {
     if (!sh_va) return NULL;
@@ -136,7 +136,7 @@ const wm_tty_shdr_t *utty_tty_shdr(uint32_t sh_va)
     return (h->magic == WM_TTY_SH_MAGIC) ? h : NULL;
 }
 
-//Ячейки сетки (страница шапки + канвас ячеек)
+//Ячейки сетки (страница заголовка + канвас ячеек)
 const wm_cell_t *utty_tty_sh_cells(uint32_t sh_va)
 {
     if (!sh_va) return NULL;
@@ -156,14 +156,8 @@ int utty_tty_spawn(uint32_t tty_id, const char *path, const char *cmdline)
 
 //Базы разделяемых окон слотов этой задачи (0 = ядерный буфер / слот не открыт).
 //Заполняются utty_win_open, гасятся utty_win_close,
-//после смерти владельца слот закрывается ядром, и живость контролируется через magic шапки
+//после смерти владельца слот закрывается ядром, и живость контролируется через magic заголовка
 static uint32_t utty_sh_vas[WM_GUI_MAX + 1];
-
-uint32_t utty_win_sh_va(uint32_t win_id)
-{
-    if (win_id == 0 || win_id > WM_GUI_MAX) return 0;
-    return utty_sh_vas[win_id];
-}
 
 int utty_win_open(uint32_t w, uint32_t h, const char *title,
                   uint32_t *win_id, uint32_t *cpp)
@@ -206,9 +200,9 @@ int utty_win_put(uint32_t win_id, uint32_t x, uint32_t y,
                  uint32_t w, uint32_t h, uint32_t pitch, const void *pix)
 {
     //Разделяемый канвас:
-    //Копируем регион в свою отображенную копию и взводим bbox/итерацию в шапке сами -
+    //Копируем регион в свою отображенную копию и взводим bbox/версию в заголовке сами -
     //ядро пиксели не видит (0 syscall).
-    //Шапка мертва (слот закрылся, страницы переиспользованы) - сбрасываем
+    //Заголовок мертв (слот закрылся, страницы переиспользованы) - сбрасываем
     //базу и падаем в syscall, как старый бинарник
     if (win_id >= 1 && win_id <= WM_GUI_MAX && utty_sh_vas[win_id] != 0)
     {
@@ -283,7 +277,7 @@ int utty_win_push_events(uint32_t win_id, const uint32_t *events, uint32_t count
 
 int utty_win_get_events(uint32_t win_id, uint32_t *events, uint32_t max)
 {
-    //Разделяемый канвас: читаем ринг шапки сами (0 syscall)
+    //Разделяемый канвас: Читаем кольцо заголовка сами (0 syscall)
     if (win_id >= 1 && win_id <= WM_GUI_MAX && utty_sh_vas[win_id] != 0)
     {
         wm_gui_shdr_t *sh = (wm_gui_shdr_t *)utty_sh_vas[win_id];

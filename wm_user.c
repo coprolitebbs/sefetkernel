@@ -602,7 +602,7 @@ static int wm_gui_resize_shared(wm_gui_win_t *g, uint32_t idx, uint32_t w, uint3
     uint32_t tmp = wm_gui_sh_base(idx) + WM_GUI_SH_TEMP_OFF;
     page_directory_t *dir = current_task->page_dir;   //WM - текущая задача
 
-    //1) Буфер ресайза: Фейс + пересечение старого контента (активный CR3)
+    //1) Буфер ресайза: Клиентская область + пересечение старого контента (активный CR3)
     if (!wm_gui_map_range(dir, tmp, nf, nnew))
     {
         wm_gui_unmap_range(dir, tmp, nnew);

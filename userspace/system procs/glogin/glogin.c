@@ -15,7 +15,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-//glogin — графический вариант login (Ring 3).
+//glogin - графический вариант login (Ring 3).
 //
 //Запускается ядром из boot.cfg ({main} login=/bin/glogin.elf) вместо
 //консольного login.elf, до shell и автозагрузки:

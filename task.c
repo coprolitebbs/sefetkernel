@@ -1033,7 +1033,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
 
                 uint32_t old_cr3;
                 __asm__ __volatile__("mov %%cr3, %0" : "=r"(old_cr3));
-                //окно CR3 (патч релокаций в адресном пространстве ребёнка) атомарно по прерываниям
+                //окно CR3 (патч релокаций в адресном пространстве дочернего процесса) атомарно по прерываниям
                 uint32_t ksl_efl = task_irq_barrier_begin();
                 __asm__ __volatile__("mov %0, %%cr3" : : "r"(task->page_dir_phys));
 
@@ -1075,7 +1075,7 @@ task_t* task_spawn_elf(const char *path, uint8_t *elf_image, uint32_t size, cons
     }
     memset(args_tokens, 0, 16 * 64);
 
-    //окно CR3 (запись argv/env на user-стек ребёнка) атомарно по прерываниям
+    //окно CR3 (запись argv/env на user-стек дочернего процесса) атомарно по прерываниям
     uint32_t ksl_efl = task_irq_barrier_begin();
     __asm__ __volatile__("mov %0, %%cr3" : : "r"(task->page_dir_phys));
 

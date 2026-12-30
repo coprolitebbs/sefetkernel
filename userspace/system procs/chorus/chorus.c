@@ -941,8 +941,6 @@ static void gui_window_blit(chorus_win_t *w,
 
     const uint8_t *src = w->sh_va ? utty_sh_canvas(w->sh_va) : w->gui_buf;
 
-    int32_t fx = w->x + CH_BODY_LEFT;
-    int32_t fy = w->y + CH_BODY_TOP;
     int32_t fw = w->w - CH_BODY_LEFT - CH_BODY_RIGHT;
     int32_t fh = w->h - CH_BODY_TOP - CH_BODY_BOTTOM;
     if (fw <= 0 || fh <= 0) return;
@@ -1318,7 +1316,7 @@ static void toggle_max(int idx)
         if (w->gui)
         {
             //Контент = вся клиентская область окна (в пределах лимита пикселей слота),
-            //при отказе контент останется прежним - центрируется в лице
+            //при отказе контент останется прежним - центрируется в клиентской области
             int32_t cw = (int32_t)scr_w - CH_BODY_LEFT - CH_BODY_RIGHT;
             int32_t chh = (int32_t)scr_h - CH_BODY_TOP - CH_BODY_BOTTOM;
             if (cw > 0 && chh > 0 &&
@@ -1556,7 +1554,7 @@ static void draw_window(chorus_win_t *w, int is_top,
         }
     }
 
-    //Грип ресайза: Рисуется, только если регион задевает его угол
+    //Уголок ресайза: Рисуется, только если регион задевает его угол
     int32_t grx = w->x + w->w - 12;
     int32_t gry = w->y + w->h - 12;
     int grip_hit = (!w->maximized &&
@@ -1591,7 +1589,6 @@ static void draw_window(chorus_win_t *w, int is_top,
     w->grid_y = gy;
 
     int32_t gw = (int32_t)(cols * w->cell_w);
-    int32_t gh = (int32_t)(rows * w->cell_h);
 
     //Строки сетки, попадающие в регион (сетка может быть вне региона вовсе)
     int32_t r0 = (by0 - gy) / (int32_t)w->cell_h;
@@ -1778,7 +1775,7 @@ static void handle_press(int16_t mx, int16_t my)
         {
             if (zi != z_count - 1) raise_window(idx);
 
-            //Грип ресайза (правый нижний угол): Захват перетаскивания размера
+            //Уголок ресайза (правый нижний угол): Захват перетаскивания размера
             if (!w->maximized && win_rsz_at(w, mx, my))
             {
                 rsz_win = idx;
@@ -2038,7 +2035,7 @@ static void update_cursor_shape(void)
     }
     else if (z_count > 0)
     {
-        //Грип верхнего окна под курсором - курсор ресайза
+        //Уголок верхнего окна под курсором - курсор ресайза
         chorus_win_t *tw = &wins[z_order[z_count - 1]];
         if (win_rsz_at(tw, mouse_x, mouse_y)) want = UGUI_CURSOR_RESIZE_NWSE;
     }
@@ -2373,6 +2370,12 @@ static void update_cursor_state(chorus_win_t *w, const wm_tty_info_t *info)
     int inside = (col < w->view_cols && row < w->view_rows) ? 1 : 0;
     if (!inside) on = 0;
 
+    //Каретка видна только в режиме редактора строки, как в консоли ядра:
+    //cooked-набор STDIN или редактор Ring 3 (Сехмет).
+    //Приложения без ввода строки (arcom и т.п.) каретку не показывают -
+    //в прямой консоли ядро для них каретку тоже не рисует
+    if (!info->kernel_line_active && !info->line_edit_active) on = 0;
+
     if (cur_win == (int)(w - wins) && cur_col == col && cur_row == row && cur_shown == on)
     {
         return;   //без изменений
@@ -2410,9 +2413,11 @@ static void update_cursor_state(chorus_win_t *w, const wm_tty_info_t *info)
 #define CH_PROCS_MAX         64
 #define CH_PROCS_SCAN_TICKS  8
 static wm_proc_info_t    ch_procs[CH_PROCS_MAX];
-//Скан списка процессов: раз в CH_PROCS_SCAN_TICKS тиков >
+//Скан списка процессов: раз в CH_PROCS_SCAN_TICKS тиков,
+//между сканами проверки идут по последнему срезу (proc_scan_n)
 static uint32_t          proc_scan_at = 0;
 static int               proc_scan_ok = 0;
+static uint32_t          proc_scan_n = 0;
 
 //Жив ли процесс по списку PROC_OP_LIST (1 = жив, 0 = завершился/умирает).
 //Задача в состоянии TASK_TERMINATED еще стоит в кольце готовых, но уже умирает -
@@ -2576,18 +2581,17 @@ int main(int argc, char *argv[])
 
         //4) Завершенные дочерние процессы: Приложение завершилось - окно закрывается.
         //Список - раз в CH_PROCS_SCAN_TICKS тиков, сбой - пропуск проверки
-        uint32_t nprocs = 0;
         uint32_t now = get_ticks();
         if (!proc_scan_ok || now - proc_scan_at >= CH_PROCS_SCAN_TICKS)
         {
             proc_scan_at = now;
-            proc_scan_ok = (uproc_list(ch_procs, CH_PROCS_MAX, &nprocs) == WM_OK);
+            proc_scan_ok = (uproc_list(ch_procs, CH_PROCS_MAX, &proc_scan_n) == WM_OK);
         }
         if (proc_scan_ok)
         {
             for (int i = 0; i < WM_MAX_WINDOWS; i++)
             {
-                if (wins[i].used && !ch_proc_alive(nprocs, wins[i].pid))
+                if (wins[i].used && !ch_proc_alive(proc_scan_n, wins[i].pid))
                 {
                     close_window(i);
                 }
@@ -2597,7 +2601,7 @@ int main(int argc, char *argv[])
             //здесь освобождаем сам слот tty (окна у него не было)
             for (int i = 0; i < SHORTCUTS_MAX; i++)
             {
-                if (bgprocs[i].used && !ch_proc_alive(nprocs, bgprocs[i].pid))
+                if (bgprocs[i].used && !ch_proc_alive(proc_scan_n, bgprocs[i].pid))
                 {
                     utty_tty_close(bgprocs[i].slot);
                     bgprocs[i].used = 0;

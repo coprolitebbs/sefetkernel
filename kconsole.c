@@ -525,7 +525,7 @@ static void parse_and_execute_ansi(tty_t *t, char cmd)
                 }
                 else if (code == 38 && i + 4 < arg_count && args[i + 1] == 2)
                 {
-                    //SGR 38;2;R;G;B — прямой цвет текста (0x00RRGGBB)
+                    //SGR 38;2;R;G;B - прямой цвет текста (0x00RRGGBB)
                     uint32_t r = (args[i + 2] > 255) ? 255 : (uint32_t)args[i + 2];
                     uint32_t g = (args[i + 3] > 255) ? 255 : (uint32_t)args[i + 3];
                     uint32_t b = (args[i + 4] > 255) ? 255 : (uint32_t)args[i + 4];
@@ -535,7 +535,7 @@ static void parse_and_execute_ansi(tty_t *t, char cmd)
                 }
                 else if (code == 48 && i + 4 < arg_count && args[i + 1] == 2)
                 {
-                    //SGR 48;2;R;G;B — прямой цвет фона (0x00RRGGBB)
+                    //SGR 48;2;R;G;B - прямой цвет фона (0x00RRGGBB)
                     uint32_t r = (args[i + 2] > 255) ? 255 : (uint32_t)args[i + 2];
                     uint32_t g = (args[i + 3] > 255) ? 255 : (uint32_t)args[i + 3];
                     uint32_t b = (args[i + 4] > 255) ? 255 : (uint32_t)args[i + 4];
@@ -576,7 +576,7 @@ static void parse_and_execute_ansi(tty_t *t, char cmd)
         }
         else
         {
-            // \x1B[H — Перевод в начало (Home)
+            // \x1B[H - Перевод в начало (Home)
             t->cursor_x = 0;
             t->cursor_y = 0;
             t->pending_wrap = false;
@@ -587,7 +587,7 @@ static void parse_and_execute_ansi(tty_t *t, char cmd)
     {
         if (arg_count > 0 && args[0] == 2)
         {
-            // \x1B[2J — Полная очистка экрана и сброс курсора
+            // \x1B[2J - Полная очистка экрана и сброс курсора
             kconsole_clear_screen_to(t);
         }
         break;
@@ -684,8 +684,8 @@ void kconsole_get_render_coords(uint32_t buffer_idx, uint32_t *out_x, uint32_t *
 
 
 //Отрисовка/восстановление одной ячейки мигающего курсора строки Ring-3.
-//draw_glyph=true  — нарисовать глиф курсора (cursor_code)
-//draw_glyph=false — восстановить содержимое ячейки из сетки ячеек
+//draw_glyph=true  - нарисовать глиф курсора (cursor_code)
+//draw_glyph=false - восстановить содержимое ячейки из сетки ячеек
 //В делегированном режиме глиф не рисуется:
 //Курсор рисует оконный менеджер, читая позицию курсора через SYS_WM_IOCTL
 static void kconsole_line_cursor_render_at(tty_t *t, uint32_t cell_x, uint32_t cell_y, bool draw_glyph)
@@ -738,7 +738,7 @@ static void kconsole_line_cursor_render_at(tty_t *t, uint32_t cell_x, uint32_t c
         }
 
         //Стирание по правилам консоли:
-        //Активный фон — заливаем им ячейку, иначе clear_tile (возвращает на место пиксели обоев, а без обоев
+        //Активный фон - заливаем им ячейку, иначе clear_tile (возвращает на место пиксели обоев, а без обоев
         //заливает тайл цветом фона)
         if (!console_delegated && original_bg != 0xFFFFFFFF && fb && fb->fill_rect)
         {
@@ -749,7 +749,7 @@ static void kconsole_line_cursor_render_at(tty_t *t, uint32_t cell_x, uint32_t c
             fb->clear_tile(cx, cy, t->bgcolor);
         }
 
-        //Если в ячейке был символ текста — перерисовываем его родным цветом
+        //Если в ячейке был символ текста - перерисовываем его родным цветом
         if (!console_delegated && original_char != ' ' && original_char != '\0')
         {
             if (fb && fb->draw_codepoint) fb->draw_codepoint(cx, cy, original_char, original_fg);
@@ -760,7 +760,7 @@ static void kconsole_line_cursor_render_at(tty_t *t, uint32_t cell_x, uint32_t c
     __asm__ __volatile__("mov %0, %%cr3" : : "r"(old_cr3));
 }
 
-//Ячейка курсора строки Ring-3 по якорю и смещению внутри строки (используется и из syscalls.c — перерисовка глифа при смене cursor_code)
+//Ячейка курсора строки Ring-3 по привязке и смещению внутри строки (используется и из syscalls.c - перерисовка глифа при смене cursor_code)
 void kconsole_line_cursor_cell_to(tty_t *t, uint32_t *cell_x, uint32_t *cell_y)
 {
     if (!t)
@@ -1069,7 +1069,7 @@ void kernel_stdout_write_char_to(tty_t *t, char c, uint32_t color)
     if (!fb || !t) return;
     uint8_t b = (uint8_t)c;
 
-    //ANSI state machine — байтовый, как и раньше (состояние - в tty)
+    //ANSI state machine - байтовый, как и раньше (состояние - в tty)
     if (t->ansi_state == ANSI_STATE_NORMAL)
     {
         if (b == 0x1B)

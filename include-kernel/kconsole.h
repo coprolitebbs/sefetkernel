@@ -66,7 +66,7 @@ typedef struct
 {
     uint32_t codepoint;   //Unicode codepoint, 0 = пусто
     uint32_t color;
-    uint32_t bg;        //0xFFFFFFFF = прозрачно, иначе — заливка
+    uint32_t bg;        //0xFFFFFFFF = прозрачно, иначе - заливка
 } console_cell_t;
 
 

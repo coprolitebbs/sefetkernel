@@ -3006,7 +3006,7 @@ void syscalls_table_init(void)
     syscalls_table[SYS_GETSU].func  = &systemcall_get_su;
     //Номер управляющего терминала текущей задачи (оконный фундамент)
     syscalls_table[SYS_GET_TTY_ID].func = &systemcall_get_tty_id;
-    //Оконная подсистема: функции ддля работы с WM и управление процессами (wm_user.c)
+    //Оконная подсистема: функции для работы с WM и управление процессами (wm_user.c)
     syscalls_table[SYS_WM_IOCTL].func = &systemcall_wm_ioctl;
     syscalls_table[SYS_PROC].func     = &systemcall_proc;
 }
