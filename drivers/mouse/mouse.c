@@ -522,6 +522,10 @@ static int mouse_api_poll(mouse_state_t *out)
             out->dy = 0;
             out->buttons = cur_buttons;
             out->device_count = mouse_dev_count;
+            //Учет нажатий отдаем и вложенному вызову (ABI v3)
+            out->press_seq = press_total;
+            out->press_x   = press_lx;
+            out->press_y   = press_ly;
         }
         return 0;
     }
@@ -556,6 +560,10 @@ static int mouse_api_poll(mouse_state_t *out)
         out->dy = (int16_t)acc_dy;
         out->buttons = cur_buttons;
         out->device_count = mouse_dev_count;
+        //Учет нажатий для клиентов SYS_MOUSE_GET/POLL (ABI v3)
+        out->press_seq = press_total;
+        out->press_x   = press_lx;
+        out->press_y   = press_ly;
     }
     api_poll_busy = 0;
     __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");

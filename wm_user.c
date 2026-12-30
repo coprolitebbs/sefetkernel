@@ -864,6 +864,10 @@ static uint32_t wm_mouse_press_seq = 0;
 static uint32_t wm_mouse_prev_buttons = 0;
 static int32_t  wm_mouse_press_x = 0;
 static int32_t  wm_mouse_press_y = 0;
+//Тик, в котором учтена последняя пачка нажатий (для поля press_tick страницы):
+//WM меряет окно двойного клика между тиками нажатий - независимо от того,
+//как давно он сам опрашивал страницу
+static uint32_t wm_mouse_press_tick = 0;
 
 //Срез накопительного счетчика нажатий драйвера (get_press_stats) на прошлом
 //учете. Дельта между срезами - нажатия, произошедшие с прошлого учета:
@@ -897,6 +901,7 @@ void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
                 wm_mouse_press_seq += delta;
                 wm_mouse_press_x = px;
                 wm_mouse_press_y = py;
+                wm_mouse_press_tick = tick_count;
             }
             wm_mouse_press_total = total;
             __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
@@ -912,6 +917,7 @@ void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
         wm_mouse_press_seq++;
         wm_mouse_press_x = x;
         wm_mouse_press_y = y;
+        wm_mouse_press_tick = tick_count;
     }
     wm_mouse_prev_buttons = buttons;
     __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
@@ -934,6 +940,7 @@ void wm_mouse_sh_publish(int32_t x, int32_t y, uint32_t buttons, uint32_t device
     h->press_x      = (uint32_t)wm_mouse_press_x;
     h->press_y      = (uint32_t)wm_mouse_press_y;
     h->press_seq    = wm_mouse_press_seq;
+    h->press_tick   = wm_mouse_press_tick;
     h->tick_count   = tick_count;
     if (changed)
     {

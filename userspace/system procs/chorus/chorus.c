@@ -115,11 +115,14 @@
 //Двойной клик по ярлыкам
 //Окно двойного клика в миллисекундах: ключ wm/double_click_ms
 //в /config/wm/config.cfg, пересчитывается в тики таймера при загрузке
-//конфига (1 тик PIT = 10 мс). Дистанция между нажатиями в пикселях
+//конфига (1 тик PIT = 10 мс).
+//Пиксельная дистанция между нажатиями не проверяется:
+//Ярлык определяется попаданием обоих нажатий в один и тот же ярлык
+//(габарит = иконка + подложка подписи), этого достаточно.
+//Разброс позиций пишется в отладочный лог (dx/dy) для диагностики
 #define DC_MS_DEFAULT      500
 #define DC_MS_MIN          30
 #define DC_MS_MAX          1500
-#define DC_DIST            16
 
 //--- Состояние ---
 
@@ -289,11 +292,12 @@ static uint32_t          cur_cursor = UGUI_CURSOR_ARROW;
 
 //Двойной клик по ярлыкам
 static int               last_press_sc = -1;
+//Тиковая метка последнего нажатия:
+//На странице мыши это тик, в котором ядро учло нажатие - окно двойного клика не растягивается
+//задержками цикла WM и спавнами (блокировка планировщика)
 static uint32_t          last_press_ticks = 0;
 static int16_t           last_press_x = 0, last_press_y = 0;
-//Срез счетчика нажатий левой кнопки ядра (поле press_seq разделяемой
-//страницы мыши) на прошлом опросе. Нажатия детектируются по дельте счетчика,
-//поэтому клик, целиком легший между двумя опросами страницы, не теряется
+//Срез счетчика нажатий левой кнопки (поле press_seq разделяемой страницы мыши
 static uint32_t          last_press_seq = 0;
 
 //Текстовый курсор focused-окна (рисует сам WM)
@@ -1093,11 +1097,16 @@ static int open_window(chorus_shortcut_t *sc)
         //GUI-ярлык: Слот tty без окна, спавн, процесс в таблицу скрытых.
         //Слот закроется в главном цикле, когда процесс умрет
         int slot = utty_tty_open_sized(WM_TTY_AUTO, cols, rows);
-        if (slot < 0) return -1;
+        if (slot < 0)
+        {
+            ch_dbg("open(gui): no tty slot\n");
+            return -1;
+        }
 
         int pid = utty_tty_spawn((uint32_t)slot, exec, NULL);
         if (pid < 0)
         {
+            ch_dbg("open(gui): spawn failed\n");
             utty_tty_close((uint32_t)slot);
             return -1;
         }
@@ -1109,6 +1118,7 @@ static int open_window(chorus_shortcut_t *sc)
         }
         if (bp < 0)
         {
+            ch_dbg("open(gui): bgprocs full\n");
             uproc_killtree((uint32_t)pid);
             utty_tty_close((uint32_t)slot);
             return -1;
@@ -1120,11 +1130,16 @@ static int open_window(chorus_shortcut_t *sc)
     }
 
     int slot = utty_tty_open_sized(WM_TTY_AUTO, cols, rows);
-    if (slot < 0) return -1;
+    if (slot < 0)
+    {
+        ch_dbg("open: no tty slot\n");
+        return -1;
+    }
 
     int idx = win_by_slot((uint32_t)slot);
     if (idx < 0)
     {
+        ch_dbg("open: no window slot\n");
         utty_tty_close((uint32_t)slot);
         return -1;
     }
@@ -1132,6 +1147,7 @@ static int open_window(chorus_shortcut_t *sc)
     int pid = utty_tty_spawn((uint32_t)slot, exec, NULL);
     if (pid < 0)
     {
+        ch_dbg("open: spawn failed\n");
         utty_tty_close((uint32_t)slot);
         return -1;
     }
@@ -1774,7 +1790,7 @@ static void composite_region(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 
 //--- Ввод: мышь ---
 
-static void handle_press(int16_t mx, int16_t my, int force_double)
+static void handle_press(int16_t mx, int16_t my, int force_double, uint32_t ptick)
 {
     {
         char b[96]; int p = 0;
@@ -1845,12 +1861,33 @@ static void handle_press(int16_t mx, int16_t my, int force_double)
     }
     if (si >= 0)
     {
-        uint32_t t = get_ticks();
+        //Двойной клик:
+        //Тот же ярлык в окне времени от тика нажатия.
         int is_double = (force_double ||
                          (si == last_press_sc &&
-                          t - last_press_ticks <= cfg_dbl_ticks &&
-                          (mx - last_press_x) <= DC_DIST && (last_press_x - mx) <= DC_DIST &&
-                          (my - last_press_y) <= DC_DIST && (last_press_y - my) <= DC_DIST));
+                          ptick - last_press_ticks <= cfg_dbl_ticks));
+
+        //Диагностика решения (debug_log=1 -> /chorus.log):
+        //dt - тики между нажатиями, dx/dy - разброс позиций нажатий,
+        //f - нажатия пачкой (force), D - признан двойным
+        {
+            char b[128]; int p = 0;
+            int adx = (int)mx - (int)last_press_x; if (adx < 0) adx = -adx;
+            int ady = (int)my - (int)last_press_y; if (ady < 0) ady = -ady;
+            strcpy(b, "dbl si="); p = 7;
+            uitoa((unsigned int)si, b + p, 10); p += strlen(b + p);
+            strcpy(b + p, " dt="); p += 4;
+            uitoa(ptick - last_press_ticks, b + p, 10); p += strlen(b + p);
+            strcpy(b + p, " dx="); p += 4;
+            uitoa((unsigned int)adx, b + p, 10); p += strlen(b + p);
+            strcpy(b + p, " dy="); p += 4;
+            uitoa((unsigned int)ady, b + p, 10); p += strlen(b + p);
+            strcpy(b + p, " f="); p += 3;
+            b[p++] = force_double ? '1' : '0';
+            b[p++] = is_double ? 'D' : '-';
+            b[p++] = '\n'; b[p] = 0;
+            ch_dbg(b);
+        }
 
         if (sel_sc != si)
         {
@@ -1864,13 +1901,17 @@ static void handle_press(int16_t mx, int16_t my, int force_double)
         }
 
         last_press_sc = si;
-        last_press_ticks = t;
+        last_press_ticks = ptick;
         last_press_x = mx;
         last_press_y = my;
 
         if (is_double)
         {
-            open_window(&scs[si]);
+            if (open_window(&scs[si]) < 0)
+            {
+                //Запуск не удался (нет слота tty/окна, спавн отклонен).
+                ch_dbg("dbl: open_window failed\n");
+            }
             last_press_sc = -1;   //Следующий клик - заново одиночный
         }
         return;
@@ -2077,6 +2118,7 @@ static void handle_mouse(void)
     u_mouse_state_t ms;
     uint32_t press_seq = last_press_seq;
     int16_t press_px = 0, press_py = 0;
+    uint32_t press_pt = 0;
     if (mouse_sh)
     {
         //Разделяемая мышь: Срез состояния страницы.
@@ -2093,6 +2135,7 @@ static void handle_mouse(void)
             press_seq       = mouse_sh->press_seq;
             press_px        = (int16_t)mouse_sh->press_x;
             press_py        = (int16_t)mouse_sh->press_y;
+            press_pt        = mouse_sh->press_tick;
             if (gen == mouse_sh->dirty_generation) break;
         }
         //Мыши нет (драйвер не поднялся) либо первый тик еще не прошел:
@@ -2103,19 +2146,19 @@ static void handle_mouse(void)
     {
         //Фолбэк: Опрос через syscall
         if (u_mouse_poll(&ms) != 0) return;
+        if (ms.device_count == 0) return;
+        press_seq = ms.press_seq;
+        press_px  = ms.press_x;
+        press_py  = ms.press_y;
+        press_pt  = get_ticks();   //тик нажатия не известен - тик опроса
     }
     have_mouse = 1;
 
-    //Нажатия левой кнопки с прошлого опроса: дельта счетчика ядра.
-    //Клик, у которого фаза нажатия целиком легла между двумя опросами страницы,
-    //не пропадает. Фолбэк SYS_MOUSE_POLL счетчик не отдает, там нажатие
-    //остается переходом состояния кнопки между соседними опросами
-    uint32_t press_delta = 0;
-    if (mouse_sh)
-    {
-        press_delta = press_seq - last_press_seq;
-        last_press_seq = press_seq;
-    }
+    //Нажатия левой кнопки с прошлого опроса:
+    //Дельта счетчика (страница - учет ядра, фолбэк - накопительный счетчик драйвера).
+    //Клик, у которого фаза нажатия целиком легла между двумя опросами, не пропадает
+    uint32_t press_delta = press_seq - last_press_seq;
+    last_press_seq = press_seq;
 
     int16_t nx = ms.x, ny = ms.y;
     uint8_t btn = ms.buttons;
@@ -2353,30 +2396,26 @@ static void handle_mouse(void)
         return;
     }
 
-    //Нажатие: счетчик ядра (страница) либо переход состояния (фолбэк).
+    //Нажатие: дельта счетчика (страница - учет ядра, фолбэк - драйвер).
     //Несколько нажатий в одном промежутке (дельта 2 и больше) - двойной клик:
-    //оба нажатия легли между соседними опросами страницы
-    int pressed;
-    if (mouse_sh) pressed = (press_delta != 0);
-    else          pressed = ((btn & U_MOUSE_BTN_LEFT) && !(last_buttons & U_MOUSE_BTN_LEFT));
+    //оба нажатия легли между соседними опросами
+    int pressed = (press_delta != 0);
 
-    //Позиция нажатия:
-    //Страница отдает позицию курсора на момент перехода кнопки
-    //(замер делается ядром в тике нажатия, до движения курсора до очередного кадра),
-    //фолбэку остается позиция кадра, как раньше.
-    int16_t px = mouse_sh ? press_px : mouse_x;
-    int16_t py = mouse_sh ? press_py : mouse_y;
+    //Позиция нажатия: Замер драйвера по пакету нажатия
+    //(и на странице, и в фолбэке SYS_MOUSE_POLL - ABI v3)
+    int16_t px = press_px;
+    int16_t py = press_py;
 
     if (btn & U_MOUSE_BTN_LEFT)
     {
-        if (pressed) handle_press(px, py, press_delta >= 2);
+        if (pressed) handle_press(px, py, press_delta >= 2, press_pt);
         else         handle_hold(mouse_x, mouse_y);
     }
     else if (pressed)
     {
         //Клик целиком лег между опросами: кнопка уже отпущена,
         //обрабатываем нажатие и отпускание одной парой
-        handle_press(px, py, press_delta >= 2);
+        handle_press(px, py, press_delta >= 2, press_pt);
         handle_release(mouse_x, mouse_y);
     }
     else if (last_buttons & U_MOUSE_BTN_LEFT)
@@ -2618,6 +2657,13 @@ int main(int argc, char *argv[])
         //Срез счетчика нажатий на старте: клики до запуска WM
         //не должны открывать окна (дельта от нуля была бы ложным нажатием)
         last_press_seq = mouse_sh->press_seq;
+    }
+    else
+    {
+        //Фолбэк SYS_MOUSE_POLL: Тот же срез по счетчику драйвера (ABI v3) -
+        //клики в glogin до запуска WM не должны считаться нажатием
+        u_mouse_state_t ms0;
+        if (u_mouse_poll(&ms0) == 0) last_press_seq = ms0.press_seq;
     }
 
     ch_dbg("chorus: Запущен\n");

@@ -2909,7 +2909,11 @@ void systemcall_mouse_poll(struct regs *r)
         r->eax = (uint32_t)-1;
         return;
     }
+    //Обнуление страхует от драйвера, собранного со старым ABI:
+    //не заполнившего хвост (press_*), клиент увидит константу 0
+    //вместо мусора - дельта 0
     mouse_state_t st;
+    memset(&st, 0, sizeof(st));
     mouse_driver_api->poll(&st);
     *dst = st;
     r->eax = 0;

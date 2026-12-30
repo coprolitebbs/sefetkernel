@@ -131,6 +131,25 @@ void load_user_program(task_t *task,uint32_t virt_addr,uint8_t *program,uint32_t
 //Планировщик (вызывается из обработчика таймера)
 void schedule(struct regs *r)
 {
+    //Опрос мыши держим до проверки блокировки планировщика
+    if (mouse_driver_api && mouse_driver_api->enabled && mouse_driver_api->poll)
+    {
+        uint32_t efl;
+        __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(efl) :: "memory");
+
+        mouse_state_t ms;
+        mouse_driver_api->poll(&ms);
+        //Счетчик нажатий левой кнопки (ABI v3, дельта накопительного
+        //счетчика драйвера) + тик учета - разделяемая страница публикует
+        //все вместе, WM меряет окно двойного клика между тиками нажатий
+        wm_mouse_note_buttons(ms.x, ms.y, ms.buttons);
+        //Разделяемая мышь: Зеркало курсора в страницу WM
+        //(страница не выделена - не работаем, WM читает x/y/buttons без syscall)
+        wm_mouse_sh_publish(ms.x, ms.y, ms.buttons, ms.device_count);
+
+        __asm__ __volatile__("pushl %0; popfl" : : "r"(efl) : "memory");
+    }
+
     //Блокировка планировщика обязана работать и вне ветки IRQ0:
     //sys_yield из драйверов (ожидание движка GP в geodegx, циклы kbd и sound) попадает
     //сюда из syscall-контекста, где секция смены режима/spawn держит lock
@@ -160,22 +179,6 @@ void schedule(struct regs *r)
 
     //Вызываем сборщик мусора ядра
     cleanup_tasks();
-
-    //Единый курсор живет внутри mouse.drv (модель Windows), ядро просто дергает poll(),
-    //чтобы AUX-буфер 8042 вычитывался даже тогда, когда приложения не звали SYS_MOUSE_*.
-    //Неблокирующе, вызывается под cli
-    if (mouse_driver_api && mouse_driver_api->enabled && mouse_driver_api->poll)
-    {
-        mouse_state_t ms;
-        mouse_driver_api->poll(&ms);
-        //Счетчик нажатий левой кнопки:
-        //Наращивается по переходу состояния на каждом тике, в момент нажатия
-        //запоминается позиция курсора, разделяемая страница публикует все вместе
-        wm_mouse_note_buttons(ms.x, ms.y, ms.buttons);
-        //Разделяемая мышь: Зеркало курсора в страницу WM
-        //(страница не выделена - не работаем, WM читает x/y/buttons без syscall)
-        wm_mouse_sh_publish(ms.x, ms.y, ms.buttons, ms.device_count);
-    }
 
     //Ищем следующую готовую задачу Ring 3 в кольце очереди
     task_t *next_task = NULL;

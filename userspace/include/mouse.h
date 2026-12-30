@@ -46,6 +46,10 @@ typedef struct
     int16_t dx, dy;    //дельта, накопленная с предыдущего вызова u_mouse_poll
     uint8_t buttons;
     uint8_t device_count;
+    //ABI v3: Точный учет нажатий левой кнопки.
+    //press_seq - накопительный счетчик переходов bit0 0->1 на уровне пакетов драйвера
+    uint32_t press_seq;
+    int16_t  press_x, press_y;
 } u_mouse_state_t;
 
 //Текущая позиция курсора и кнопки. Возвращает 0 при успехе, -1 — если
