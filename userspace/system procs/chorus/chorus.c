@@ -112,8 +112,13 @@
 #define CH_KEY_F3          0x3D
 #define CH_KEY_F5          0x3F
 
-//Двойной клик
-#define DC_TICKS           36
+//Двойной клик по ярлыкам
+//Окно двойного клика в миллисекундах: ключ wm/double_click_ms
+//в /config/wm/config.cfg, пересчитывается в тики таймера при загрузке
+//конфига (1 тик PIT = 10 мс). Дистанция между нажатиями в пикселях
+#define DC_MS_DEFAULT      500
+#define DC_MS_MIN          30
+#define DC_MS_MAX          1500
 #define DC_DIST            12
 
 //--- Состояние ---
@@ -224,6 +229,9 @@ static uint32_t          cfg_term_bg    = 0x00101820;
 //Пока окно тащат или меняют размер, рисуется только его рамка - окно целиком не перерисовывается.
 //Ключ [wm] outline_drag в /config/wm/config.cfg (1 = вкл)
 static int               cfg_outline_drag = 1;
+//Окно двойного клика ярлыков в тиках таймера (1 тик PIT = 10 мс):
+//считается из ключа wm/double_click_ms в /config/wm/config.cfg
+static uint32_t          cfg_dbl_ticks = DC_MS_DEFAULT / 10;
 static char              cfg_shell[128];
 static char              cfg_wallpaper[128];
 static char              cfg_wallpaper_flag[16];
@@ -283,6 +291,10 @@ static uint32_t          cur_cursor = UGUI_CURSOR_ARROW;
 static int               last_press_sc = -1;
 static uint32_t          last_press_ticks = 0;
 static int16_t           last_press_x = 0, last_press_y = 0;
+//Срез счетчика нажатий левой кнопки ядра (поле press_seq разделяемой
+//страницы мыши) на прошлом опросе. Нажатия детектируются по дельте счетчика,
+//поэтому клик, целиком легший между двумя опросами страницы, не теряется
+static uint32_t          last_press_seq = 0;
 
 //Текстовый курсор focused-окна (рисует сам WM)
 static int               cur_shown = 0;
@@ -1754,7 +1766,7 @@ static void composite_region(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 
 //--- Ввод: мышь ---
 
-static void handle_press(int16_t mx, int16_t my)
+static void handle_press(int16_t mx, int16_t my, int force_double)
 {
     {
         char b[96]; int p = 0;
@@ -1824,10 +1836,11 @@ static void handle_press(int16_t mx, int16_t my)
     if (si >= 0)
     {
         uint32_t t = get_ticks();
-        int is_double = (si == last_press_sc &&
-                         t - last_press_ticks <= DC_TICKS &&
-                         (mx - last_press_x) <= DC_DIST && (last_press_x - mx) <= DC_DIST &&
-                         (my - last_press_y) <= DC_DIST && (last_press_y - my) <= DC_DIST);
+        int is_double = (force_double ||
+                         (si == last_press_sc &&
+                          t - last_press_ticks <= cfg_dbl_ticks &&
+                          (mx - last_press_x) <= DC_DIST && (last_press_x - mx) <= DC_DIST &&
+                          (my - last_press_y) <= DC_DIST && (last_press_y - my) <= DC_DIST));
 
         if (sel_sc != si)
         {
@@ -2052,6 +2065,7 @@ static void update_cursor_shape(void)
 static void handle_mouse(void)
 {
     u_mouse_state_t ms;
+    uint32_t press_seq = last_press_seq;
     if (mouse_sh)
     {
         //Разделяемая мышь: Срез состояния страницы.
@@ -2065,6 +2079,7 @@ static void handle_mouse(void)
             ms.y            = (int16_t)mouse_sh->y;
             ms.buttons      = (uint8_t)mouse_sh->buttons;
             ms.device_count = (uint8_t)mouse_sh->device_count;
+            press_seq       = mouse_sh->press_seq;
             if (gen == mouse_sh->dirty_generation) break;
         }
         //Мыши нет (драйвер не поднялся) либо первый тик еще не прошел:
@@ -2077,6 +2092,17 @@ static void handle_mouse(void)
         if (u_mouse_poll(&ms) != 0) return;
     }
     have_mouse = 1;
+
+    //Нажатия левой кнопки с прошлого опроса: дельта счетчика ядра.
+    //Клик, у которого фаза нажатия целиком легла между двумя опросами страницы,
+    //не пропадает. Фолбэк SYS_MOUSE_POLL счетчик не отдает, там нажатие
+    //остается переходом состояния кнопки между соседними опросами
+    uint32_t press_delta = 0;
+    if (mouse_sh)
+    {
+        press_delta = press_seq - last_press_seq;
+        last_press_seq = press_seq;
+    }
 
     int16_t nx = ms.x, ny = ms.y;
     uint8_t btn = ms.buttons;
@@ -2314,10 +2340,24 @@ static void handle_mouse(void)
         return;
     }
 
+    //Нажатие: счетчик ядра (страница) либо переход состояния (фолбэк).
+    //Несколько нажатий в одном промежутке (дельта 2 и больше) - двойной клик:
+    //оба нажатия легли между соседними опросами страницы
+    int pressed;
+    if (mouse_sh) pressed = (press_delta != 0);
+    else          pressed = ((btn & U_MOUSE_BTN_LEFT) && !(last_buttons & U_MOUSE_BTN_LEFT));
+
     if (btn & U_MOUSE_BTN_LEFT)
     {
-        if (!(last_buttons & U_MOUSE_BTN_LEFT)) handle_press(mouse_x, mouse_y);
-        else                                    handle_hold(mouse_x, mouse_y);
+        if (pressed) handle_press(mouse_x, mouse_y, press_delta >= 2);
+        else         handle_hold(mouse_x, mouse_y);
+    }
+    else if (pressed)
+    {
+        //Клик целиком лег между опросами: кнопка уже отпущена,
+        //обрабатываем нажатие и отпускание одной парой
+        handle_press(mouse_x, mouse_y, press_delta >= 2);
+        handle_release(mouse_x, mouse_y);
     }
     else if (last_buttons & U_MOUSE_BTN_LEFT)
     {
@@ -2467,6 +2507,12 @@ static void load_config(void)
     cfg_term_bg    = cfg_read_hex(cfg, "wm", "term_bg", cfg_term_bg);
     cfg_outline_drag = cfg_read_int(cfg, "wm", "outline_drag", 1);
     cfg_debug_log  = cfg_read_int(cfg, "wm", "debug_log", 0);
+    //Окно двойного клика ярлыков: миллисекунды между двумя нажатиями.
+    //Клампится в допустимые пределы и переводится в тики таймера (10 мс за тик)
+    int dbl_ms = cfg_read_int(cfg, "wm", "double_click_ms", DC_MS_DEFAULT);
+    if (dbl_ms < DC_MS_MIN) dbl_ms = DC_MS_MIN;
+    if (dbl_ms > DC_MS_MAX) dbl_ms = DC_MS_MAX;
+    cfg_dbl_ticks = (uint32_t)((dbl_ms + 9) / 10);
     cfg_close(cfg);
 }
 
@@ -2546,6 +2592,13 @@ int main(int argc, char *argv[])
         mouse_sh = (const volatile wm_mouse_shdr_t *)mm.sh_va;
     }
     ch_dbg(mouse_sh ? "chorus: Мышь замаплена напрямую\n" : "chorus: Мышь через SYS_MOUSE_POLL\n");
+
+    if (mouse_sh)
+    {
+        //Срез счетчика нажатий на старте: клики до запуска WM
+        //не должны открывать окна (дельта от нуля была бы ложным нажатием)
+        last_press_seq = mouse_sh->press_seq;
+    }
 
     ch_dbg("chorus: Запущен\n");
 

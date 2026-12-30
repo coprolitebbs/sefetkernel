@@ -91,4 +91,9 @@ void wm_tty_sh_release(uint32_t slot);
 //после опроса mouse.drv, физическую страницу выделяет WM_OP_MOUSE_MAP)
 void wm_mouse_sh_publish(int32_t x, int32_t y, uint32_t buttons, uint32_t device_count);
 
+//Учет нажатий левой кнопки для поля press_seq разделяемой страницы
+//(вызывается из schedule() сразу после опроса mouse.drv):
+//Счетчик наращивается при переходе кнопки из отпущенной в нажатую.
+void wm_mouse_note_buttons(uint32_t buttons);
+
 #endif

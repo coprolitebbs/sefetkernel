@@ -852,6 +852,24 @@ void wm_tty_sh_release(uint32_t slot)
 //Страница паркуется на время жизни системы (4 КБ)
 static uint32_t wm_mouse_sh_phys = 0;
 
+//Счетчик нажатий левой кнопки (поле press_seq разделяемой страницы):
+//наращивается при переходе кнопки из отпущенной в нажатую по тиковому
+//опросу mouse.drv в schedule(). Срез счетчика позволяет WM детектировать
+//нажатия, у которых фаза кнопки легла целиком между двумя опросами страницы
+//(клик короче периода опроса WM не пропадает)
+static uint32_t wm_mouse_press_seq = 0;
+static uint32_t wm_mouse_prev_buttons = 0;
+
+//Учет нажатий левой кнопки (вызывается из schedule() после опроса mouse.drv)
+void wm_mouse_note_buttons(uint32_t buttons)
+{
+    if (!(wm_mouse_prev_buttons & 1u) && (buttons & 1u))
+    {
+        wm_mouse_press_seq++;
+    }
+    wm_mouse_prev_buttons = buttons;
+}
+
 //Публикация состояния курсора.
 //Поля пишутся каждый тик (tick_count - живость страницы), версия увеличивается только при изменении
 //состояния - покоящаяся мышь не дергает страницу
@@ -866,6 +884,7 @@ void wm_mouse_sh_publish(int32_t x, int32_t y, uint32_t buttons, uint32_t device
     h->y            = (uint32_t)y;
     h->buttons      = buttons;
     h->device_count = device_count;
+    h->press_seq    = wm_mouse_press_seq;
     h->tick_count   = tick_count;
     if (changed)
     {
