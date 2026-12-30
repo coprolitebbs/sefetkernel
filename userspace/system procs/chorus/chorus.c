@@ -131,6 +131,9 @@ typedef struct
     int      used;
     uint32_t tty_id;
     uint32_t pid;
+    //Счетчик подряд идущих сканов PROC_OP_LIST, в которых pid не найден.
+    //Окно закрывается только после CH_PROC_MISS_MAX подтверждений
+    uint32_t miss;
     char     name[32];              //заголовок окна
     //Геометрия (пиксели экрана)
     int32_t  x, y, w, h;
@@ -189,6 +192,7 @@ typedef struct
     int      used;
     uint32_t pid;
     uint32_t slot;
+    uint32_t miss;                  //подряд идущие сканы без pid (см. wins[].miss)
 } chorus_bgproc_t;
 
 static chorus_win_t      wins[WM_MAX_WINDOWS];
@@ -1143,6 +1147,7 @@ static int open_window(chorus_shortcut_t *sc)
         bgprocs[bp].used = 1;
         bgprocs[bp].pid  = (uint32_t)pid;
         bgprocs[bp].slot = (uint32_t)slot;
+        bgprocs[bp].miss = 0;
         {
             char b[96]; int p = 0;
             strcpy(b, "win open(gui) slot="); p = 19;
@@ -1275,7 +1280,7 @@ static void close_window(int idx, const char *why)
 
     {
         char b[128]; int p = 0;
-        strcpy(b, "win close #"); p = 12;
+        strcpy(b, "win close #"); p = 11;
         uitoa((unsigned int)idx, b + p, 10); p += strlen(b + p);
         strcpy(b + p, " why="); p += 5;
         if (why) { while (*why && p < 100) b[p++] = *why++; }
@@ -2579,6 +2584,10 @@ static void update_cursor_state(chorus_win_t *w, const wm_tty_info_t *info)
 
 #define CH_PROCS_MAX         64
 #define CH_PROCS_SCAN_TICKS  8
+//Сколько подряд сканов подряд pid должен отсутствовать в списке PROC_OP_LIST,
+//прежде чем окно закроется как "процесс умер". Один сбойный скан
+//(гонка обхода кольца задач в ядре) - не приговор
+#define CH_PROC_MISS_MAX     3
 static wm_proc_info_t    ch_procs[CH_PROCS_MAX];
 //Скан списка процессов: раз в CH_PROCS_SCAN_TICKS тиков,
 //между сканами проверки идут по последнему срезу (proc_scan_n)
@@ -2767,60 +2776,87 @@ int main(int argc, char *argv[])
         handle_mouse();
 
         //4) Завершенные дочерние процессы: Приложение завершилось - окно закрывается.
-        //Список - раз в CH_PROCS_SCAN_TICKS тиков, сбой - пропуск проверки
+        //Список - раз в CH_PROCS_SCAN_TICKS тиков, сбой - пропуск проверки.
+        //Приговор выносится только после CH_PROC_MISS_MAX подряд подтвержденных сканов
         uint32_t now = get_ticks();
+        int scan_fresh = 0;
         if (!proc_scan_ok || now - proc_scan_at >= CH_PROCS_SCAN_TICKS)
         {
             proc_scan_at = now;
+            scan_fresh = 1;
             proc_scan_ok = (uproc_list(ch_procs, CH_PROCS_MAX, &proc_scan_n) == WM_OK);
             if (!proc_scan_ok) ch_dbg("uproc_list failed\n");
         }
-        if (proc_scan_ok)
+        //Счетчик промахов тикает только по свежим сканам
+        if (proc_scan_ok && scan_fresh)
         {
             for (int i = 0; i < WM_MAX_WINDOWS; i++)
             {
-                if (wins[i].used && !ch_proc_alive(proc_scan_n, wins[i].pid))
+                if (!wins[i].used) continue;
+                if (ch_proc_alive(proc_scan_n, wins[i].pid))
                 {
-                    //Диагностика приговора: pid нет в списке (uproc_list
-                    //его не отдал - DAC/усечение) или процесс TERMINATED
-                    uint32_t st = 0xFFFFFFFFu;
-                    int found = 0;
-                    for (uint32_t k = 0; k < proc_scan_n; k++)
-                    {
-                        if (ch_procs[k].pid == wins[i].pid)
-                        {
-                            st = ch_procs[k].state;
-                            found = 1;
-                            break;
-                        }
-                    }
-                    char b[112]; int p = 0;
-                    strcpy(b, "proc dead pid="); p = 14;
-                    uitoa(wins[i].pid, b + p, 10); p += strlen(b + p);
-                    strcpy(b + p, found ? " state=" : " NOT-IN-LIST n=");
-                    p += strlen(b + p);
-                    if (found) { uitoa(st, b + p, 10); p += strlen(b + p); }
-                    else       { uitoa(proc_scan_n, b + p, 10); p += strlen(b + p); }
-                    b[p++] = '\n'; b[p] = 0;
-                    ch_dbg(b);
-                    close_window(i, "proc-dead");
+                    wins[i].miss = 0;
+                    continue;
                 }
+                wins[i].miss++;
+                if (wins[i].miss < CH_PROC_MISS_MAX) continue;
+
+                //Диагностика приговора:
+                //pid нет в списке (uproc_list его не отдал - DAC/усечение) или процесс TERMINATED
+                uint32_t st = 0xFFFFFFFFu;
+                int found = 0;
+                for (uint32_t k = 0; k < proc_scan_n; k++)
+                {
+                    if (ch_procs[k].pid == wins[i].pid)
+                    {
+                        st = ch_procs[k].state;
+                        found = 1;
+                        break;
+                    }
+                }
+                char b[160]; int p = 0;
+                strcpy(b, "proc dead pid="); p = 14;
+                uitoa(wins[i].pid, b + p, 10); p += strlen(b + p);
+                strcpy(b + p, found ? " state=" : " NOT-IN-LIST n=");
+                p += strlen(b + p);
+                if (found) { uitoa(st, b + p, 10); p += strlen(b + p); }
+                else       { uitoa(proc_scan_n, b + p, 10); p += strlen(b + p); }
+                //Дамп pid-ов последнего скана: видно, что именно вернул список
+                strcpy(b + p, " scan["); p += 6;
+                for (uint32_t k = 0; k < proc_scan_n && p < 140; k++)
+                {
+                    if (k) b[p++] = ' ';
+                    uitoa(ch_procs[k].pid, b + p, 10); p += strlen(b + p);
+                }
+                b[p++] = ']';
+                b[p++] = '\n'; b[p] = 0;
+                ch_dbg(b);
+                close_window(i, "proc-dead");
             }
 
             //4b) Умершие процессы GUI-ярлыков: Окно уже закрыто gui_scan по слоту,
             //здесь освобождаем сам слот tty (окна у него не было)
             for (int i = 0; i < SHORTCUTS_MAX; i++)
             {
-                if (bgprocs[i].used && !ch_proc_alive(proc_scan_n, bgprocs[i].pid))
+                if (!bgprocs[i].used) continue;
+                if (ch_proc_alive(proc_scan_n, bgprocs[i].pid))
+                {
+                    bgprocs[i].miss = 0;
+                    continue;
+                }
+                bgprocs[i].miss++;
+                if (bgprocs[i].miss < CH_PROC_MISS_MAX) continue;
                 {
                     char b[96]; int p = 0;
                     strcpy(b, "bgproc dead pid="); p = 16;
                     uitoa(bgprocs[i].pid, b + p, 10); p += strlen(b + p);
+                    strcpy(b + p, " n="); p += 3;
+                    uitoa(proc_scan_n, b + p, 10); p += strlen(b + p);
                     b[p++] = '\n'; b[p] = 0;
                     ch_dbg(b);
-                    utty_tty_close(bgprocs[i].slot);
-                    bgprocs[i].used = 0;
                 }
+                utty_tty_close(bgprocs[i].slot);
+                bgprocs[i].used = 0;
             }
         }
 

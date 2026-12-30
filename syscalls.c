@@ -100,6 +100,8 @@ void systemcall_fill_screen(struct regs *r)
 
 void systemcall_exit(struct regs *r)
 {
+    //Трассировка жизненного цикла в COM: Добровольный exit приложения
+    com_task_event("EXIT", current_task->pid, current_task->name);
     current_task->state = TASK_TERMINATED;
     current_task->esp = 0;
     schedule(r);
@@ -1369,6 +1371,8 @@ void systemcall_spawn_process(struct regs *r)
     }
 
     kernel_schedule_lock = saved_sched_lock;
+    //Трассировка жизненного цикла в COM: Успешный спавн через SYS_SPAWN
+    com_task_event("SPAWN-SYS", new_task->pid, new_task->name);
     r->eax = new_task->pid;
 }
 
@@ -1381,6 +1385,10 @@ void systemcall_wait_process_with_pid(struct regs *r)
     r->eax = -1; //По умолчанию возвращаем ошибку (процесс не найден)
     if (ready_queue)
     {
+        //syscall-контекст (IF=1), обход прерывается IRQ0 -
+        //cleanup_tasks вырезает и освобождает задачу посреди чтения t->next
+        uint32_t ring_efl;
+        TASK_RING_SAVE(ring_efl);
         task_t *start = ready_queue;
         task_t *t = start;
         bool found = false;
@@ -1398,9 +1406,11 @@ void systemcall_wait_process_with_pid(struct regs *r)
         //Если процесс найден в кольце и он еще выполняет свой код, возвращаем статус PROCESS_IS_ACTIVE
         if (found && t->state != TASK_TERMINATED)
         {
+            TASK_RING_RESTORE(ring_efl);
             r->eax = PROCESS_IS_ACTIVE;
             return;
         }
+        TASK_RING_RESTORE(ring_efl);
     }
     //Если процесс успешно завершил работу (сделал SYS_EXIT) и исчез из очереди
     r->eax = 0;

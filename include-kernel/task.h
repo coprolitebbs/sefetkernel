@@ -55,6 +55,20 @@
 #define TASK_TERMINATED 3
 #define TASK_IDLE 4
 
+//Атомарность операций с кольцом задач (ready_queue).
+//Модификация кольца (вставка create_task, вырезание + kfree в cleanup_tasks)
+//выполняется и в контексте IRQ0 (IF=0), и из syscall-контекста (sys_yield,
+//IF=1); обходы кольца в syscall-контексте (PROC_OP_LIST, killtree, wait_pid,
+//WM_OP_TTY_CLOSE, поиск по pid) прерываются IRQ0 посреди обхода: задача
+//вырезается и освобождается, обход читает освобожденную память
+//(use-after-free) или теряет часть кольца - PROC_OP_LIST возвращал
+//неполный список, chorus закрывал только что открытые окна
+//("proc dead pid=N NOT-IN-LIST"). Все обходы и модификации - под cli.
+#define TASK_RING_SAVE(eFl_) \
+    __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(eFl_) :: "memory")
+#define TASK_RING_RESTORE(eFl_) \
+    __asm__ __volatile__("pushl %0; popfl" : : "r"(eFl_) : "memory")
+
 #define PATH_LEN_MAX 4096
 
 //uid задачи, не прошедшей вход в систему.

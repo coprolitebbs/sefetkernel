@@ -184,6 +184,10 @@ void schedule(struct regs *r)
     task_t *next_task = NULL;
     if (ready_queue)
     {
+        //Атомарно: schedule() зовется и из IRQ0 (IF=0), и из sys_yield
+        //(syscall-контекст, IF=1).
+        uint32_t ring_efl;
+        TASK_RING_SAVE(ring_efl);
         //Используем сохраненные копии old_state/old_pid
         //если задача завершилась, cleanup_tasks() уже освободил  ее task_t (kfree)
         task_t *start = (old_task && old_state != TASK_TERMINATED && old_pid != 0) ? old_task->next : ready_queue;
@@ -199,6 +203,7 @@ void schedule(struct regs *r)
             t = t->next;
         }
         while (t != start);
+        TASK_RING_RESTORE(ring_efl);
     }
 
     //Если готовых пользовательских задач нет - уходим в системный idle_task (PID=0)
@@ -428,16 +433,21 @@ task_t* create_task(uint32_t entry)
     task->user_stack = create_user_stack(task);
     //Формируем искусственный стек, как будто задача была остановлена внутри isr_common
     prepare_task_stack(task, entry);
-    //Добавляем в очередь
-    if(!ready_queue)
+    //Добавляем в очередь (вставка прерванной IRQ0-вырезкой из cleanup_tasks разваливала кольцо на два цикла)
     {
-        ready_queue = task;
-        task->next = task;
-    }
-    else
-    {
-        task->next = ready_queue->next;
-        ready_queue->next = task;
+        uint32_t ring_efl;
+        TASK_RING_SAVE(ring_efl);
+        if(!ready_queue)
+        {
+            ready_queue = task;
+            task->next = task;
+        }
+        else
+        {
+            task->next = ready_queue->next;
+            ready_queue->next = task;
+        }
+        TASK_RING_RESTORE(ring_efl);
     }
 
     return task;
@@ -448,6 +458,9 @@ task_t* create_task(uint32_t entry)
 void cleanup_tasks(void)
 {
     if(!ready_queue) return;
+
+    uint32_t ring_efl;
+    TASK_RING_SAVE(ring_efl);
     //Освобождаем PD текущей задачи -> CR3 не должен на неё указывать
     //Принудительно переключаемся на kernel_directory:
     //Там все page tables ядра (identity map, LFB/MMIO, kernel heap) гарантированно живы
@@ -571,6 +584,10 @@ void cleanup_tasks(void)
                 "mov %0, %%cr3" : "=r"(sync_tlb_cr3)
                 : : "memory");
 
+            //Трассировка жизненного цикла в COM: Момент выхода задачи из кольца.
+            //Нормальная смерть: перед этим был "[TASK] EXIT/KILL pid=N".
+            //FREE без EXIT/KILL - задачу вычистило что-то другое (баг)
+            com_task_event("FREE", cur->pid, cur->name);
             kfree(cur);
             cur = next;
             if(!ready_queue) break;
@@ -580,6 +597,7 @@ void cleanup_tasks(void)
         cur = next;
     }
     while(cur != ready_queue);
+    TASK_RING_RESTORE(ring_efl);
 }
 
 static uint32_t create_user_stack(task_t *task)
