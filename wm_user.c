@@ -871,17 +871,12 @@ static int32_t  wm_mouse_press_y = 0;
 //планировщика несколько тиков), пакетный счет драйвера такие клики не теряет
 static uint32_t wm_mouse_press_total = 0;
 
-//Защита от вложенного учета: schedule() зовется и из IRQ0, и из sys_yield
-//(syscall-контекст, IF=1) - IRQ0 посреди syscall-учета не должен задваивать
-//дельту. Счетчик накопительный, пропущенный учет догонит следующий вызов
-static volatile uint8_t wm_press_busy = 0;
-
 //Учет нажатий левой кнопки (вызывается из schedule() после опроса mouse.drv).
-//x/y - позиция курсора, которую отдал опрос этого же тика
+//x/y - позиция курсора, которую отдал опрос этого же тика.
 void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
 {
-    if (wm_press_busy) return;
-    wm_press_busy = 1;
+    uint32_t efl;
+    __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(efl) :: "memory");
 
     //ABI v3: точный счет нажатий на уровне пакетов драйвера.
     //Дельта накопительного счетчика между учетами - все нажатия с прошлого
@@ -904,14 +899,14 @@ void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
                 wm_mouse_press_y = py;
             }
             wm_mouse_press_total = total;
-            wm_press_busy = 0;
+            __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
             return;
         }
     }
 
-    //Фолбэк (ABI < 3): переход кнопки из отпущенной в нажатую по тиковому
-    //срезу. Клики, чья фаза целиком легла в окно без опроса драйвера
-    //(спавн), такой учет не видит - это и есть причина ABI v3
+    //Фолбэк (ABI < 3): Переход кнопки из отпущенной в нажатую по тиковому срезу.
+    //Клики, чья фаза целиком легла в окно без опроса драйвера (спавн), такой учет не видит -
+    //это и есть причина ABI v3
     if (!(wm_mouse_prev_buttons & 1u) && (buttons & 1u))
     {
         wm_mouse_press_seq++;
@@ -919,7 +914,7 @@ void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
         wm_mouse_press_y = y;
     }
     wm_mouse_prev_buttons = buttons;
-    wm_press_busy = 0;
+    __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
 }
 
 //Публикация состояния курсора.

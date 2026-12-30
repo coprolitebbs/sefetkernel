@@ -749,13 +749,21 @@ static void draw_shortcuts(int32_t bx0, int32_t by0, int32_t bx1, int32_t by1)
     }
 }
 
-//Ярлык под точкой (прямоугольник иконки + подпись). -1 = мимо
+//Ярлык под точкой. Габарит - как в draw_shortcuts:
+//Иконка плюс подложка подписи, которая может выступать шире иконки
+//(клик по видимому краю подписи не должен проваливаться в пустой стол).
+//-1 = мимо
 static int sc_at(int16_t mx, int16_t my)
 {
     for (int i = 0; i < sc_count; i++)
     {
         chorus_shortcut_t *sc = &scs[i];
-        if (mx >= sc->x && mx < sc->x + sc->iw &&
+        int32_t lx = sc->x + (sc->iw - sc->lw) / 2;
+        if (lx < 2) lx = 2;
+        int32_t sx0 = (sc->x < lx - 2) ? sc->x : lx - 2;
+        int32_t sx1 = (sc->x + sc->iw > lx + sc->lw + 2)
+                      ? sc->x + sc->iw : lx + sc->lw + 2;
+        if (mx >= sx0 && mx < sx1 &&
                 my >= sc->y && my < sc->y + sc->ih + 14)
         {
             return i;
@@ -1824,8 +1832,10 @@ static void handle_press(int16_t mx, int16_t my, int force_double)
         }
     }
 
-    //2) Ярлыки рабочего стола
-    int si = sc_at(mx, my);
+    //2) Ярлыки рабочего стола.
+    //Попадание проверяем сначала по видимой позиции курсора
+    int si = sc_at(mouse_x, mouse_y);
+    if (si < 0) si = sc_at(mx, my);
     {
         char b[96]; int p = 0;
         strcpy(b, "sc_at="); p = 6;

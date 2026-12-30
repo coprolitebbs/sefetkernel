@@ -364,13 +364,18 @@ static int32_t clampi(int32_t v, int32_t lo, int32_t hi)
 //Забирает AUX-байты из ядерного кольца (их кладут обработчики IRQ1/IRQ12 в isr.c),
 //собирает 3-байтовые пакеты, накапливает дельту.
 // Возвращает 1, если была активность
+//Флаг busy гасит вложенный вызов.
 static volatile uint8_t poll_busy = 0;
 static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
 {
     (void)priv;
 
+    uint32_t efl;
+    __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(efl) :: "memory");
+
     if (poll_busy)
     {
+        __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
         if (out)
         {
             out->dx = 0;
@@ -387,6 +392,8 @@ static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
     //Кольцо еще не создано - порт не трогаем, отдаем последнее состояние кнопок
     if (!rb)
     {
+        poll_busy = 0;
+        __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
         if (out)
         {
             out->dx = 0;
@@ -394,7 +401,6 @@ static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
             out->wheel = 0;
             out->buttons = ps2_last_btns;
         }
-        poll_busy = 0;
         return 0;
     }
 
@@ -472,6 +478,7 @@ static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
     ps2_acc_dx = 0;
     ps2_acc_dy = 0;
     poll_busy = 0;
+    __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
     return had_motion ? 1 : 0;
 }
 
@@ -492,7 +499,7 @@ static uint8_t mouse_dev_count = 0;
 //плюс параллельные задачи могут звать SYS_MOUSE_GET одновременно.
 //Вложенный вызов не должен трогать аккумуляторы курсора.
 //Флаг api_poll_busy делает вложенный вызов безопасным:, только отдает текущее состояние
-//без опроса провайдеров
+//без опроса провайдеров.
 static volatile uint8_t api_poll_busy = 0;
 static int mouse_api_poll(mouse_state_t *out)
 {
@@ -501,8 +508,12 @@ static int mouse_api_poll(mouse_state_t *out)
     mouse_delta_t d = {0, 0, 0, 0};
     int i;
 
+    uint32_t efl;
+    __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(efl) :: "memory");
+
     if (api_poll_busy)
     {
+        __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
         if (out)
         {
             out->x = (int16_t)cur_x;
@@ -547,6 +558,7 @@ static int mouse_api_poll(mouse_state_t *out)
         out->device_count = mouse_dev_count;
     }
     api_poll_busy = 0;
+    __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");
     return 0;                          //0 = ок (курсор всегда валиден)
 }
 
