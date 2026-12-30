@@ -618,7 +618,14 @@ static void ch_dbg(const char *s)
     }
     if (ch_dbg_fd >= 0)
     {
-        u_write(ch_dbg_fd, s, strlen(s));
+        int wr = u_write(ch_dbg_fd, s, strlen(s));
+        if (wr < 0)
+        {
+            //Запись провалилась (нет места?): дальше только COM,
+            //чтобы строки лога не терялись молча
+            u_com_debug("chorus: log write failed, COM only\n");
+            ch_dbg_fd = -2;
+        }
     }
     u_com_debug(s);
 }
@@ -1136,6 +1143,15 @@ static int open_window(chorus_shortcut_t *sc)
         bgprocs[bp].used = 1;
         bgprocs[bp].pid  = (uint32_t)pid;
         bgprocs[bp].slot = (uint32_t)slot;
+        {
+            char b[96]; int p = 0;
+            strcpy(b, "win open(gui) slot="); p = 19;
+            uitoa((unsigned int)slot, b + p, 10); p += strlen(b + p);
+            strcpy(b + p, " pid="); p += 5;
+            uitoa((unsigned int)pid, b + p, 10); p += strlen(b + p);
+            b[p++] = '\n'; b[p] = 0;
+            ch_dbg(b);
+        }
         return 0;
     }
 
@@ -1233,13 +1249,41 @@ static int open_window(chorus_shortcut_t *sc)
     z_order[z_count++] = idx;
     gui_focus_sync();
     dmg_all();
+    {
+        //Диагностика: пара к "win close" - видно, сколько окон реально открывается и как быстро закрывается
+        char b[96]; int p = 0;
+        strcpy(b, "win open #"); p = 10;
+        uitoa((unsigned int)idx, b + p, 10); p += strlen(b + p);
+        strcpy(b + p, " slot="); p += 6;
+        uitoa((unsigned int)slot, b + p, 10); p += strlen(b + p);
+        strcpy(b + p, " pid="); p += 5;
+        uitoa((unsigned int)pid, b + p, 10); p += strlen(b + p);
+        strcpy(b + p, " z="); p += 3;
+        uitoa((unsigned int)z_count, b + p, 10); p += strlen(b + p);
+        b[p++] = '\n'; b[p] = 0;
+        ch_dbg(b);
+    }
     return idx;
 }
 
-static void close_window(int idx)
+//why - источник закрытия для отладочного лога (кнопка close, F3,
+//смерть процесса по скану, исчезновение GUI-слота)
+static void close_window(int idx, const char *why)
 {
     if (idx < 0 || idx >= WM_MAX_WINDOWS || !wins[idx].used) return;
     chorus_win_t *w = &wins[idx];
+
+    {
+        char b[128]; int p = 0;
+        strcpy(b, "win close #"); p = 12;
+        uitoa((unsigned int)idx, b + p, 10); p += strlen(b + p);
+        strcpy(b + p, " why="); p += 5;
+        if (why) { while (*why && p < 100) b[p++] = *why++; }
+        strcpy(b + p, " pid="); p += 5;
+        uitoa(w->pid, b + p, 10); p += strlen(b + p);
+        b[p++] = '\n'; b[p] = 0;
+        ch_dbg(b);
+    }
 
     dmg_all();   //Дырка от окна: Под ним чужие пиксели
 
@@ -1477,7 +1521,7 @@ static void gui_scan(void)
         int idx = win_by_gui_id(id);
         if (!rec->state)
         {
-            if (idx >= 0) close_window(idx);   //клиент умер - окно закрывается
+            if (idx >= 0) close_window(idx, "gui-scan");   //клиент умер - окно закрывается
             continue;
         }
         if (idx >= 0)
@@ -1978,7 +2022,7 @@ static void handle_release(int16_t mx, int16_t my)
         //(toggle_max перерисовывает все окно, но btn_press у него не сбрасывает)
         w->btn_press = -1;
         w->btn_hover = bn;
-        if (btn == 0) close_window(idx);
+        if (btn == 0) close_window(idx, "btn-close");
         else          toggle_max(idx);
         return;
     }
@@ -2472,7 +2516,7 @@ static void handle_keys(void)
         }
         else if (sc == CH_KEY_F3)
         {
-            if (z_count > 0) close_window(z_order[z_count - 1]);
+            if (z_count > 0) close_window(z_order[z_count - 1], "F3");
         }
         else if (sc == CH_KEY_F5)
         {
@@ -2729,6 +2773,7 @@ int main(int argc, char *argv[])
         {
             proc_scan_at = now;
             proc_scan_ok = (uproc_list(ch_procs, CH_PROCS_MAX, &proc_scan_n) == WM_OK);
+            if (!proc_scan_ok) ch_dbg("uproc_list failed\n");
         }
         if (proc_scan_ok)
         {
@@ -2736,7 +2781,29 @@ int main(int argc, char *argv[])
             {
                 if (wins[i].used && !ch_proc_alive(proc_scan_n, wins[i].pid))
                 {
-                    close_window(i);
+                    //Диагностика приговора: pid нет в списке (uproc_list
+                    //его не отдал - DAC/усечение) или процесс TERMINATED
+                    uint32_t st = 0xFFFFFFFFu;
+                    int found = 0;
+                    for (uint32_t k = 0; k < proc_scan_n; k++)
+                    {
+                        if (ch_procs[k].pid == wins[i].pid)
+                        {
+                            st = ch_procs[k].state;
+                            found = 1;
+                            break;
+                        }
+                    }
+                    char b[112]; int p = 0;
+                    strcpy(b, "proc dead pid="); p = 14;
+                    uitoa(wins[i].pid, b + p, 10); p += strlen(b + p);
+                    strcpy(b + p, found ? " state=" : " NOT-IN-LIST n=");
+                    p += strlen(b + p);
+                    if (found) { uitoa(st, b + p, 10); p += strlen(b + p); }
+                    else       { uitoa(proc_scan_n, b + p, 10); p += strlen(b + p); }
+                    b[p++] = '\n'; b[p] = 0;
+                    ch_dbg(b);
+                    close_window(i, "proc-dead");
                 }
             }
 
@@ -2746,6 +2813,11 @@ int main(int argc, char *argv[])
             {
                 if (bgprocs[i].used && !ch_proc_alive(proc_scan_n, bgprocs[i].pid))
                 {
+                    char b[96]; int p = 0;
+                    strcpy(b, "bgproc dead pid="); p = 16;
+                    uitoa(bgprocs[i].pid, b + p, 10); p += strlen(b + p);
+                    b[p++] = '\n'; b[p] = 0;
+                    ch_dbg(b);
                     utty_tty_close(bgprocs[i].slot);
                     bgprocs[i].used = 0;
                 }
