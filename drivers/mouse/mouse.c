@@ -465,6 +465,10 @@ static int mouse_ps2_poll(void *priv, mouse_delta_t *out)
         }
         ps2_last_btns = ps2_pkt[0] & 0x07;      //bit0=L bit1=R bit2=M
         dbg_packets++;
+        //Живые счетчики для диагностики (api.debug2/3): ядро пишет их в COM,
+        //растущий resync = поток байтов потерял границу пакета (потеря байта)
+        api.debug2 = dbg_packets;
+        api.debug3 = dbg_resync;
     }
 
     if (out)

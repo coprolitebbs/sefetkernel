@@ -1690,6 +1690,38 @@ void systemcall_get_system_ticks(struct regs *r)
     r->eax = tick_count;
 }
 
+//SYS_COM_DEBUG (100): ebx = указатель Ring 3 на строку (0 в конце, максимум 160 байт) ->
+//eax = записано байт или -1
+void systemcall_com_debug(struct regs *r)
+{
+    const char *s = (const char *)r->ebx;
+    if (!s || (uint32_t)s < 0x40000000)
+    {
+        r->eax = (uint32_t)-1;
+        return;
+    }
+    //Читаемость user-страниц проверяем порциями по 64 байта,
+    //строка обрезается на 160 байтах
+    uint32_t n = 0;
+    while (n < 160)
+    {
+        uint32_t chunk = (160 - n) < 64 ? (160 - n) : 64;
+        if (!drv_user_check_ptr((uint32_t)(s + n), chunk))
+        {
+            r->eax = (uint32_t)-1;
+            return;
+        }
+        uint32_t i = 0;
+        while (i < chunk && s[n + i] != '\0') i++;
+        n += i;
+        if (i < chunk) break;   //встретили 0 - конец строки
+    }
+    if (n >= 160) n = 160;       //без завершающего 0 - пишем сколько есть
+    //Пишем через comdebug (polling-вывод, безопасно из syscall-контекста)
+    for (uint32_t i = 0; i < n; i++) com_putc(s[i]);
+    r->eax = n;
+}
+
 
 void systemcall_system_halt(struct regs *r)
 {
@@ -2967,6 +2999,7 @@ void syscalls_table_init(void)
     syscalls_table[SYS_CLEAR_TILE].func = &systemcall_framebuffer_clear_tile;
     syscalls_table[SYS_GET_TICKS].func = &systemcall_get_system_ticks;
     syscalls_table[SYS_HALT_OS].func = &systemcall_system_halt;
+    syscalls_table[SYS_COM_DEBUG].func = &systemcall_com_debug;
     syscalls_table[SYS_DUP2].func = &systemcall_dup2;
     syscalls_table[SYS_ISATTY].func = &systemcall_isatty;
     syscalls_table[SYS_KBD_SET_MODE].func = &systemcall_kbd_set_mode;

@@ -600,17 +600,27 @@ static img_loading_struct_t ch_loading =
 
 static int ch_dbg_fd = -1;
 
+//Диагностика: Каждая строка идет и в файл, и в COM-порт.
+
 static void ch_dbg(const char *s)
 {
     if (!cfg_debug_log) return;
     if (ch_dbg_fd < 0)
     {
-        ch_dbg_fd = open("/chorus.log", FS_OPEN_WRITE | FS_OPEN_APPEND);
+        ch_dbg_fd = open("/chorus.log", FS_OPEN_WRITE | FS_OPEN_CREATE | FS_OPEN_APPEND);
+        if (ch_dbg_fd < 0)
+        {
+            //Однократная жалоба в COM -  файловый лог недоступен,
+            //дальше работаем только в COM
+            u_com_debug("chorus: /chorus.log open failed, COM only\n");
+            ch_dbg_fd = -2;
+        }
     }
     if (ch_dbg_fd >= 0)
     {
         u_write(ch_dbg_fd, s, strlen(s));
     }
+    u_com_debug(s);
 }
 
 //--- Обои: Формат канваса, выкладка в канвас через memcpy ---
@@ -1876,6 +1886,8 @@ static void handle_press(int16_t mx, int16_t my, int force_double, uint32_t ptic
             int ady = (int)my - (int)last_press_y; if (ady < 0) ady = -ady;
             strcpy(b, "dbl si="); p = 7;
             uitoa((unsigned int)si, b + p, 10); p += strlen(b + p);
+            strcpy(b + p, " pt="); p += 4;
+            uitoa(ptick, b + p, 10); p += strlen(b + p);
             strcpy(b + p, " dt="); p += 4;
             uitoa(ptick - last_press_ticks, b + p, 10); p += strlen(b + p);
             strcpy(b + p, " dx="); p += 4;
@@ -2144,7 +2156,8 @@ static void handle_mouse(void)
     }
     else
     {
-        //Фолбэк: Опрос через syscall
+        //Фолбэк: Опрос через syscall. ABI v3 отдает вместе с состоянием
+        //накопительный счетчик нажатий и позицию последнего нажатия.
         if (u_mouse_poll(&ms) != 0) return;
         if (ms.device_count == 0) return;
         press_seq = ms.press_seq;
@@ -2400,22 +2413,33 @@ static void handle_mouse(void)
     //Несколько нажатий в одном промежутке (дельта 2 и больше) - двойной клик:
     //оба нажатия легли между соседними опросами
     int pressed = (press_delta != 0);
-
-    //Позиция нажатия: Замер драйвера по пакету нажатия
-    //(и на странице, и в фолбэке SYS_MOUSE_POLL - ABI v3)
+    //Страховка фолбэка: Драйвер без ABI v3 (счетчик всегда 0) -
+    //нажатие ловим переходом кнопки между опросами, позиция - кадра
     int16_t px = press_px;
     int16_t py = press_py;
+    if (!mouse_sh && !pressed &&
+            (btn & U_MOUSE_BTN_LEFT) && !(last_buttons & U_MOUSE_BTN_LEFT))
+    {
+        pressed = 1;
+        px = mouse_x;
+        py = mouse_y;
+    }
+
+    //Тик нажатия: страница отдает тик учета нажатия.
+    //Если поле не живое (0 - страница не публикует тик),
+    //меряем тиком опроса: Лучше слегка неточное окно, чем всегда проваленная проверка времени
+    uint32_t ptref = press_pt ? press_pt : get_ticks();
 
     if (btn & U_MOUSE_BTN_LEFT)
     {
-        if (pressed) handle_press(px, py, press_delta >= 2, press_pt);
+        if (pressed) handle_press(px, py, press_delta >= 2, ptref);
         else         handle_hold(mouse_x, mouse_y);
     }
     else if (pressed)
     {
         //Клик целиком лег между опросами: кнопка уже отпущена,
         //обрабатываем нажатие и отпускание одной парой
-        handle_press(px, py, press_delta >= 2, press_pt);
+        handle_press(px, py, press_delta >= 2, ptref);
         handle_release(mouse_x, mouse_y);
     }
     else if (last_buttons & U_MOUSE_BTN_LEFT)

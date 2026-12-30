@@ -902,6 +902,25 @@ void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
                 wm_mouse_press_x = px;
                 wm_mouse_press_y = py;
                 wm_mouse_press_tick = tick_count;
+                //Диагностика в COM (comdebug.c, вывод polling-овый - безопасен из IRQ)
+                com_puts("[MOUSE] press +");
+                com_puthex(delta);
+                com_puts(" seq=");
+                com_puthex(wm_mouse_press_seq);
+                com_puts(" tick=");
+                com_puthex(tick_count);
+                com_puts(" pos=");
+                com_puthex((uint32_t)(int32_t)px);
+                com_puts(",");
+                com_puthex((uint32_t)(int32_t)py);
+                if (mouse_driver_api->debug3)
+                {
+                    //resync-события драйвера (живой счетчик, api.debug3):
+                    //растет = поток байтов потерял границу пакета
+                    com_puts(" resync=");
+                    com_puthex(mouse_driver_api->debug3);
+                }
+                com_puts("\n");
             }
             wm_mouse_press_total = total;
             __asm__ __volatile__("pushl %0; popfl" :: "r"(efl) : "memory");

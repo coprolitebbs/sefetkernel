@@ -243,6 +243,13 @@ typedef struct
 
 #define SYS_HALT_OS               99
 
+//--- SYS_COM_DEBUG (100): отладочная строка в COM-порт ---
+//ebx = указатель Ring 3 на строку (0 в конце, максимум 160 байт).
+//Пишется в COM как есть (comdebug).
+//Независим от ФС и прав: канал диагностики, когда файловый лог недоступен (нет файла/нет прав).
+//Возврат: eax = число записанных байт или -1 (плохой указатель)
+#define SYS_COM_DEBUG               100
+
 #define KBD_DRIVER_NOT_READY   -2
 #define PROCESS_IS_ACTIVE      -2
 

@@ -90,6 +90,8 @@ int u_spawn(const char *path, const char *cmdline);
 int u_halt_os(void);
 int u_wait_deity(int pid);
 uint32_t get_ticks(void);
+//Отладочная строка в COM-порт (SYS_COM_DEBUG)
+int u_com_debug(const char *s);
 int chdir(const char *path);
 int getcwd(char *buf, uint32_t max_len);
 int stat(const char *path, u_stat_t *st);

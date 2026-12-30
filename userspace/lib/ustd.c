@@ -315,6 +315,14 @@ uint32_t get_ticks(void)
     return t;
 }
 
+//Отладочная строка в COM-порт: Канал диагностики вне файловой системы
+int u_com_debug(const char *s)
+{
+    int ret;
+    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_COM_DEBUG), "b"(s) : "memory");
+    return ret;
+}
+
 
 int chdir(const char *path)
 {
