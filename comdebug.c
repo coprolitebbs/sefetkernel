@@ -74,36 +74,6 @@ void com_puthex(uint32_t val)
     }
 }
 
-void com_putdec(uint32_t val)
-{
-    char buf[11];
-    int i = 10;
-    buf[10] = '\0';
-    if (val == 0) { com_putc('0'); return; }
-    while (val && i > 0)
-    {
-        buf[--i] = '0' + (char)(val % 10);
-        val /= 10;
-    }
-    com_puts(&buf[i]);
-}
-
-//Одна строка трассировки жизненного цикла задачи:
-//"[TASK] EXIT pid=6 name=snake". name может быть NULL
-void com_task_event(const char *event, uint32_t pid, const char *name)
-{
-    com_puts("[TASK] ");
-    com_puts(event);
-    com_puts(" pid=");
-    com_putdec(pid);
-    if (name && name[0])
-    {
-        com_puts(" name=");
-        for (int i = 0; i < 15 && name[i]; i++) com_putc(name[i]);
-    }
-    com_puts("\n");
-}
-
 void com_putstr_hex(const char *label, uint32_t val)
 {
     com_puts(label);

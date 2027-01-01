@@ -604,7 +604,7 @@ static img_loading_struct_t ch_loading =
 
 static int ch_dbg_fd = -1;
 
-//Диагностика: Каждая строка идет и в файл, и в COM-порт.
+//Диагностика: строка идет в файл /chorus.log.
 
 static void ch_dbg(const char *s)
 {
@@ -614,9 +614,7 @@ static void ch_dbg(const char *s)
         ch_dbg_fd = open("/chorus.log", FS_OPEN_WRITE | FS_OPEN_CREATE | FS_OPEN_APPEND);
         if (ch_dbg_fd < 0)
         {
-            //Однократная жалоба в COM -  файловый лог недоступен,
-            //дальше работаем только в COM
-            u_com_debug("chorus: /chorus.log open failed, COM only\n");
+            //Файловый лог недоступен - жалуемся один раз и дальше молчим
             ch_dbg_fd = -2;
         }
     }
@@ -625,13 +623,11 @@ static void ch_dbg(const char *s)
         int wr = u_write(ch_dbg_fd, s, strlen(s));
         if (wr < 0)
         {
-            //Запись провалилась (нет места?): дальше только COM,
-            //чтобы строки лога не терялись молча
-            u_com_debug("chorus: log write failed, COM only\n");
+            //Запись провалилась (нет места?) - дальше молчим,
+            //чтобы не крутить бесконечные попытки записи
             ch_dbg_fd = -2;
         }
     }
-    u_com_debug(s);
 }
 
 //--- Обои: Формат канваса, выкладка в канвас через memcpy ---

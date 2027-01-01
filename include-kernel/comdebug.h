@@ -24,11 +24,6 @@ void com_init(void);
 void com_putc(char c);
 void com_puts(const char *s);
 void com_puthex(uint32_t val);
-//Десятичный вывод беззнакового 32-битного (pid задач в логе жизненного цикла -
-//в тех же числах, что и userspace-логи)
-void com_putdec(uint32_t val);
-//Строка трассировки жизненного цикла задачи: "[TASK] EXIT pid=6 name=snake"
-void com_task_event(const char *event, uint32_t pid, const char *name);
 void com_putstr_hex(const char *label, uint32_t val);
 
 #endif

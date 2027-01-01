@@ -1076,17 +1076,6 @@ static bool wm_proc_visible(task_t *caller, task_t *target)
 void wm_user_kill_task(task_t *t)
 {
     if (!t || t->pid == 0) return;
-    //Трассировка жизненного цикла в COM: кто убил задачу
-    com_puts("[TASK] KILL pid=");
-    com_putdec(t->pid);
-    com_puts(" by=");
-    com_putdec(current_task ? current_task->pid : 0);
-    if (t->name[0])
-    {
-        com_puts(" name=");
-        for (int i = 0; i < 15 && t->name[i]; i++) com_putc(t->name[i]);
-    }
-    com_puts("\n");
     t->state = TASK_TERMINATED;
     if (t->tty_id < TTY_TERMINALS_COUNT)
     {
@@ -1912,9 +1901,6 @@ void systemcall_wm_ioctl(struct regs *r)
         //Дитя WM получает терминал окна, а не tty спавнера (0)
         new_task->tty_id = slot;
         kernel_schedule_lock = saved_sched_lock;
-        //Трассировка жизненного цикла в COM: успешный спавн (дальше ждать
-        //EXIT/KILL/FREE по этому pid)
-        com_task_event("SPAWN-WM", new_task->pid, new_task->name);
         r->eax = new_task->pid;
         return;
     }
@@ -2507,22 +2493,9 @@ void systemcall_proc(struct regs *r)
         task_t *root = wm_find_task(a->pid);
         if (!root || !wm_proc_visible(current_task, root))
         {
-            //Корень дерева уже мертв - трассировка в COM: видно,
-            //что killtree вызван по несуществующему pid
-            com_puts("[TASK] KILLTREE root=");
-            com_putdec(a->pid);
-            com_puts(" by=");
-            com_putdec(current_task ? current_task->pid : 0);
-            com_puts(" NOT-FOUND\n");
             r->eax = (uint32_t)WM_ERR_PERM;
             return;
         }
-        //Трассировка жизненного цикла в COM: чье дерево вырубается и кем
-        com_puts("[TASK] KILLTREE root=");
-        com_putdec(root->pid);
-        com_puts(" by=");
-        com_putdec(current_task ? current_task->pid : 0);
-        com_puts("\n");
         //Собираем дерево потомков по ppid (фикспойнт по кольцу):
         //Список pid до 64 - в окнах больше не живет
         #define WM_TREE_MAX 64

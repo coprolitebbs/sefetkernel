@@ -584,10 +584,6 @@ void cleanup_tasks(void)
                 "mov %0, %%cr3" : "=r"(sync_tlb_cr3)
                 : : "memory");
 
-            //Трассировка жизненного цикла в COM: Момент выхода задачи из кольца.
-            //Нормальная смерть: перед этим был "[TASK] EXIT/KILL pid=N".
-            //FREE без EXIT/KILL - задачу вычистило что-то другое (баг)
-            com_task_event("FREE", cur->pid, cur->name);
             kfree(cur);
             cur = next;
             if(!ready_queue) break;

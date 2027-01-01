@@ -27,7 +27,7 @@
 #define PROCESS_IS_ACTIVE      -2
 
 #define LINE_BUFFER_SIZE 1024
-#define MAX_SYSCALLS 101
+#define MAX_SYSCALLS 100
 
 #define STR(x) #x
 #define XSTR(x) STR(x)
