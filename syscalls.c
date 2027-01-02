@@ -1709,6 +1709,8 @@ void systemcall_system_halt(struct regs *r)
         //(владельца может не быть - потерянный дескриптор, его закрыть некому)
         if (shutdown_res == HALT_ERR_OPEN_FILES)
         {
+            //Уведомляем WM: пусть закроет свои файлы (лог debug_log, например)
+            wm_user_shutdown_notify();
             for (int i = 1; i < VFS_MAX_OPEN_FILES; i++)
             {
                 if (!vfs_file_table[i].used) continue;

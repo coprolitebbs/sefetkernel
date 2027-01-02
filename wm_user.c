@@ -96,7 +96,7 @@ typedef struct
 
 static wm_gui_win_t wm_gui_wins[WM_GUI_MAX];
 
-//=== Прямой LFB WM (фаза B) ===
+//=== Прямой LFB WM ===
 //Видеопамять текущего режима отображается в каталог WM (WM_FB_VA_BASE):
 //WM композитит в LFB сам, ядро перестает копировать пиксели
 //SYS_FB_BLIT'ом на каждый кадр.
@@ -1095,6 +1095,21 @@ bool wm_user_hotkey_route(uint32_t packed)
         }
     }
     return false;
+}
+
+//=== Запрос останова ===
+
+//Уведомление WM о том, что halt уперся в открытые файлы
+//(вызывает SYS_HALT_OS при HALT_ERR_OPEN_FILES):
+//В очередь клавиатуры tty WM уходит зарезервированное событие WM_KBD_EV_SHUTDOWN (как хоткей).
+//WM закрывает свои файлы (лог debug_log), повторная попытка halt проходит.
+//Система продолжает работать - останавливает ее повторный halt,
+//когда файлы закрыты.
+//WM не зарегистрирован - операция не совершается
+void wm_user_shutdown_notify(void)
+{
+    if (!wm_reg.registered) return;
+    wm_push_event(WM_KBD_EV_SHUTDOWN);
 }
 
 //=== Утилиты процессов ===

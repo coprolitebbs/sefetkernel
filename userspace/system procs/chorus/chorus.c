@@ -619,11 +619,17 @@ static img_loading_struct_t ch_loading =
 
 static int ch_dbg_fd = -1;
 
+//Лог заглушен запросом останова (WM_KBD_EV_SHUTDOWN):
+//halt уперся в открытый /chorus.log - держатель закрывает его сам и больше не открывает,
+//иначе halt будет блокироваться вечно.
+//Если останов отменили - живем дальше без файла (debug-фича, не больше)
+static int ch_dbg_closed = 0;
+
 //Диагностика: строка идет в файл /chorus.log.
 
 static void ch_dbg(const char *s)
 {
-    if (!cfg_debug_log) return;
+    if (!cfg_debug_log || ch_dbg_closed) return;
     if (ch_dbg_fd < 0)
     {
         ch_dbg_fd = open("/chorus.log", FS_OPEN_WRITE | FS_OPEN_CREATE | FS_OPEN_APPEND);
@@ -643,6 +649,19 @@ static void ch_dbg(const char *s)
             ch_dbg_fd = -2;
         }
     }
+}
+
+//Закрыть лог по запросу останова (halt уперся в открытый /chorus.log):
+//Последняя строка пишется до закрытия, дальше лог не открывается
+static void ch_dbg_halt_log(void)
+{
+    ch_dbg("chorus: Лог закрыт по запросу останова\n");
+    if (ch_dbg_fd >= 0)
+    {
+        close(ch_dbg_fd);
+        ch_dbg_fd = -1;
+    }
+    ch_dbg_closed = 1;
 }
 
 //--- Обои: Формат канваса, выкладка в канвас через memcpy ---
@@ -2601,6 +2620,15 @@ static void handle_keys(void)
         uint8_t sc = (uint8_t)(ev & 0xFF);
         uint8_t ty = (uint8_t)((ev >> 8) & 0xFF);
         if (ty != WM_KBD_PRESS) continue;
+
+        //Запрос останова (halt уперся в открытые файлы, WM_KBD_EV_SHUTDOWN):
+        //Гасим собственный лог - держатель файла закрывает его сам.
+        //Система продолжает работать, остановит ее повторный halt
+        if (sc == WM_KBD_EV_SHUTDOWN_SC)
+        {
+            ch_dbg_halt_log();
+            continue;
+        }
 
         if (sc == CH_KEY_F2)
         {

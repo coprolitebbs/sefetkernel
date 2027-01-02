@@ -112,4 +112,10 @@ void wm_kbd_sh_notify(tty_t *t);
 //Структурный снимок множества GUI-слотов (WM_OP_STATE_MAP):
 void wm_state_sh_publish(void);
 
+//=== Запрос останова ===
+//halt уперся в открытые файлы (HALT_ERR_OPEN_FILES) -
+//зарезервированное событие WM_KBD_EV_SHUTDOWN уходит в очередь клавиатуры tty WM:
+//WM закрывает свои файлы
+void wm_user_shutdown_notify(void);
+
 #endif

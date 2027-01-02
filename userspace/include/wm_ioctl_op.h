@@ -128,6 +128,18 @@
                                  //(или среди открытых слотов есть legacy с ядерным
                                  //буфером - их контент виден только через WIN_SCAN).
                                  //sh_va = 0 - WM опрашивает WIN_SCAN'ом
+
+//Зарезервированное событие в очереди клавиатуры WM:
+//Запрос останова.
+#define WM_KBD_EV_SHUTDOWN_SC  0xFEu
+#define WM_KBD_EV_SHUTDOWN     (WM_KBD_EV_SHUTDOWN_SC | (1u << 8))
+
+#define WM_MOUSE_SH_MAGIC      0x4D4F5553u   //'MOUS' - магия заголовка
+#define WM_MOUSE_SH_VA_BASE    0x4BF00000u   //Страница между окном LFB WM
+                                              //(0x4B000000, максимум 0x4B800000)
+                                              //и окном GUI-слотов (0x4C000000)
+
+
 //коды возврата SYS_WM_IOCTL / SYS_PROC
 #define WM_OK            0
 #define WM_ERR_BADARG   -1    //плохой uarg/указатель/диапазон
@@ -176,6 +188,35 @@
 //маппится только реально нужное число страниц
 #define WM_FB_VA_BASE       0x4B000000u
 
+
+//Упаковка события окна (32 бита): type в битах 30..31.
+//MOUSE: биты 0..9 - x контента + 512 (диапазон -512..511), биты 10..19 - y + 512,
+//       биты 20..22 - кнопки (бит0 left, бит1 right, бит2 middle)
+//FOCUS: биты 0..0 - 1 = окно получило фокус, 0 = потеряло
+#define WM_GUI_EV_TYPE_MOUSE   0x00000000u
+#define WM_GUI_EV_TYPE_FOCUS   0x40000000u
+#define WM_GUI_EV_TYPE_MASK    0xC0000000u
+#define WM_GUI_EV_X_OFF        512
+#define WM_GUI_EV_COORD_MASK   0x3FFu
+#define WM_GUI_EV_BTN_SHIFT    20
+#define WM_GUI_EV_BTN_MASK     0x7u
+
+
+#define WM_TTY_SH_MAGIC      0x53545953u   //'SYST' - магия заголовка сетки
+#define WM_TTY_SH_VA_BASE    0x4A000000u   //База окна сеток в Ring 3 WM
+                                           //(между образом задачи (0x48000000)
+                                           //и окном GUI-слотов (0x4C000000))
+#define WM_TTY_SH_SLOT_STEP  0x100000u     //1 МБ VA на слот: заголовок + матрица
+                                           //(CONSOLE_COLS x CONSOLE_ROWS x 12 Б
+                                           //<= 144 КБ + запас под рост сетки)
+#define WM_TTY_SH_PAGE       4096u         //Размер заголовка (страница 0 окна слота),
+                                           //ячейки - на sh_va + WM_TTY_SH_PAGE
+#define WM_STATE_SH_MAGIC     0x53544154u   //'STAT' - магия заголовка
+#define WM_STATE_SH_VA_BASE   0x4BD00000u   //Страница между окном LFB WM
+                                             //(кончается 0x4B800000),
+                                             //клавиатурой (0x4BE00000)
+                                             //и мышью (0x4BF00000)
+
 //Заголовок GUI-слота в разделяемой памяти (страница 0 окна слота).
 //Дисциплина доступа без блокировок (один писатель на поле):
 //- w/h/cpp/ev_head/ev[] пишет WM (или ядро за него), bbox/dirty_generation -
@@ -195,17 +236,7 @@ typedef struct
     uint32_t ev[WM_GUI_EV_RING];
 } wm_gui_shdr_t;
 
-//Упаковка события окна (32 бита): type в битах 30..31.
-//MOUSE: биты 0..9 - x контента + 512 (диапазон -512..511), биты 10..19 - y + 512,
-//       биты 20..22 - кнопки (бит0 left, бит1 right, бит2 middle)
-//FOCUS: биты 0..0 - 1 = окно получило фокус, 0 = потеряло
-#define WM_GUI_EV_TYPE_MOUSE   0x00000000u
-#define WM_GUI_EV_TYPE_FOCUS   0x40000000u
-#define WM_GUI_EV_TYPE_MASK    0xC0000000u
-#define WM_GUI_EV_X_OFF        512
-#define WM_GUI_EV_COORD_MASK   0x3FFu
-#define WM_GUI_EV_BTN_SHIFT    20
-#define WM_GUI_EV_BTN_MASK     0x7u
+
 
 //Ячейка сетки терминала (ABI-копия console_cell_t из include-kernel/kconsole.h)
 typedef struct
@@ -276,15 +307,7 @@ typedef struct
 //WM вызывает TTY_QUERY только при смене версии (bbox/свежие значения)
 //Выделить блок не удалось - сетка в kernel heap, заголовка нет (sh_va = 0),
 //WM работает через TTY_QUERY/TTY_GET_CELLS.
-#define WM_TTY_SH_MAGIC      0x53545953u   //'SYST' - магия заголовка сетки
-#define WM_TTY_SH_VA_BASE    0x4A000000u   //База окна сеток в Ring 3 WM
-                                           //(между образом задачи (0x48000000)
-                                           //и окном GUI-слотов (0x4C000000))
-#define WM_TTY_SH_SLOT_STEP  0x100000u     //1 МБ VA на слот: заголовок + матрица
-                                           //(CONSOLE_COLS x CONSOLE_ROWS x 12 Б
-                                           //<= 144 КБ + запас под рост сетки)
-#define WM_TTY_SH_PAGE       4096u         //Размер заголовка (страница 0 окна слота),
-                                           //ячейки - на sh_va + WM_TTY_SH_PAGE
+
 
 //Заголовок разделяемой сетки (страница 0 окна слота).
 //Схема доступа: Пишет только ядро (WM - только для чтения),
@@ -432,10 +455,7 @@ typedef struct
 //Поля состояния, dirty_generation обрабатывается последним.
 //WM сравнивает версию до/после среза и перечитывает его при разрыве
 //(тик посреди чтения Ring 3 - косметика следующего кадра)
-#define WM_MOUSE_SH_MAGIC      0x4D4F5553u   //'MOUS' - магия заголовка
-#define WM_MOUSE_SH_VA_BASE    0x4BF00000u   //Страница между окном LFB WM
-                                              //(0x4B000000, максимум 0x4B800000)
-                                              //и окном GUI-слотов (0x4C000000)
+
 
 //Заголовок страницы состояния мыши.
 //Пишет только ядро (WM - только для чтения), dirty_generation пишется
@@ -499,6 +519,8 @@ typedef struct
     uint32_t head, tail;                   //зеркало индексов кольца (TTY_KBD_BUF_SIZE)
 } wm_kbd_shdr_t;
 
+
+
 typedef struct
 {
     //out:
@@ -514,11 +536,6 @@ typedef struct
 //Контент слотов здесь не живет:
 //У shared-слотов он в заголовке канваса (WM читает его сам), у legacy-слотов - только
 //через WIN_SCAN/WIN_GET
-#define WM_STATE_SH_MAGIC     0x53544154u   //'STAT' - магия заголовка
-#define WM_STATE_SH_VA_BASE   0x4BD00000u   //Страница между окном LFB WM
-                                             //(кончается 0x4B800000),
-                                             //клавиатурой (0x4BE00000)
-                                             //и мышью (0x4BF00000)
 
 //Заголовок снимка множества слотов (ядро пишет, WM читает).
 //Индекс массива i = слот win_id = i + 1
@@ -534,6 +551,7 @@ typedef struct
     uint32_t owner_pid[WM_GUI_MAX];
     uint32_t owner_tty[WM_GUI_MAX];
 } wm_state_shdr_t;
+
 
 typedef struct
 {
