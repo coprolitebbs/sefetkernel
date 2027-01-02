@@ -155,12 +155,26 @@ int utty_tty_resize(uint32_t tty_id, uint32_t cols, uint32_t rows);
 //0 = вызов прошел (va может быть 0 - фолбэк)
 int utty_fb_map(wm_fb_map_arg_t *out);
 
-//Разделяемая мышь (фаза D): страница состояния курсора в Ring 3 (использует WM).
+//Разделяемая мышь:
+//Страница состояния курсора в Ring 3 (использует WM).
 //out: sh_va (0 = отображения нет - опрос через SYS_MOUSE_POLL, как до фазы D),
 //scr_w, scr_h.
 //Ядро публикует x/y/buttons в заголовок (wm_mouse_shdr_t) по тику таймера
 //0 = вызов прошел (sh_va может быть 0 - фолбэк)
 int utty_mouse_map(wm_mouse_map_arg_t *out);
+
+//Разделяемая клавиатура WM:
+//Страница-зеркало очереди клавиатуры tty WM (wm_kbd_shdr_t).
+//Ядро обновляет press_count/head/tail при каждом изменении очереди.
+//out: sh_va (0 = отображения нет - опрос SYS_KBD_HIT, как раньше).
+//Читатель зовет SYS_KBD_HIT/SYS_KBD_GET только при press_count != 0
+int utty_kbd_map(wm_kbd_map_arg_t *out);
+
+//Разделяемая сводка GUI-слотов:
+//Страница-зеркало структурного состояния слотов (wm_state_shdr_t, поколение + снимок).
+//out: sh_va (0 = нет - опрос WIN_SCAN).
+//Читатель зовет WIN_SCAN только при смене поколения или при наличии открытых legacy-слотов (kernbuf)
+int utty_state_map(wm_state_map_arg_t *out);
 
 //Упаковка/распаковка событий окна (см. wm_ioctl_op.h)
 static inline uint32_t utty_win_ev_mouse(int32_t x, int32_t y, uint32_t buttons)

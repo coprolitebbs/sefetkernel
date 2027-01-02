@@ -225,6 +225,21 @@ static uint32_t          fb_pitch = 0;
 //Страница правится ядром по тику таймера - версия до/после чтения обязана реально перечитаться
 static const volatile wm_mouse_shdr_t *mouse_sh = NULL;
 
+//Разделяемая клавиатура:
+//Страница-зеркало очереди клавиатуры tty chorus (WM_OP_KBD_MAP).
+//Если результат не NULL - SYS_KBD_HIT зовется только при press_count != 0.
+//NULL - SYS_KBD_HIT каждый проход
+static const volatile wm_kbd_shdr_t *kbd_sh = NULL;
+
+//Разделяемая сводка GUI-слотов:
+//Страница-зеркало множества слотов (WM_OP_STATE_MAP).
+//Не NULL - WIN_SCAN зовется только при смене версии снимка (или при наличии открытых legacy-слотов
+//с ядерным буфером - их контент виден только через WIN_SCAN).
+//NULL - WIN_SCAN каждый проход
+static const volatile wm_state_shdr_t *state_sh = NULL;
+//Поколение снимка, обработанное в последнем проходе gui_scan
+static uint32_t state_sh_gen = 0;
+
 static uint32_t          cfg_desktop_bg = 0x00183048;
 //Фон под прозрачными ячейками сетки терминала:
 //дефолт - /config/boot/boot.cfg {console} bgcolor (цвет системной консоли,
@@ -1504,15 +1519,88 @@ static void toggle_max(int idx)
 }
 
 //Скан GUI-слотов клиентов (канал клиент -> WM):
+//Есть ли открытые legacy-слоты (канвас в ядерном буфере):
+//Их контент виден только через WIN_SCAN/WIN_GET - таким слотам нужен путь через системный вызов
+static int state_sh_legacy_open(void)
+{
+    if (!state_sh) return 1;
+    for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+    {
+        if (state_sh->state[i] && !state_sh->shared[i]) return 1;
+    }
+    return 0;
+}
+
+//Быстрый путь разделяемой сводки (WM_OP_STATE_MAP):
+//Структурных изменений не было, все открытые слоты - разделяемые.
+//Версию и bbox контента читаем прямо из заголовков канвасов
+//(они замаплены в каталог chorus при WIN_OPEN),
+//bbox гасим сами - это делал WIN_SCAN(reset_bbox)
+static void gui_scan_shared_content(void)
+{
+    for (int i = 0; i < WM_MAX_WINDOWS; i++)
+    {
+        chorus_win_t *gw = &wins[i];
+        if (!gw->used || !gw->gui || !gw->sh_va) continue;
+        volatile wm_gui_shdr_t *sh = (volatile wm_gui_shdr_t *)gw->sh_va;
+        if (sh->magic != WM_GUI_SH_MAGIC) continue;
+        //Seqlock: версия -> bbox -> версия. Срез порван (клиент писал) -
+        //окно перечитается следующим проходом
+        uint32_t gen = sh->dirty_generation;
+        if (gen == gw->gui_gen_src) continue;
+        uint32_t bx = sh->bbox_x, by = sh->bbox_y;
+        uint32_t bw = sh->bbox_w, bh = sh->bbox_h;
+        if (sh->dirty_generation != gen) continue;
+        gw->gui_gen_src = gen;
+        gw->gui_dmg_x = bx;
+        gw->gui_dmg_y = by;
+        gw->gui_dmg_w = bw;
+        gw->gui_dmg_h = bh;
+        if (bw && bh)
+        {
+            int32_t fx, fy;
+            gui_face_origin(gw, &fx, &fy);
+            dmg_rect(fx + (int32_t)bx, fy + (int32_t)by,
+                     (int32_t)bw, (int32_t)bh);
+        }
+        else
+        {
+            dmg_rect(gw->x, gw->y, gw->w, gw->h);   //bbox пуст - все окно
+        }
+        //Гасим bbox слота сами (WIN_SCAN reset_bbox делал то же ядром).
+        //Клиент пишет пиксели -> bbox -> версию:
+        //Обнуление либо успеет до его записи bbox (union покроет регион),
+        //либо между bbox и версией (следующая версия придет с пустым bbox -
+        //перерисуем все окно, это безопасно)
+        sh->bbox_w = 0;
+        sh->bbox_h = 0;
+    }
+}
+
 //Новые слоты открываются окнами, исчезнувшие (клиент умер) закрываются.
 //Сводка всех слотов берется одним вызовом utty_win_scan (WM_OP_WIN_SCAN)
 //reset_bbox=1: WM потребляет прямоугольники повреждения слотов - в зону
 //перерисовки идет только он (клиент под WM кладет только изменившиеся регионы).
-//Новый слот разбирается отдельным WIN_QUERY
+//Новый слот разбирается отдельным WIN_QUERY.
+//С разделяемой сводкой (WM_OP_STATE_MAP) WIN_SCAN зовется только при смене
+//версии снимка или при наличии открытых legacy-слотов
 static void gui_scan(void)
 {
+    //Разделяемая сводка слотов (WM_OP_STATE_MAP)
+    //Версия снимка не менялась и открытых legacy-слотов (ядерный буфер) нет -
+    //структурных изменений быть не может, контент читаем прямо из заголовков канвасов
+    if (state_sh && state_sh->generation == state_sh_gen &&
+            !state_sh_legacy_open())
+    {
+        gui_scan_shared_content();
+        return;
+    }
+    //Срез поколения до системного вызова:
+    //Изменение множества слотов в момент скана не потеряется
+    uint32_t gen_before = state_sh ? state_sh->generation : 0;
     wm_win_scan_arg_t scan;
     if (utty_win_scan(1, &scan) != WM_OK) return;
+    if (state_sh) state_sh_gen = gen_before;
 
     for (uint32_t i = 0; i < WM_GUI_MAX; i++)
     {
@@ -2502,6 +2590,10 @@ static void handle_mouse(void)
 
 static void handle_keys(void)
 {
+    //Разделяемая страница клавиатуры (WM_OP_KBD_MAP)
+    //press_count = 0 - событий нажатия в очереди нет (могут стоять только отпускания после
+    //последнего нажатия - хоткеям они не нужны)
+    if (kbd_sh && kbd_sh->press_count == 0) return;
     while (u_kbhit())
     {
         uint32_t ev = u_read_scancode();
@@ -2725,16 +2817,36 @@ int main(int argc, char *argv[])
     }
     ch_dbg(mouse_sh ? "chorus: Мышь замаплена напрямую\n" : "chorus: Мышь через SYS_MOUSE_POLL\n");
 
+    //Разделяемая клавиатура:
+    //Страница-зеркало очереди клавиатуры chorus.
+    //Не замапилось - останемся на SYS_KBD_HIT каждый проход главного цикла
+    wm_kbd_map_arg_t km;
+    if (utty_kbd_map(&km) == WM_OK && km.sh_va != 0)
+    {
+        kbd_sh = (const volatile wm_kbd_shdr_t *)km.sh_va;
+    }
+    ch_dbg(kbd_sh ? "chorus: Клавиатура замаплена напрямую\n" : "chorus: Клавиатура через SYS_KBD_HIT\n");
+
+    //Разделяемая сводка GUI-слотов:
+    //Страница-зеркало множества слотов.
+    //Не замапилось - останемся на WIN_SCAN каждый проход главного цикла
+    wm_state_map_arg_t sm;
+    if (utty_state_map(&sm) == WM_OK && sm.sh_va != 0)
+    {
+        state_sh = (const volatile wm_state_shdr_t *)sm.sh_va;
+    }
+    ch_dbg(state_sh ? "chorus: Сводка слотов замаплена напрямую\n" : "chorus: Сводка слотов через WIN_SCAN\n");
+
     if (mouse_sh)
     {
-        //Срез счетчика нажатий на старте: клики до запуска WM
-        //не должны открывать окна (дельта от нуля была бы ложным нажатием)
+        //Срез счетчика нажатий на старте:
+        //Клики до запуска WM не должны открывать окна (дельта от нуля была бы ложным нажатием)
         last_press_seq = mouse_sh->press_seq;
     }
     else
     {
-        //Фолбэк SYS_MOUSE_POLL: Тот же срез по счетчику драйвера (ABI v3) -
-        //клики в glogin до запуска WM не должны считаться нажатием
+        //Фолбэк SYS_MOUSE_POLL:
+        //Тот же срез по счетчику драйвера (ABI v3) - клики в glogin до запуска WM не должны считаться нажатием
         u_mouse_state_t ms0;
         if (u_mouse_poll(&ms0) == 0) last_press_seq = ms0.press_seq;
     }

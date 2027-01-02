@@ -57,13 +57,11 @@
 
 //Атомарность операций с кольцом задач (ready_queue).
 //Модификация кольца (вставка create_task, вырезание + kfree в cleanup_tasks)
-//выполняется и в контексте IRQ0 (IF=0), и из syscall-контекста (sys_yield,
-//IF=1); обходы кольца в syscall-контексте (PROC_OP_LIST, killtree, wait_pid,
-//WM_OP_TTY_CLOSE, поиск по pid) прерываются IRQ0 посреди обхода: задача
-//вырезается и освобождается, обход читает освобожденную память
-//(use-after-free) или теряет часть кольца - PROC_OP_LIST возвращал
-//неполный список, chorus закрывал только что открытые окна
-//("proc dead pid=N NOT-IN-LIST"). Все обходы и модификации - под cli.
+//выполняется и в контексте IRQ0 (IF=0), и из syscall-контекста (sys_yield, IF=1).
+//Обходы кольца в syscall-контексте (PROC_OP_LIST, killtree, wait_pid, WM_OP_TTY_CLOSE, поиск по pid)
+//прерываются IRQ0 посреди обхода:
+//Задача вырезается и освобождается, обход читает освобожденную память (use-after-free)
+//или теряет часть кольца
 #define TASK_RING_SAVE(eFl_) \
     __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(eFl_) :: "memory")
 #define TASK_RING_RESTORE(eFl_) \
@@ -146,6 +144,20 @@ typedef struct task
 extern task_t *ready_queue;
 extern task_t *current_task;
 
+//Счетчик задач в состоянии TASK_TERMINATED, еще не собранных cleanup_tasks.
+//cleanup_tasks зовется из schedule() на каждый тик таймера
+extern volatile uint32_t task_dead_count;
+
+//Пометить задачу мертвой - единая точка инкремента счетчика.
+//Сначала счетчик, потом state - IRQ0 между строками увидит
+//лишний проход, но не пропуск задачи
+static inline void task_mark_dead(task_t *t)
+{
+    if (!t || t->state == TASK_TERMINATED) return;
+    task_dead_count++;
+    t->state = TASK_TERMINATED;
+}
+
 struct regs;
 
 //Инициализация планировщика
@@ -191,9 +203,9 @@ void task_mirror_kernel_pde(uint32_t pd_index);
 //Реализуется в task.c. Распространить PTE из critical PDE во все user-PD, у которых в этом PDE свежая копия PT
 void task_propagate_kernel_pte(uint32_t pd_index, uint32_t pt_index, uint32_t pte_val);
 
-//Запрос фоллбека оконной подсистемы: умер зарегистрированный WM
-//(выставляет wm_user_on_task_death из cleanup_tasks; обрабатывает
-//session_watchdog_thread: развалка оконного режима + респавн shell на tty 0)
+//Запрос фоллбека оконной подсистемы:
+//Умер зарегистрированный WM (выставляет wm_user_on_task_death из cleanup_tasks, обрабатывает
+//session_watchdog_thread)
 extern volatile int kernel_wm_respawn_req;
 
 task_t* create_kernel_thread(uint32_t entry_virt);

@@ -30,8 +30,9 @@
 
 #define LINE_BUFFER_SIZE 1024
 
-//Максимальное количество слотов tty в системе. Заголовки tty_t - статический массив,
-//сетка ячеек каждого слота выделяется лениво (kernel heap) при первом использовании
+//Максимальное количество слотов tty в системе.
+//Заголовки tty_t - статический массив, сетка ячеек каждого слота выделяется лениво (kernel heap)
+//при первом использовании
 //Слот 0 - системная консоль (kprintf, login, дискетный режим).
 //Слоты 1..N-1 - терминалы окон для оконного менеджера Ring 3.
 #define TTY_TERMINALS_COUNT 6
@@ -41,6 +42,14 @@
 //Размер пер-tty очереди событий клавиатуры
 //(упакованные события scancode | type<<8, формат ринга драйвера клавиатуры)
 #define TTY_KBD_BUF_SIZE 128
+
+#define CLIPBOARD_MAX_BYTES (1024u * 1024u)    //1 MB cap
+
+#define ANSI_BUF_SIZE 32
+
+//Дефолтные системные цвета для сброса (\x1B[0m)
+#define DEFAULT_FG_COLOR 0x00FFFFFF //Белый
+#define DEFAULT_BG_COLOR 0x00000000 //Черный
 
 extern uint32_t text_cursor_x;
 extern uint32_t text_cursor_y;
@@ -56,11 +65,7 @@ typedef enum
     ANSI_STATE_CSI       //Поймали управляющий символ '['
 } ansi_state_t;
 
-#define ANSI_BUF_SIZE 32
 
-//Дефолтные системные цвета для сброса (\x1B[0m)
-#define DEFAULT_FG_COLOR 0x00FFFFFF //Белый
-#define DEFAULT_BG_COLOR 0x00000000 //Черный
 
 typedef struct
 {
@@ -70,7 +75,7 @@ typedef struct
 } console_cell_t;
 
 
-#define CLIPBOARD_MAX_BYTES (1024u * 1024u)    //1 MB cap
+
 
 typedef struct
 {
@@ -164,6 +169,11 @@ typedef struct tty
     uint32_t kbd_buf[TTY_KBD_BUF_SIZE];
     volatile uint32_t kbd_head;
     volatile uint32_t kbd_tail;
+    //Событий нажатия (type = 1) в очереди.
+    //Отпускания после последнего нажатия остаются стоять в kbd_buf - head != tail
+    //не значит "есть что читать".
+    //Считается в перекачке/чтении, зеркалится в разделяемую страницу клавиатуры WM (WM_OP_KBD_MAP)
+    volatile uint32_t kbd_press_count;
 
     //Пер-tty состояние тракта вывода
     uint32_t fgcolor;                  //Текущий цвет текста (SGR 30..37/38;2)
@@ -227,7 +237,7 @@ bool kconsole_kbd_has_press(tty_t *t);
 //false - не хватило памяти
 bool tty_ensure_matrix(tty_t *t);
 
-//=== Работа с сеткой ячеек (для композитинга оконным менеджером) ===
+//=== Работа с сеткой ячеек (для композинга оконным менеджером) ===
 //Расширить прямоугольник перерисовки одной ячейкой и увеличить версию.
 //Вызывается из всех точек записи сетки
 void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col);
@@ -235,8 +245,7 @@ void tty_mark_dirty(tty_t *t, uint32_t row, uint32_t col);
 void tty_mark_dirty_all(tty_t *t);
 
 //=== Слоты окон (SYS_WM_IOCTL, реализация в wm_user.c) ===
-//Открыть слот с консолью заданного размера в знакоместах (слот 0 - системная
-//консоль, не открывается):
+//Открыть слот с консолью заданного размера в знакоместах (слот 0 - системная консоль, не открывается):
 //cols/rows 0 или больше сетки клампятся к CONSOLE_*. Геометрия видна приложению окна
 //через SYS_GET_CONSOLE_GEOMETRY, весь вывод/скролл ядра идут в этих границах.
 //Сетка матрицы выделяется целиком (CONSOLE_*), консоль - заданное окно внутри нее

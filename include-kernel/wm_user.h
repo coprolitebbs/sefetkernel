@@ -100,4 +100,16 @@ void wm_mouse_sh_publish(int32_t x, int32_t y, uint32_t buttons, uint32_t device
 //срезе, позиция курсора запоминается в момент учета (x/y).
 void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons);
 
+//=== Разделяемая клавиатура WM ===
+//Зеркало очереди клавиатуры tty самого WM (WM_OP_KBD_MAP):
+//Ядро обновляет страницу при каждом изменении очереди (перекачка драйвер -> tty фокуса,
+//хоткеи, чтение события WM'ом), WM читает press_count без syscall и зовет SYS_KBD_HIT
+//только при press_count != 0.
+//Страница не выделена или tty не принадлежит WM - операция не совершается.
+void wm_kbd_sh_notify(tty_t *t);
+
+//=== Разделяемая сводка GUI-слотов ===
+//Структурный снимок множества GUI-слотов (WM_OP_STATE_MAP):
+void wm_state_sh_publish(void);
+
 #endif

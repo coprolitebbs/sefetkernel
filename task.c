@@ -43,6 +43,9 @@
 
 static spinlock_t sched_spinlock = {0};
 
+//Число задач помеченных как TERMINATED (см. task_mark_dead в task.h)
+volatile uint32_t task_dead_count = 0;
+
 //Барьер вытеснения для CR3-окон спавна (task_spawn_elf / task_spawn_builtin)
 //Внутри окна CR3 указывает на каталог новой задачи
 //Окно делается атомарным по прерываниям:
@@ -459,6 +462,8 @@ void cleanup_tasks(void)
 {
     if(!ready_queue) return;
 
+    if (task_dead_count == 0) return;
+
     uint32_t ring_efl;
     TASK_RING_SAVE(ring_efl);
     //Освобождаем PD текущей задачи -> CR3 не должен на неё указывать
@@ -584,6 +589,8 @@ void cleanup_tasks(void)
                 "mov %0, %%cr3" : "=r"(sync_tlb_cr3)
                 : : "memory");
 
+            //Задача покидает кольцо: гасим счетчик мертвых
+            task_dead_count--;
             kfree(cur);
             cur = next;
             if(!ready_queue) break;

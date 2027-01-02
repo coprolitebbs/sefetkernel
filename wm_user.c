@@ -84,7 +84,7 @@ typedef struct
     bool     dirty_any;
     uint32_t bbox_x0, bbox_y0, bbox_x1, bbox_y1;   //включительно
     char     title[32];
-    uint32_t ev[WM_GUI_EV_RING];   //legacy: кольцо событий окна, shared: ринг в заголовке
+    uint32_t ev[WM_GUI_EV_RING];   //legacy: Кольцо событий окна, shared: Кольцо в заголовке
     uint32_t ev_head, ev_tail;     //head - позиция записи, tail - чтения
     //=== Разделяемый канвас ===
     uint32_t ctl_phys;                     //физическая страница заголовка
@@ -110,8 +110,7 @@ static uint32_t wm_fb_pages = 0;   //страниц, замапленных на
 static task_t *wm_find_task(uint32_t pid);
 
 //=== Отложенное освобождение разделяемых страниц ===
-//TLB другой задачи может держать устаревший перевод снятой страницы до ближайшей
-//смены CR3.
+//TLB другой задачи может держать устаревший перевод снятой страницы до ближайшей смены CR3.
 //Страницы закрывшихся слотов лежат здесь до следующего WIN_OPEN - к тому
 //моменту каждая задача прошла через смену CR3, и переиспользование безопасно
 static uint32_t wm_gui_grave[512];
@@ -240,6 +239,8 @@ static void wm_gui_reset(uint32_t idx)
         g->pix = NULL;
     }
     memset(g, 0, sizeof(*g));
+    //Снимок множества слотов изменился (WM_OP_STATE_MAP)
+    wm_state_sh_publish();
 }
 
 //Смерть владельца: Его GUI-слоты закрываются, WM узнает через WIN_QUERY (state = 0)
@@ -678,6 +679,8 @@ static int wm_gui_resize_shared(wm_gui_win_t *g, uint32_t idx, uint32_t w, uint3
     sh->bbox_w = w;
     sh->bbox_h = h;
     sh->dirty_generation = g->dirty_generation;
+    //Геометрия слота изменилась - обновляем снимок (WM_OP_STATE_MAP)
+    wm_state_sh_publish();
     return WM_OK;
 }
 
@@ -882,11 +885,11 @@ void wm_mouse_note_buttons(int32_t x, int32_t y, uint32_t buttons)
     uint32_t efl;
     __asm__ __volatile__("pushfl; popl %0; cli" : "=r"(efl) :: "memory");
 
-    //ABI v3: точный счет нажатий на уровне пакетов драйвера.
-    //Дельта накопительного счетчика между учетами - все нажатия с прошлого
-    //раза: клики короче тика, клики во время спавна (вычитка кольца после
-    //блокировки отдает пачку пакетов - пакетный переход в пачке виден) и
-    //нажатия, потребленные чужими опросниками SYS_MOUSE_*.
+    //ABI v3: Точный счет нажатий на уровне пакетов драйвера.
+    //Дельта накопительного счетчика между учетами - все нажатия с прошлого раза:
+    //Клики короче тика, клики во время спавна (вычитка кольца после
+    //блокировки отдает пачку пакетов - пакетный переход в пачке виден)
+    //и нажатия, потребленные чужими опросниками SYS_MOUSE_*.
     //Позиция - замер драйвера по пакету нажатия, точнее тикового среза
     if (mouse_driver_api && mouse_driver_api->version >= 3u &&
             mouse_driver_api->get_press_stats)
@@ -980,6 +983,59 @@ void wm_user_init(void)
     wm_gui_grave_n = 0;
 }
 
+//=== Разделяемая клавиатура WM ===
+//Зеркало очереди клавиатуры tty самого WM в одной странице (WM_OP_KBD_MAP, по образцу разделяемой мыши).
+//Ядро пишет через identity-окно (VA == PA), доступное при любом CR3,
+//WM читает через user-окно WM_KBD_SH_VA_BASE (только чтение).
+//0 - страница не выделена (WM_OP_KBD_MAP ни разу не звался), notify не работает.
+//Страница паркуется на время жизни системы (4 КБ)
+static uint32_t wm_kbd_sh_phys = 0;
+
+//Обновить зеркало после изменения очереди клавиатуры tty t.
+//Зеркалит только очередь tty самого WM (другие tty WM не видны).
+//Вызывается из перекачки (kconsole.c), хоткеев и чтения WM'ом.
+void wm_kbd_sh_notify(tty_t *t)
+{
+    if (wm_kbd_sh_phys == 0) return;
+    if (!wm_reg.registered || wm_reg.owner_tty >= TTY_TERMINALS_COUNT) return;
+    if (t != &tty_terminals[wm_reg.owner_tty]) return;
+    wm_kbd_shdr_t *h = (wm_kbd_shdr_t *)(uintptr_t)wm_kbd_sh_phys;
+    if (h->magic != WM_KBD_SH_MAGIC) return;
+    h->press_count = t->kbd_press_count;
+    h->head        = t->kbd_head;
+    h->tail        = t->kbd_tail;
+    h->generation++;
+}
+
+//=== Разделяемая сводка GUI-слотов ===
+//Структурный снимок множества GUI-слотов в одной странице
+//(WM_OP_STATE_MAP, по образцу разделяемой мыши).
+//Ядро пишет через identity-окно, WM читает через user-окно
+//WM_STATE_SH_VA_BASE (только чтение).
+//Публикация - при каждом изменении слота (открытие/закрытие/ресайз),
+//контент здесь не живет (WM_OP_STATE_MAP выделяет страницу)
+static uint32_t wm_state_sh_phys = 0;
+
+//Заполнить страницу снимком множества слотов (индекс i = слот win_id i + 1)
+void wm_state_sh_publish(void)
+{
+    if (wm_state_sh_phys == 0) return;
+    wm_state_shdr_t *h = (wm_state_shdr_t *)(uintptr_t)wm_state_sh_phys;
+    if (h->magic != WM_STATE_SH_MAGIC) return;
+    for (uint32_t i = 0; i < WM_GUI_MAX; i++)
+    {
+        wm_gui_win_t *g = &wm_gui_wins[i];
+        h->state[i]     = g->used ? 1u : 0u;
+        h->shared[i]    = g->shared ? 1u : 0u;
+        h->w[i]         = g->w;
+        h->h[i]         = g->h;
+        h->cpp[i]       = g->cpp;
+        h->owner_pid[i] = g->owner_pid;
+        h->owner_tty[i] = g->owner_tty;
+    }
+    h->generation++;
+}
+
 //Делегированный режим: Экран принадлежит процессу-WM.
 //Пока WM не зарегистрирован, экран свободен.
 //После регистрации рисовать может только процесс-WM
@@ -1021,8 +1077,10 @@ static void wm_push_event(uint32_t packed)
     {
         t->kbd_buf[t->kbd_head] = packed;
         t->kbd_head = next;
+        if ((packed >> 8) == 1) t->kbd_press_count++;
     }
     __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(efl) : "memory");
+    wm_kbd_sh_notify(t);
 }
 
 bool wm_user_hotkey_route(uint32_t packed)
@@ -1077,7 +1135,7 @@ static bool wm_proc_visible(task_t *caller, task_t *target)
 void wm_user_kill_task(task_t *t)
 {
     if (!t || t->pid == 0) return;
-    t->state = TASK_TERMINATED;
+    task_mark_dead(t);
     if (t->tty_id < TTY_TERMINALS_COUNT)
     {
         tty_t *tty = &tty_terminals[t->tty_id];
@@ -1320,6 +1378,8 @@ void systemcall_wm_ioctl(struct regs *r)
             com_puts(" pid=");
             com_puthex(g->owner_pid);
             com_puts(shared ? " shared\n" : " kernbuf\n");
+            //Снимок множества слотов изменился (WM_OP_STATE_MAP)
+            wm_state_sh_publish();
             r->eax = WM_OK;
             return;
         }
@@ -2069,6 +2129,8 @@ void systemcall_wm_ioctl(struct regs *r)
         g->bbox_y0 = 0;
         g->bbox_x1 = a->w - 1;
         g->bbox_y1 = a->h - 1;
+        //Геометрия слота изменилась - обновляем снимок (WM_OP_STATE_MAP)
+        wm_state_sh_publish();
         r->eax = WM_OK;
         return;
     }
@@ -2365,6 +2427,147 @@ void systemcall_wm_ioctl(struct regs *r)
         return;
     }
 
+    case WM_OP_KBD_MAP:
+    {
+        //Разделяемая клавиатура WM:
+        //Страница-зеркало очереди клавиатуры tty самого WM в каталог WM.
+        //Писатель - ядро (каждое изменение очереди: Перекачка, хоткеи, чтение WM'ом),
+        //WM читает press_count без syscall и зовет SYS_KBD_HIT только при press_count != 0.
+        //Страница одна на систему:
+        //Выделяется при первом вызове и паркуется навсегда (4 КБ).
+        //Повторный вызов удостоверяется, что окно отображено в каталоге текущего WM
+        //(после UNREGISTER/смены WM окно снято, физическая страница та же)
+        if (!wm_reg.registered || !current_task ||
+                wm_reg.owner_pid != current_task->pid)
+        {
+            r->eax = (uint32_t)WM_ERR_PERM;
+            return;
+        }
+        if (!uarg || size < sizeof(wm_kbd_map_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_kbd_map_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_kbd_map_arg_t *a = (wm_kbd_map_arg_t *)uarg;
+        a->sh_va = 0;
+
+        bool fresh = false;
+        if (wm_kbd_sh_phys == 0)
+        {
+            uint32_t phys = (uint32_t)(uintptr_t)pmm_alloc_pages(1);
+            if (!phys)
+            {
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+            wm_kbd_shdr_t *h = (wm_kbd_shdr_t *)(uintptr_t)phys;
+            memset(h, 0, sizeof(*h));
+            h->magic = WM_KBD_SH_MAGIC;
+            //Снимок очереди публикует первый notify после отображения
+            wm_kbd_sh_phys = phys;
+            fresh = true;
+        }
+
+        //Окно Ring 3 без PAGE_WRITE: Единственный писатель - ядро
+        if (vmm_get_phys_addr(current_task->page_dir, WM_KBD_SH_VA_BASE) !=
+                (wm_kbd_sh_phys & ~(PAGE_SIZE - 1)))
+        {
+            if (vmm_get_phys_addr(current_task->page_dir, WM_KBD_SH_VA_BASE) != 0)
+            {
+                vmm_unmap_page(current_task->page_dir, WM_KBD_SH_VA_BASE);
+            }
+            vmm_map_page(current_task->page_dir, WM_KBD_SH_VA_BASE,
+                         wm_kbd_sh_phys, PAGE_PRESENT | PAGE_USER);
+            if (vmm_get_phys_addr(current_task->page_dir, WM_KBD_SH_VA_BASE) !=
+                    (wm_kbd_sh_phys & ~(PAGE_SIZE - 1)))
+            {
+                if (fresh)
+                {
+                    pmm_free_pages((void *)(uintptr_t)wm_kbd_sh_phys, 1);
+                    wm_kbd_sh_phys = 0;
+                }
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+        }
+
+        wm_kbd_sh_notify(&tty_terminals[wm_reg.owner_tty]);
+        a->sh_va = WM_KBD_SH_VA_BASE;
+        r->eax = WM_OK;
+        return;
+    }
+
+    case WM_OP_STATE_MAP:
+    {
+        //Сводка множества GUI-слотов без syscall:
+        //Страница-зеркало структурного состояния слотов
+        //(открыт/закрыт, геометрия, владелец, режим канваса) + поколение.
+        //Ядро обновляет ее при каждом изменении слота, WM опрашивает страницу каждый
+        //проход и зовет WIN_SCAN только при смене поколения.
+        //Страница одна на систему - выделяется при первом вызове и паркуется навсегда (4 КБ).
+        //Повторный вызов переотображает под текущего WM
+        if (!wm_reg.registered || !current_task ||
+                wm_reg.owner_pid != current_task->pid)
+        {
+            r->eax = (uint32_t)WM_ERR_PERM;
+            return;
+        }
+        if (!uarg || size < sizeof(wm_state_map_arg_t) ||
+                !drv_user_check_ptr((uint32_t)uarg, sizeof(wm_state_map_arg_t)))
+        {
+            r->eax = (uint32_t)WM_ERR_BADARG;
+            return;
+        }
+        wm_state_map_arg_t *a = (wm_state_map_arg_t *)uarg;
+        a->sh_va = 0;
+
+        bool fresh = false;
+        if (wm_state_sh_phys == 0)
+        {
+            uint32_t phys = (uint32_t)(uintptr_t)pmm_alloc_pages(1);
+            if (!phys)
+            {
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+            wm_state_shdr_t *h = (wm_state_shdr_t *)(uintptr_t)phys;
+            memset(h, 0, sizeof(*h));
+            h->magic = WM_STATE_SH_MAGIC;
+            wm_state_sh_phys = phys;
+            fresh = true;
+        }
+
+        //Окно Ring 3 без PAGE_WRITE: Единственный писатель - ядро
+        if (vmm_get_phys_addr(current_task->page_dir, WM_STATE_SH_VA_BASE) !=
+                (wm_state_sh_phys & ~(PAGE_SIZE - 1)))
+        {
+            if (vmm_get_phys_addr(current_task->page_dir, WM_STATE_SH_VA_BASE) != 0)
+            {
+                vmm_unmap_page(current_task->page_dir, WM_STATE_SH_VA_BASE);
+            }
+            vmm_map_page(current_task->page_dir, WM_STATE_SH_VA_BASE,
+                         wm_state_sh_phys, PAGE_PRESENT | PAGE_USER);
+            if (vmm_get_phys_addr(current_task->page_dir, WM_STATE_SH_VA_BASE) !=
+                    (wm_state_sh_phys & ~(PAGE_SIZE - 1)))
+            {
+                if (fresh)
+                {
+                    pmm_free_pages((void *)(uintptr_t)wm_state_sh_phys, 1);
+                    wm_state_sh_phys = 0;
+                }
+                r->eax = (uint32_t)WM_ERR_NOMEM;
+                return;
+            }
+        }
+
+        //Первый снимок множества слотов
+        wm_state_sh_publish();
+        a->sh_va = WM_STATE_SH_VA_BASE;
+        r->eax = WM_OK;
+        return;
+    }
+
     default:
         r->eax = (uint32_t)WM_ERR_BADARG;
         return;
@@ -2472,7 +2675,7 @@ void systemcall_proc(struct regs *r)
         if (t == current_task)
         {
             //Самоубийство = обычный SYS_EXIT
-            current_task->state = TASK_TERMINATED;
+            task_mark_dead(current_task);
             current_task->esp = 0;
             schedule(r);
             for(;;);
@@ -2552,7 +2755,7 @@ void systemcall_proc(struct regs *r)
         }
         if (kill_self)
         {
-            current_task->state = TASK_TERMINATED;
+            task_mark_dead(current_task);
             current_task->esp = 0;
             schedule(r);
             for(;;);

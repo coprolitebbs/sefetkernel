@@ -259,6 +259,7 @@ bool tty_wm_open_slot_sized(uint32_t id, uint32_t cols, uint32_t rows)
     //Ринг клавиатуры - пустой
     t->kbd_head = 0;
     t->kbd_tail = 0;
+    t->kbd_press_count = 0;
 
     t->wm_open = true;
     tty_mark_dirty_all(t);
@@ -281,6 +282,7 @@ void tty_wm_close_slot(uint32_t id)
     t->cooked_reader_pid = 0;
     t->kbd_head = 0;
     t->kbd_tail = 0;
+    t->kbd_press_count = 0;
     if (t->matrix)
     {
         if (t->matrix_alloc)
@@ -373,8 +375,11 @@ void kconsole_kbd_pump(void)
         {
             ft->kbd_buf[ft->kbd_head] = packed;
             ft->kbd_head = next;
+            if ((packed >> 8) == 1) ft->kbd_press_count++;
         }
         __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(efl) : "memory");
+        //Зеркало очереди клавиатуры WM (WM_OP_KBD_MAP): Ядро пишет, WM читает
+        wm_kbd_sh_notify(ft);
         if (next == ft->kbd_tail) return;   //Очередь tty переполнена - как и раньше, теряем
     }
 }
@@ -391,9 +396,11 @@ bool kconsole_kbd_pop(tty_t *t, uint32_t *packed)
     {
         *packed = t->kbd_buf[t->kbd_tail];
         t->kbd_tail = (t->kbd_tail + 1) % TTY_KBD_BUF_SIZE;
+        if ((*packed >> 8) == 1) t->kbd_press_count--;
         ok = true;
     }
     __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(efl) : "memory");
+    if (ok) wm_kbd_sh_notify(t);
     return ok;
 }
 
@@ -1472,6 +1479,7 @@ void kconsole_init(void)
         //Пер-tty очередь клавиатуры - пустая
         tty_terminals[t].kbd_head = 0;
         tty_terminals[t].kbd_tail = 0;
+        tty_terminals[t].kbd_press_count = 0;
         //Сетка ленивая: Выделяем только слоту 0 (системная консоль).
         //Слоты окон выделятся при первом выводе в них
         tty_terminals[t].matrix = nullptr;

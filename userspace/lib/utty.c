@@ -202,8 +202,6 @@ int utty_win_put(uint32_t win_id, uint32_t x, uint32_t y,
     //Разделяемый канвас:
     //Копируем регион в свою отображенную копию и взводим bbox/версию в заголовке сами -
     //ядро пиксели не видит (0 syscall).
-    //Заголовок мертв (слот закрылся, страницы переиспользованы) - сбрасываем
-    //базу и падаем в syscall, как старый бинарник
     if (win_id >= 1 && win_id <= WM_GUI_MAX && utty_sh_vas[win_id] != 0)
     {
         wm_gui_shdr_t *sh = (wm_gui_shdr_t *)utty_sh_vas[win_id];
@@ -342,4 +340,20 @@ int utty_mouse_map(wm_mouse_map_arg_t *out)
     if (!out) return WM_ERR_BADARG;
     out->sh_va = 0;
     return utty_ioctl(WM_OP_MOUSE_MAP, out, sizeof(*out));
+}
+
+//Разделяемая клавиатура WM: Страница-зеркало очереди клавиатуры tty WM
+int utty_kbd_map(wm_kbd_map_arg_t *out)
+{
+    if (!out) return WM_ERR_BADARG;
+    out->sh_va = 0;
+    return utty_ioctl(WM_OP_KBD_MAP, out, sizeof(*out));
+}
+
+//Разделяемая сводка GUI-слотов: Страница-зеркало структурного состояния
+int utty_state_map(wm_state_map_arg_t *out)
+{
+    if (!out) return WM_ERR_BADARG;
+    out->sh_va = 0;
+    return utty_ioctl(WM_OP_STATE_MAP, out, sizeof(*out));
 }

@@ -100,7 +100,7 @@ void systemcall_fill_screen(struct regs *r)
 
 void systemcall_exit(struct regs *r)
 {
-    current_task->state = TASK_TERMINATED;
+    task_mark_dead(current_task);
     current_task->esp = 0;
     schedule(r);
     for(;;);
@@ -1705,6 +1705,46 @@ void systemcall_system_halt(struct regs *r)
     //Возвращаем код ошибки обратно пользовательской утилите
     if (shutdown_res != HALT_SUCCESS)
     {
+        //Диагностика в COM: печать каждого открытого дескриптора файлов и задач, которые их держат
+        //(владельца может не быть - потерянный дескриптор, его закрыть некому)
+        if (shutdown_res == HALT_ERR_OPEN_FILES)
+        {
+            for (int i = 1; i < VFS_MAX_OPEN_FILES; i++)
+            {
+                if (!vfs_file_table[i].used) continue;
+                com_puts("[HALT] open file fd=0x");
+                com_puthex((uint32_t)i);
+                com_puts(" flags=0x");
+                com_puthex(vfs_file_table[i].flags);
+                //Кто держит: Обходим кольцо задач атомарно
+                if (ready_queue)
+                {
+                    uint32_t ring_efl;
+                    TASK_RING_SAVE(ring_efl);
+                    task_t *start = ready_queue;
+                    task_t *t = start;
+                    do
+                    {
+                        for (int fd = 0; fd < MAX_PROCESS_FDS; fd++)
+                        {
+                            if (t->fds[fd] == i)
+                            {
+                                com_puts(" holder pid=");
+                                com_puthex(t->pid);
+                                com_puts(" name=");
+                                for (int k = 0; k < 15 && t->name[k]; k++)
+                                    com_putc(t->name[k]);
+                                break;
+                            }
+                        }
+                        t = t->next;
+                    }
+                    while (t != start);
+                    TASK_RING_RESTORE(ring_efl);
+                }
+                com_puts("\n");
+            }
+        }
         r->eax = shutdown_res;
         return;
     }
